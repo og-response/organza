@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use organza::Motion;
+use organza::text::columns;
 
 use super::highlight::{Open, Part, Syntax};
 
@@ -103,33 +104,11 @@ pub(crate) struct Buffer {
     pub composing: Option<Range<CodePlace>>,
 }
 
-/// The width of a character in columns: East Asian ones and emoji take two.
-pub(crate) fn columns_of(c: char) -> usize {
-    match c as u32 {
-        0..0x300 => 1,
-        // Marks that stand on the letter before them, joiners and variation selectors.
-        0x300..0x370 | 0x200b..0x2010 | 0xfe00..0xfe10 | 0xe0100..0xe01f0 => 0,
-        0x1100..0x1160
-        | 0x2e80..0x303f
-        | 0x3041..0xa4d0
-        | 0xac00..0xd7a4
-        | 0xf900..0xfb00
-        | 0xfe30..0xfe70
-        | 0xff00..0xff61
-        | 0xffe0..0xffe7
-        | 0x1f300..0x1f650
-        | 0x1f680..0x1f700
-        | 0x1f900..0x1fb00
-        | 0x20000..0x3fffe => 2,
-        _ => 1,
-    }
-}
-
 /// The byte of `line` that stands in the column `goal` or just before it, and the column that it is in.
 fn at_column(line: &str, goal: usize, tab: usize) -> usize {
     let mut column = 0;
     for (i, c) in line.char_indices() {
-        let next = column + if c == '\t' { tab - column % tab } else { columns_of(c) };
+        let next = column + if c == '\t' { tab - column % tab } else { columns(c) };
         // The nearer edge of a wide character.
         if next > goal {
             return if goal - column > next - goal { i + c.len_utf8() } else { i };
@@ -141,7 +120,7 @@ fn at_column(line: &str, goal: usize, tab: usize) -> usize {
 
 /// The column of the byte `at` of `line`.
 pub(crate) fn column_at(line: &str, at: usize, tab: usize) -> usize {
-    line[..at].chars().fold(0, |column, c| column + if c == '\t' { tab - column % tab } else { columns_of(c) })
+    line[..at].chars().fold(0, |column, c| column + if c == '\t' { tab - column % tab } else { columns(c) })
 }
 
 /// The number of bytes of white space that `line` starts with.

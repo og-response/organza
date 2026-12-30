@@ -8,14 +8,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::LengthPercentageAuto;
-use organza::text::{FontSpec, TextStyle};
+use organza::text::{FontSpec, TextStyle, columns};
 use organza::{
     Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, Point, PointerButton,
     PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
 };
 
 use super::CODE_FONT;
-use super::buffer::{Buffer, CodePlace, Habits, Kind, Selection, column_at, columns_of};
+use super::buffer::{Buffer, CodePlace, Habits, Kind, Selection, column_at};
 use super::highlight::{CodeColors, Part, Syntax};
 use crate::Theme;
 use crate::callback::Callback;
@@ -335,7 +335,7 @@ fn drawn(line: &str, tab: usize) -> String {
             column += wide;
         } else {
             out.push(c);
-            column += columns_of(c);
+            column += columns(c);
         }
     }
     out
@@ -358,7 +358,7 @@ fn from_drawn(line: &str, at: usize, tab: usize, right: bool) -> usize {
             return if past && c == '\t' { i + 1 } else { i };
         }
         out += wide;
-        column += if c == '\t' { wide } else { columns_of(c) };
+        column += if c == '\t' { wide } else { columns(c) };
     }
     line.len()
 }
@@ -391,7 +391,7 @@ impl Shown {
             }
             let mut words = String::with_capacity(cut[1] - cut[0]);
             for c in self.line[cut[0]..cut[1]].chars().take(SHOWN - drawn_len) {
-                let wide = if c == '\t' { tab - column % tab } else { columns_of(c) };
+                let wide = if c == '\t' { tab - column % tab } else { columns(c) };
                 if c == '\t' {
                     words.extend(std::iter::repeat_n(' ', wide))
                 } else {
