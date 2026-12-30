@@ -297,6 +297,30 @@ workflow (`.github/workflows/compare.yml`) builds `gpui_perf` from longbridge/gp
 and runs the three in turn, three rounds, on hosted runners. The runners have no real
 GPU, so compare the frameworks within one table, not the tables with each other.
 
+### Linux once more, 30 December 2026
+
+The Linux part of the workflow at d981484, three rounds
+([run 52750430127](https://github.com/og-response/organza/actions/runs/52750430127)), on 4 threads of an AMD EPYC 9V74
+with llvmpipe. Until then a frame that came a little late moved all later ones, so Organza missed one or two of the 60
+that it is asked for. A cell is Organza / GPUI Fast / GPUI:
+
+| Scenario | Frames a second | Main thread, CPU p50, ms | Process CPU, % | Memory, MB |
+| --- | --- | --- | --- | --- |
+| Spinner | 60 / 62 / 31 | 0.17 / 2.54 / 14.10 | 8 / 101 / 185 | 126 / 171 / 157 |
+| ScrollSidebar | 60 / 62 / 31 | 0.16 / 2.85 / 14.37 | 61 / 109 / 187 | 126 / 178 / 157 |
+| ScrollPage | 60 / 62 / 31 | 0.15 / 1.07 / 14.14 | 59 / 161 / 184 | 126 / 203 / 157 |
+| ScrollTable | 60 / 62 / 31 | 0.37 / 2.10 / 8.53 | 83 / 182 / 257 | 127 / 214 / 159 |
+| RefreshTable | 31 / 31 / 29 | 0.43 / 1.57 / 8.77 | 21 / 102 / 226 | 127 / 215 / 158 |
+| ScrollList | 60 / 63 / 31 | 0.23 / 1.40 / 7.15 | 51 / 98 / 138 | 128 / 218 / 160 |
+| WorkspaceQuotes | 60 / 39 / 10 | 1.19 / 8.14 / 22.72 | 131 / 134 / 282 | 138 / 257 / 195 |
+| WorkspaceScroll | 60 / 38 / 10 | 1.28 / 8.46 / 22.99 | 130 / 131 / 284 | 139 / 273 / 195 |
+| WorkspaceHover | 59 / 41 / 10 | 1.11 / 8.34 / 22.69 | 126 / 137 / 283 | 140 / 279 / 195 |
+
+- Organza draws every frame that it is asked for, but for one a second in WorkspaceHover. The display under Xvfb has no
+  rate. There GPUI waits 16 ms after each frame, which makes 62, and Organza keeps to the 60 of the benchmark.
+- In the workspace GPUI Fast draws 38–41, and Organza 59–60 with as much CPU.
+- Raw numbers: [`2026-12-30-1237-linux`](bench/results/2026-12-30-1237-linux/).
+
 ### All three again, 30 December 2026
 
 The same workflow at cf1b063, three rounds
