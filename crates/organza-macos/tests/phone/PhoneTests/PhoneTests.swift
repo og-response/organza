@@ -23,8 +23,10 @@ final class PhoneTests: XCTestCase {
         // The first field is empty. A tap brings the keyboard.
         point(100, 230).tap()
         XCTAssert(app.keyboards.element.waitForExistence(timeout: 20), "the field brings the keyboard")
+        // The system may first show over the keys what they can do.
         let tutorial = app.buttons["Continue"]
-        if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
+        if tutorial.waitForExistence(timeout: 10) { tutorial.tap() }
+        XCTAssert(tutorial.waitForNonExistence(timeout: 10))
         sleep(1)
         let empty = try shot("2-keyboard")
         for key in ["H", "i", "delete", "e", "y"] { press(key) }
@@ -68,10 +70,11 @@ final class PhoneTests: XCTestCase {
         let save = app.buttons["Save"]
         XCTAssert(save.waitForExistence(timeout: 20), "there is a button")
         XCTAssert(app.staticTexts["Buttons"].exists, "there is a text")
-        XCTAssertEqual(app.sliders.count, 3)
-        XCTAssertEqual(app.sliders.element(boundBy: 1).value as? String, "40%")
         XCTAssert(app.staticTexts["Row 1"].exists, "there is a row of the list")
         let any = app.descendants(matching: .any)
+        for value in ["0%", "40%", "100%"] {
+            XCTAssertEqual(any.matching(NSPredicate(format: "value == %@", value)).count, 1, "a slider is at \(value)")
+        }
         XCTAssert(any["Name"].exists, "a field has its name")
         XCTAssertEqual(any.matching(NSPredicate(format: "value == 'Ada Lovelace'")).count, 1, "and its text")
 

@@ -44,11 +44,11 @@ public final class Reader extends Instrumentation {
         startActivitySync(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
 
         until("a service finds the button", () -> find("Save") != null);
-        check("and that it can be pressed", find("Save").isClickable());
         check("and the texts", find("Buttons") != null && find("Row 1") != null);
         check("and what is in a field", find("Ada Lovelace") != null && find("Ada Lovelace").isEditable());
 
-        check("a box is not checked", !find("Newsletter").isChecked());
+        check("a box can be pressed", find("Newsletter").isClickable());
+        check("and is not checked", !find("Newsletter").isChecked());
         find("Newsletter").performAction(AccessibilityNodeInfo.ACTION_CLICK);
         until("a service checks it", () -> find("Newsletter").isChecked());
 
