@@ -2106,7 +2106,6 @@ many. These elements follow the page a tenth of a second after it changed.
 
 What is not there:
 
-- The page does not scroll along when a screen reader goes on to a row that is out of view. The keyboard does scroll it.
 - Threads: `std::thread::spawn` panics. Also files: `load_image_covering` fails, so give `Ui::add_image` the pixels.
 - More windows than one, file dialogs, notifications and the menu bar.
 

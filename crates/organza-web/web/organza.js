@@ -509,11 +509,14 @@ const [SLIDER, CHOICE, DIALOG, TEXT, HEADING, FIELD, AREA, STATUS] = [4, 5, 8, 1
 const [FOCUSED, DISABLED, SELECTED, OPENS, OPEN, TOGGLES, ON, HAS_NUMBER, HAS_TEXT, AWAY] =
   [1, 2, 3, 6, 7, 8, 9, 10, 11, 12].map(bit => 1 << bit)
 /** What the program may be asked for: see `organza_wish`. */
-const [PRESS, LOWER, HIGHER, NUMBER, FOCUS] = [0, 1, 2, 3, 4]
+const [PRESS, LOWER, HIGHER, NUMBER, FOCUS, SHOW] = [0, 1, 2, 3, 4, 6]
 
 /**
  * What a screen reader finds of the page: an element for each node that it reads, where the canvas shows the node. Nobody
  * sees them. The keyboard stays with the hidden input, which says which of them has the focus.
+ *
+ * What is scrolled away lies far below the layer, each thing at a place of its own. When a reader comes to one, the
+ * browser scrolls the layer to it, as to anything in a page: so the program hears which one it shall show.
  */
 class Readers {
   layer = document.createElement('div')
@@ -523,6 +526,8 @@ class Readers {
   #wish
   /** The elements by the numbers of their nodes, and what is known of each. */
   #known = new Map()
+  /** The elements of what is scrolled away, in the order of their places. */
+  #away = []
   #words = document.createElement('div')
 
   /** `after` is called when the program has done what a reader wanted. */
@@ -532,7 +537,7 @@ class Readers {
       program.organza_wish(known.low, known.high, what, number)
       after()
     }
-    this.layer.style.cssText = `position: absolute; overflow: clip; opacity: 0; margin: 0; user-select: none;
+    this.layer.style.cssText = `position: absolute; overflow: hidden; opacity: 0; margin: 0; user-select: none;
       -webkit-user-select: none; touch-action: none; white-space: pre; font: 16px sans-serif`
     // What comes by itself is said from here: a reader hears of an element only when it was there before.
     this.#words.setAttribute('aria-live', 'polite')
@@ -545,6 +550,13 @@ class Readers {
       if (known) input.focus({ preventScroll: true })
     })
     this.layer.addEventListener('input', event => this.#slide(event.target))
+    this.layer.addEventListener('scroll', () => {
+      // At least a part of it is at the edge, and at most half of the way to the next one lies between them.
+      const nth = Math.ceil((this.layer.scrollTop - 1) / (2 * this.layer.clientHeight))
+      const known = this.#away[nth - 1]
+      this.layer.scrollTo(0, 0)
+      if (known) this.#wish(known, SHOW)
+    })
     this.layer.addEventListener('focusin', event => {
       this.#wish(this.#of(event.target), FOCUS)
       input.focus({ preventScroll: true })
@@ -573,6 +585,12 @@ class Readers {
     const size = this.#program.organza_find()
     if (!size) return
     const nodes = readNodes(this.#memory.bytes(this.#program.organza_found(), size))
+    const { clientWidth, clientHeight } = this.layer
+    this.#away = nodes.filter(node => node.flags & AWAY)
+    for (const [i, node] of this.#away.entries()) {
+      const [width, height] = [Math.min(node.width, clientWidth), Math.min(node.height, clientHeight)]
+      Object.assign(node, { x: 0, y: 2 * clientHeight * (i + 1), width, height })
+    }
     const there = new Set(nodes.map(node => node.id))
     for (const [id, { element }] of this.#known) if (!there.has(id)) (element.remove(), this.#known.delete(id))
     // The last child that each element has got so far.

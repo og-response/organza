@@ -263,7 +263,23 @@ try {
   for (let i = 0; i < 20 && await active() !== 'Newsletter'; i++) await tab.key('Tab', 'Tab').then(() => wait(250))
   check('Tab takes it along', await active() === 'Newsletter', await active())
 
-  // The rows of the area at the bottom.
+  // A reader that comes to something has the browser scroll to it. The rows of the area at the bottom.
+  const row = name => `[...document.querySelectorAll('[id^=organza-]')].find(e => e.textContent === '${name}')`
+  const lies = name => tab.run(`{ const { y, height } = ${row(name)}.getBoundingClientRect(); y + height / 2 }`)
+  const resting = await tab.look('window-before-reader')
+  const [top, away] = [await lies('Row 1'), await lies('Row 12')]
+  check('a row out of view is not where the page shows something', away > 760, away)
+  for (const [name, block] of [['Row 12', 'center'], ['Row 1', 'nearest'], ['Row 9', 'start'], ['Row 1', 'end']]) {
+    await tab.run(`${row(name)}.scrollIntoView({ block: '${block}' })`)
+    await tab.rest()
+    await wait(300)
+    const at = await lies(name)
+    check(`the page shows ${name} to a reader that comes to it`, at > top - 20 && at < 760, at)
+    if (name === 'Row 12') check('and draws it', differ(resting, await tab.look('window-reader')) > 300)
+  }
+  check('and the first row is back in its place', Math.abs(await lies('Row 1') - top) < 1, await lies('Row 1'))
+
+  // The wheel, over the same rows.
   await tab.mouse('mouseMoved', 200, 700)
   await tab.rest()
   const before = await tab.look('window-before-scroll')
