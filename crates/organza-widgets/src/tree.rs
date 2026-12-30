@@ -3,11 +3,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use organza::{Canvas, El, Key, Lasting, Local, Slot, Ui, canvas, div};
+use organza::{Canvas, El, Key, Lasting, Local, NodeId, Slot, Ui, canvas, div};
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::kept::{Handle, Kept};
+use crate::kept::{Handle, Kept, OnPage};
 use crate::rows::{self, Listed, Listing, Rows};
 use crate::select::chevron;
 use crate::theme::DISABLED;
@@ -185,7 +185,7 @@ impl Tree {
         let mut flat = Vec::new();
         flatten(items.into_iter().collect(), 0, &mut flat);
         let at = self.0.get().take(flat);
-        self.page().show(ui, at);
+        self.page(ui).show(ui, at);
     }
 
     /// The id of the selected item.
@@ -202,14 +202,14 @@ impl Tree {
             let items = self.0.get().items.borrow();
             items[..at].iter().filter(|item| item.end > at).for_each(|holder| holder.open.set(true));
         }
-        let page = self.page();
+        let page = self.page(ui);
         page.show(ui, at);
         rows::choose(&page, ui, page.rows.at());
     }
 
     /// The nodes that show it, or some that are on no page.
-    fn page(&self) -> Rc<State> {
-        self.0.page(State::new)
+    fn page(&self, ui: &Ui) -> Rc<State> {
+        self.0.page(ui, State::new)
     }
 }
 
@@ -327,6 +327,12 @@ impl State {
             _ => return false,
         }
         true
+    }
+}
+
+impl OnPage for State {
+    fn node(&self) -> Option<NodeId> {
+        self.rows.view.get()
     }
 }
 
@@ -479,6 +485,20 @@ mod tests {
         ui.append(root, div().flex_col().size_full().child(tree.el().h(200.)));
         settle(&mut ui);
         assert!(rows(&ui).contains(">a30.1"), "what is selected meanwhile comes into view");
+    }
+
+    #[test]
+    fn a_tree_hears_its_handle_after_an_element_of_it_was_thrown_away() {
+        let tree = many("a");
+        let mut ui = page(&tree);
+        drop(tree.el());
+        tree.select(&mut ui, Some(11));
+        settle(&mut ui);
+        assert!(rows(&ui).starts_with("a1 >a1.1 "), "{}", rows(&ui));
+        drop(tree.el());
+        tree.set_items(&mut ui, [TreeItem::new(1, "new")]);
+        settle(&mut ui);
+        assert_eq!(rows(&ui), "new");
     }
 
     #[test]

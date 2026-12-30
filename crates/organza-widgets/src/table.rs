@@ -9,7 +9,7 @@ use organza::{Canvas, Cursor, DragPhase, El, Key, Lasting, Local, NodeId, Role, 
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::kept::{Handle, Kept};
+use crate::kept::{Handle, Kept, OnPage};
 use crate::rows::{self, Listed, Listing, Rows};
 use crate::select::chevron;
 use crate::theme::DISABLED;
@@ -194,7 +194,7 @@ impl Table {
 
     /// Shows the data again: there are `count` rows now. The selected row stays by its number.
     pub fn refresh(&self, ui: &mut Ui, count: usize) {
-        rows::reset(&self.page(), ui, count, self.selected());
+        rows::reset(&self.page(ui), ui, count, self.selected());
     }
 
     /// The selected row.
@@ -204,12 +204,12 @@ impl Table {
 
     /// Selects `row` and scrolls it into view, or selects none. It does not call `on_select`.
     pub fn select(&self, ui: &mut Ui, row: Option<usize>) {
-        rows::choose(&self.page(), ui, row);
+        rows::choose(&self.page(ui), ui, row);
     }
 
     /// The nodes that show it, or some that are on no page.
-    fn page(&self) -> Rc<State> {
-        self.0.page(State::new)
+    fn page(&self, ui: &Ui) -> Rc<State> {
+        self.0.page(ui, State::new)
     }
 }
 
@@ -416,6 +416,12 @@ impl State {
     }
 }
 
+impl OnPage for State {
+    fn node(&self) -> Option<NodeId> {
+        self.rows.view.get()
+    }
+}
+
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
         let (this, new) = (&self.source, &next.source);
@@ -602,7 +608,7 @@ mod tests {
             let table = Theme::light().table(columns(), 3, |_, _| String::new());
             let table = if sorts { table.on_sort(|_, _, _| {}) } else { table };
             let ui = page(&table);
-            let titles = ui.children(table.page().head.get().unwrap());
+            let titles = ui.children(table.page(&ui).head.get().unwrap());
             let words = ui.children(titles[1]).into_iter().find(|&id| ui.text(id) == Some("Size")).unwrap();
             let cell = ui.bounds(ui.children(rows(&ui)[0].id)[1]).unwrap();
             assert_eq!(ui.bounds(words).unwrap().right(), cell.right() - super::PAD);
@@ -792,6 +798,20 @@ mod tests {
         click(&mut ui, point(20., 210.));
         settle(&mut ui);
         assert!(rows(&ui).iter().all(|n| !n.selected), "the handler has the table that is seen");
+    }
+
+    #[test]
+    fn a_table_hears_its_handle_after_an_element_of_it_was_thrown_away() {
+        let table = wide("a");
+        let mut ui = page(&table);
+        drop(table.el());
+        table.select(&mut ui, Some(1));
+        settle(&mut ui);
+        assert!(rows(&ui)[1].selected);
+        drop(table.el());
+        table.refresh(&mut ui, 1);
+        settle(&mut ui);
+        assert_eq!(rows(&ui).len(), 1);
     }
 
     #[test]

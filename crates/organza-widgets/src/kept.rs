@@ -5,17 +5,19 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
-use organza::{DrawRun, draw_run};
+use organza::{DrawRun, NodeId, Ui, draw_run};
 
 /// The data `S` of a widget: what the app gave to it, and what the user did with it. `W` is the state of the nodes that
 /// show it, which are made anew for each page that the widget comes to.
 pub(crate) struct Kept<S, W> {
     data: S,
-    shown_by: RefCell<Weak<W>>,
+    /// The states of the nodes that show it, the latest last. An element of it may be thrown away or be on no page yet.
+    shown_by: RefCell<Vec<Weak<W>>>,
     /// The run of the view that made it while it drew.
     made_in: Option<DrawRun>,
-    /// The last run of that view that drew it. A handler or another view may show it too, as in a dialog.
-    drawn_in: Cell<Option<DrawRun>>,
+    /// Whether a later run of that view drew it again, so it is one that the app keeps. A handler or another view may show
+    /// one that is made anew too, as in a dialog.
+    is_drawn_again: Cell<bool>,
     /// The widget that took over what the app gave to this one.
     became: OnceCell<Rc<Kept<S, W>>>,
 }
@@ -24,24 +26,32 @@ impl<S, W> Kept<S, W> {
     /// Whether this widget goes on as `next`, which a view drew in its place: when `next` is the same one, or when the view
     /// makes the widget anew each time that it draws. Those that the app keeps have nodes of their own.
     pub fn fits(&self, next: &Kept<S, W>) -> bool {
-        std::ptr::eq(self, next) || self.is_of_one_run() && next.is_of_one_run()
+        std::ptr::eq(self, next)
+            || is_after(&next.made_in, &self.made_in) && !self.is_drawn_again.get() && !next.is_drawn_again.get()
     }
 
-    /// Whether a view made it and drew it in the same run, and never drew it again.
-    fn is_of_one_run(&self) -> bool {
-        self.made_in.is_some() && self.drawn_in.get() == self.made_in
+    /// Notes that `page` shows it, and that it is the latest that does.
+    fn show_in(&self, page: &Rc<W>) {
+        let mut pages = self.shown_by.borrow_mut();
+        pages.retain(|held| held.strong_count() > 0 && !std::ptr::eq(held.as_ptr(), Rc::as_ptr(page)));
+        pages.push(Rc::downgrade(page));
     }
 
     /// Goes on in `page` after a view drew it again as `next`. Returns whether that is another one, and what the app gave
     /// to it is to be taken over. Handles to `next` are handles to this one from now on.
     pub fn go_on(self: &Rc<Self>, page: &Rc<W>, next: &Rc<Self>) -> bool {
-        self.shown_by.replace(Rc::downgrade(page));
+        self.show_in(page);
         let is_other = !Rc::ptr_eq(self, next);
         if is_other {
             next.became.get_or_init(|| self.clone());
         }
         is_other
     }
+}
+
+/// Whether `run` is a later run of the view that `before` is one of.
+fn is_after(run: &Option<DrawRun>, before: &Option<DrawRun>) -> bool {
+    run.as_ref().zip(before.as_ref()).is_some_and(|(run, before)| run.is_after(before))
 }
 
 impl<S, W> Deref for Kept<S, W> {
@@ -62,7 +72,7 @@ impl<S, W> Handle<S, W> {
             data,
             shown_by: RefCell::default(),
             made_in: draw_run(),
-            drawn_in: Cell::new(None),
+            is_drawn_again: Cell::new(false),
             became: OnceCell::new(),
         }))
     }
@@ -72,29 +82,42 @@ impl<S, W> Handle<S, W> {
         Handle(kept.clone())
     }
 
-    /// The widget.
+    /// The widget. When a view draws it in two places, one of them may have taken it over from the other.
     pub fn get(&self) -> &Rc<Kept<S, W>> {
-        self.0.became.get().unwrap_or(&self.0)
+        let mut kept = &self.0;
+        while let Some(older) = kept.became.get() {
+            kept = older;
+        }
+        kept
     }
 
     /// The state for new nodes, which `make` makes. They show the widget from now on.
     pub fn draw(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
         let kept = self.get();
-        let run = draw_run().filter(|run| kept.made_in.is_some_and(|made| run.is_same_view(made)));
-        if run.is_some() {
-            kept.drawn_in.set(run);
+        if is_after(&draw_run(), &kept.made_in) {
+            kept.is_drawn_again.set(true);
         }
         let page = Rc::new(make(kept.clone()));
-        kept.shown_by.replace(Rc::downgrade(&page));
+        kept.show_in(&page);
         page
     }
 
-    /// The state of the nodes that show the widget, for a change by the app. When it is on no page, `make` makes one
-    /// without nodes.
-    pub fn page(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
-        let page = self.get().shown_by.borrow().upgrade();
+    /// The state of the nodes in the page of `ui` that show the widget, for a change by the app. When it is not there,
+    /// `make` makes one without nodes.
+    pub fn page(&self, ui: &Ui, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W>
+    where
+        W: OnPage,
+    {
+        let is_there = |page: &Rc<W>| page.node().is_some_and(|node| ui.is_live(node));
+        let page = self.get().shown_by.borrow().iter().rev().filter_map(Weak::upgrade).find(is_there);
         page.unwrap_or_else(|| Rc::new(make(self.get().clone())))
     }
+}
+
+/// The state of nodes that show a widget.
+pub(crate) trait OnPage {
+    /// One of the nodes, which is there as long as the widget is on the page.
+    fn node(&self) -> Option<NodeId>;
 }
 
 impl<S, W> Clone for Handle<S, W> {

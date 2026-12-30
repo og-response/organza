@@ -10,8 +10,8 @@ use std::time::Duration;
 use organza::style::LengthPercentageAuto;
 use organza::text::{FontSpec, TextStyle, columns};
 use organza::{
-    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, Point, PointerButton,
-    PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
+    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, NodeId, Point,
+    PointerButton, PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
 };
 
 use super::CODE_FONT;
@@ -19,7 +19,7 @@ use super::buffer::{Buffer, CodePlace, Habits, Kind, Selection, column_at};
 use super::highlight::{CodeColors, Part, Syntax};
 use crate::Theme;
 use crate::callback::Callback;
-use crate::kept::{Handle, Kept};
+use crate::kept::{Handle, Kept, OnPage};
 use crate::theme::DISABLED;
 use crate::value::Given;
 
@@ -238,7 +238,7 @@ impl CodeEditor {
         if !same {
             let new = Buffer::new(code, self.0.get().habits());
             *self.0.get().buffer() = new;
-            self.page().refresh(ui, true);
+            self.page(ui).refresh(ui, true);
         }
     }
 
@@ -265,7 +265,7 @@ impl CodeEditor {
 
     /// Selects the code in `range`, with the caret at its end, and scrolls there. An empty range moves the caret.
     pub fn select(&self, ui: &mut Ui, range: Range<CodePlace>) {
-        self.page().with(ui, |buffer| {
+        self.page(ui).with(ui, |buffer| {
             let (start, end) = (buffer.clamp(range.start), buffer.clamp(range.end));
             buffer.go(start, false);
             buffer.go(end, true);
@@ -274,7 +274,7 @@ impl CodeEditor {
 
     /// Puts `code` in the place of the selection, as one step that can be undone. It calls `on_change`.
     pub fn insert(&self, ui: &mut Ui, code: &str) {
-        self.page().change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             // Not a part of what was typed before.
             buffer.go(buffer.selection.head, true);
             buffer.insert(code, Kind::Other);
@@ -283,14 +283,14 @@ impl CodeEditor {
 
     /// Takes the last step of the user or of [`CodeEditor::insert`] back.
     pub fn undo(&self, ui: &mut Ui) {
-        self.page().change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             buffer.undo();
         });
     }
 
     /// Makes the last undone step again.
     pub fn redo(&self, ui: &mut Ui) {
-        self.page().change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             buffer.redo();
         });
     }
@@ -299,7 +299,7 @@ impl CodeEditor {
     pub fn focus(&self, ui: &mut Ui) {
         // This may put it on the page.
         ui.layout();
-        let page = self.page();
+        let page = self.page(ui);
         page.update(ui);
         if let Some(input) = page.input.get() {
             ui.focus(input);
@@ -307,8 +307,14 @@ impl CodeEditor {
     }
 
     /// The nodes that show it, or some that are on no page.
-    fn page(&self) -> Rc<State> {
-        self.0.page(State::new)
+    fn page(&self, ui: &Ui) -> Rc<State> {
+        self.0.page(ui, State::new)
+    }
+}
+
+impl OnPage for State {
+    fn node(&self) -> Option<NodeId> {
+        self.view.get()
     }
 }
 

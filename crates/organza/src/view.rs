@@ -11,7 +11,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash};
 use std::num::NonZeroU64;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::access::Access;
 use crate::el::{El, Parts, Refine, Slot, TextRefine, div};
@@ -66,8 +66,8 @@ impl<S: 'static> WeakView<S> {
 struct Held<S: 'static> {
     state: RefCell<S>,
     draw: RefCell<Rc<Draw<S>>>,
-    /// How often `draw` ran.
-    runs: Cell<u64>,
+    /// How often `draw` ran. See [`DrawRun`].
+    runs: Rc<Cell<u64>>,
     places: RefCell<Vec<Rc<Place>>>,
 }
 
@@ -89,43 +89,43 @@ impl Place {
 /// One run of the `draw` of a [`View`]. A widget with a handle notes in which one it was made: what each run makes anew is
 /// told so from what the app keeps.
 #[doc(hidden)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub struct DrawRun {
-    /// Where the view is in the memory.
-    view: usize,
+    /// The count of the runs of the view. While this points to it, no other view has its own at the same address.
+    view: Weak<Cell<u64>>,
     number: u64,
 }
 
 impl DrawRun {
-    /// Whether both are runs of the same view.
-    pub fn is_same_view(self, other: DrawRun) -> bool {
-        self.view == other.view
+    /// Whether this is a later run of the same view, and that view is still there to draw.
+    pub fn is_after(&self, before: &DrawRun) -> bool {
+        self.view.ptr_eq(&before.view) && self.number > before.number && self.view.strong_count() > 0
     }
 }
 
 thread_local! {
-    static RUN: Cell<Option<DrawRun>> = const { Cell::new(None) };
+    static RUN: RefCell<Option<DrawRun>> = const { RefCell::new(None) };
 }
 
 /// The run that goes on now: the inner one while a view draws another.
 #[doc(hidden)]
 pub fn draw_run() -> Option<DrawRun> {
-    RUN.get()
+    RUN.with_borrow(Clone::clone)
 }
 
 /// Lasts as long as a view draws, also when that panics. It holds the run around this one.
 struct Drawing(Option<DrawRun>);
 
 impl Drawing {
-    fn begin<S>(view: &Rc<Held<S>>) -> Drawing {
-        view.runs.set(view.runs.get() + 1);
-        Drawing(RUN.replace(Some(DrawRun { view: Rc::as_ptr(view).addr(), number: view.runs.get() })))
+    fn begin(runs: &Rc<Cell<u64>>) -> Drawing {
+        runs.set(runs.get() + 1);
+        Drawing(RUN.replace(Some(DrawRun { view: Rc::downgrade(runs), number: runs.get() })))
     }
 }
 
 impl Drop for Drawing {
     fn drop(&mut self) {
-        RUN.set(self.0);
+        RUN.set(self.0.take());
     }
 }
 
@@ -133,7 +133,7 @@ impl Drop for Drawing {
 /// loaded into the running app has a copy of `RUN` of its own, and that is the one that it asks.
 fn told<S: 'static>(draw: impl Fn(&S, &View<S>) -> El + 'static) -> Rc<Draw<S>> {
     Rc::new(move |state, view| {
-        let _drawing = Drawing::begin(&view.0);
+        let _drawing = Drawing::begin(&view.0.runs);
         draw(state, view)
     })
 }
@@ -191,7 +191,7 @@ impl<S: 'static> View<S> {
         View(Rc::new(Held {
             state: RefCell::new(state),
             draw: RefCell::new(told(draw)),
-            runs: Cell::new(0),
+            runs: Rc::default(),
             places: RefCell::default(),
         }))
     }
