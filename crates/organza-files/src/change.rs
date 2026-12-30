@@ -24,6 +24,14 @@ use crate::system;
 /// with the Explorer, only some users may make a link, and programs that show
 /// hidden files show the copy before it is whole.
 ///
+/// On Windows and Linux the small files of a folder go several at a time, unless
+/// one of the disks has a head to move or does not say so. `told` is still only
+/// called on the thread of the caller.
+///
+/// The system writes the copy to the disk when it suits it, as after a copy of a
+/// file manager, so a power cut soon after may take a part of it. [`relocate`]
+/// waits for the disk, since it removes the original.
+///
 /// `told` hears how many bytes are there so far, and answers whether to go on.
 /// When it answers `false` the error is `Interrupted`.
 pub fn copy(from: &Path, to: &Path, told: &mut dyn FnMut(u64) -> bool) -> io::Result<()> {

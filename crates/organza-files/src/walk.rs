@@ -2,6 +2,7 @@
 
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -156,7 +157,10 @@ impl Lanes {
             let lane = move || {
                 while let Some(file) = take(&next).filter(|_| !ended.load(Ordering::Relaxed)) {
                     let mut goes_on = |_| !ended.load(Ordering::Relaxed);
-                    let copied = Job::new(&mut goes_on).copy(&file);
+                    let copy = || Job::new(&mut goes_on).copy(&file);
+                    // The walk waits for word of each file, also of one that ended in a panic.
+                    let copied = catch_unwind(AssertUnwindSafe(copy))
+                        .unwrap_or_else(|_| Err(named(&file.from, io::Error::other("the copy broke off"))));
                     if tell.send(copied.map(|()| file.facts.len())).is_err() {
                         return;
                     }
