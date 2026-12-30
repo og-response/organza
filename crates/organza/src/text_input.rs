@@ -18,6 +18,7 @@ use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::input::PointerButton;
 use crate::layout::{ensure_lines, ensure_run};
+use crate::order::sort_by_key;
 use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
 use crate::text::{LineSpan, ShapedRun, TextStyle};
@@ -208,7 +209,7 @@ impl CaretMap {
     fn stops(&self) -> Vec<usize> {
         let mut stops: Vec<usize> =
             std::iter::once(0).chain(self.glyphs.iter().map(|g| g.0)).chain(std::iter::once(self.len)).collect();
-        stops.sort_unstable();
+        sort_by_key(&mut stops, |&stop| stop as u64);
         stops.dedup();
         stops
     }

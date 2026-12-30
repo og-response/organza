@@ -14,6 +14,7 @@
 use std::ops::Range;
 
 use organza::hash::FastMap;
+use organza::order::{key_of, sort_by_key};
 use organza::text::{FontId, ShapedGlyph, ShapedRun};
 
 use super::faces::{Face, Faces, Features, Style, features_of, set_like};
@@ -170,7 +171,7 @@ impl Shaper {
         }
         out.width = x as f32;
         if !out.glyphs.is_sorted_by(|a, b| a.x <= b.x) {
-            out.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+            sort_by_key(&mut out.glyphs, |g| key_of(g.x));
         }
         if self.units.capacity() > MAX_KEPT {
             self.forget();

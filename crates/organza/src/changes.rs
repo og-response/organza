@@ -5,6 +5,8 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use crate::order::sort_by_key;
+
 /// How many entries a layer keeps. The oldest is dropped beyond it. A buffer
 /// is up to three frames old, so this is room for 85 patches per frame.
 #[cfg(not(kani))]
@@ -66,7 +68,7 @@ impl Changes {
             return false;
         }
         ranges.extend(self.log.iter().filter(|(v, _)| *v > version).map(|(_, r)| r.clone()));
-        ranges.sort_by_key(|r| r.start);
+        sort_by_key(ranges, |r| r.start as u64);
         ranges.dedup_by(|r, last| {
             let joins = r.start <= last.end;
             if joins {

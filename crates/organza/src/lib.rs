@@ -96,6 +96,8 @@ mod leaf_layout;
 mod list;
 pub mod menu;
 mod notification;
+#[doc(hidden)]
+pub mod order;
 mod overlay;
 mod path;
 mod raster;

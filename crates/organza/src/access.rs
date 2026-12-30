@@ -6,6 +6,7 @@ use crate::el::El;
 use crate::focus::Key;
 use crate::geom::{Point, Rect};
 use crate::input::KeyModifiers;
+use crate::order::sort_by_key;
 use crate::scroll_metrics::ScrollMetrics;
 use crate::style;
 use crate::tree::{NONE, NodeId, Ui};
@@ -341,7 +342,7 @@ impl Ui {
         if children.iter().any(|c| index(c).is_some()) {
             // The nodes of a virtual grid are in no order. A child with no place stays before those with one.
             placed.extend(children);
-            placed.sort_by_key(index);
+            sort_by_key(&mut placed, |c| index(c).map_or(0, |place| place as u64 + 1));
             children = &placed;
         }
         for &c in children {

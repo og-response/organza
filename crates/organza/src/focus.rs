@@ -3,6 +3,7 @@
 
 use crate::geom::Point;
 use crate::input::KeyModifiers;
+use crate::order::sort_by_key;
 use crate::style;
 use crate::tree::{Handlers, LayerKind, NONE, NodeId, Ui};
 
@@ -290,7 +291,8 @@ impl Ui {
             let mut nodes = Vec::new();
             self.collect_focusable(root, &mut nodes);
             nodes.retain(|&n| self.nodes[n as usize].tab_index >= 0);
-            nodes.sort_by_key(|&n| self.nodes[n as usize].tab_index);
+            // None of them is below zero.
+            sort_by_key(&mut nodes, |&n| self.nodes[n as usize].tab_index as u64);
             order.extend(nodes);
         }
         order

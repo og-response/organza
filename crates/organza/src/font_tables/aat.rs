@@ -4,6 +4,7 @@
 use super::analysis::State;
 use super::read::{Data, Glyphs, Read, Work, fail};
 use crate::hash::FastMap;
+use crate::order::{pack, sort_by_key};
 
 /// Reads morx. A subtable on by default must stay still for every string the
 /// plan takes: the glyphs of the fewest classes that keep it still are refused.
@@ -138,7 +139,7 @@ fn machine(body: Data, kind: u8, state: &mut State) -> Read<()> {
         return Err(fail("fewer than four classes"));
     }
     let mut live: Vec<u16> = ALWAYS.iter().copied().chain(glyphs.iter().map(|g| g.1)).collect();
-    live.sort_unstable();
+    sort_by_key(&mut live, |&class| class as u64);
     live.dedup();
     let can_refuse = |class: u16| !ALWAYS.contains(&class);
     let mut refused: Vec<u16> = Vec::new();
@@ -150,7 +151,7 @@ fn machine(body: Data, kind: u8, state: &mut State) -> Read<()> {
         }
         let mut single: Vec<(usize, u16)> =
             live.iter().filter(|&&c| can_refuse(c)).map(|&c| (counts.get(&c).copied().unwrap_or(0), c)).collect();
-        single.sort_unstable();
+        sort_by_key(&mut single, |&(count, class)| (count as u64) << 16 | class as u64);
         for (_, class) in single {
             state.work.spend(live.len())?;
             let rest: Vec<u16> = live.iter().copied().filter(|&c| c != class).collect();
@@ -177,7 +178,7 @@ fn machine(body: Data, kind: u8, state: &mut State) -> Read<()> {
             }
         }
     }
-    refused.sort_unstable();
+    sort_by_key(&mut refused, |&class| class as u64);
     for (glyph, class) in glyphs {
         if refused.binary_search(&class).is_ok() {
             state.refuse(glyph)?;
@@ -248,7 +249,7 @@ impl<'a> AatLookup<'a> {
             _ => return Err(fail("a lookup of an unknown format")),
         }
         work.spend(ranges.len())?;
-        ranges.sort_unstable();
+        sort_by_key(&mut ranges, |&(first, last, at, many)| pack(&[first, last, at, many as u16]));
         if ranges.windows(2).any(|w| w[0].1 >= w[1].0) {
             return Err(fail("a lookup names a glyph twice"));
         }

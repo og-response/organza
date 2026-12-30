@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use crate::hash::{FastHasher, FastMap};
 use crate::hash_slots::HashSlots;
+use crate::order::{key_of, sort_by_key};
 
 use crate::color::Color;
 
@@ -274,7 +275,7 @@ pub(crate) fn letter_spaced(run: &ShapedRun, text: &str, spacing: f32) -> Shaped
         return run.clone();
     }
     if !spaced.glyphs.is_sorted_by(|a, b| a.x <= b.x) {
-        spaced.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        sort_by_key(&mut spaced.glyphs, |g| key_of(g.x));
     }
     spaced
 }

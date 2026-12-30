@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::color::Color;
 use crate::geom::Point;
+use crate::order::sort_by_key;
 use crate::tree::{NodeId, Paint, Ui};
 
 /// A spring ends when what is left to move is this fraction of its move.
@@ -393,7 +394,8 @@ impl Ui {
         waiting.retain(|t| self.is_live(t.node));
         let mut due: Vec<Timer> = waiting.extract_if(.., |t| t.at <= self.now).collect();
         self.timers = waiting;
-        due.sort_by_key(|t| t.at);
+        let first = due.iter().map(|t| t.at).min().unwrap_or(self.now);
+        sort_by_key(&mut due, |t| (t.at - first).as_nanos() as u64);
         for t in due {
             // A call before this one may have removed the node.
             if self.is_live(t.node) {

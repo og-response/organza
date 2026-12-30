@@ -2,6 +2,7 @@
 //! one list of rules, and the glyphs that a subtable of any type starts at.
 
 use super::read::{ClassDef, Coverage, Data, GlyphSet, Glyphs, Read, Work, fail};
+use crate::order::{pack, sort_by_key};
 
 /// What one position of a rule matches.
 pub(super) enum Part<'s> {
@@ -24,7 +25,7 @@ impl Classes {
         };
         let mut present: Vec<u16> = live.iter().map(|g| def.class(g)).collect();
         work.spend(present.len())?;
-        present.sort_unstable();
+        sort_by_key(&mut present, |&class| class as u64);
         present.dedup();
         Ok(Classes { def, present })
     }
@@ -125,7 +126,7 @@ pub(super) fn rules(
             let mut by_class: Vec<(u16, u16)> =
                 coverage.live(live, work)?.map(|(g, _)| (input_classes.def.class(g), g)).collect();
             work.spend(by_class.len())?;
-            by_class.sort_unstable();
+            sort_by_key(&mut by_class, |&(class, glyph)| pack(&[class, glyph]));
             for class in 0..sets {
                 let Some(set) = data.nullable16(sets_at + 2 + 2 * class)? else { continue };
                 let at = by_class.partition_point(|&(c, _)| (c as usize) < class);

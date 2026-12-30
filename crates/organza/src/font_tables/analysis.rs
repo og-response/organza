@@ -5,6 +5,7 @@ use super::context::{self, Part};
 use super::layout::{Gdef, Layout, Lookup, MARK};
 use super::read::{Coverage, Data, GlyphSet, Glyphs, Read, Work, fail};
 use super::{Ctx1, Ligature, Rule};
+use crate::order::{pack, sort_by_key};
 
 /// What is known while the tables are read.
 pub(super) struct State {
@@ -378,7 +379,7 @@ fn rule(
     if pairs.is_empty() {
         return Ok(None);
     }
-    pairs.sort_unstable();
+    sort_by_key(&mut pairs, |&(from, to)| pack(&[from, to]));
     pairs.dedup_by_key(|p| p.0);
     Ok(Some(Rule { pairs: pairs.into_boxed_slice(), prev, next }))
 }

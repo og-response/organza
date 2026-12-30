@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use organza::order::sort_by_key;
+
 mod data;
 
 #[cfg(test)]
@@ -376,7 +378,7 @@ fn find_pairs(
             open.truncate(depth);
         }
     }
-    pairs.sort_unstable();
+    sort_by_key(pairs, |&(open, _)| open as u64);
 }
 
 /// The second half: brackets take the direction of what is in them.
