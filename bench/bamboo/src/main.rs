@@ -7,7 +7,7 @@
 //! ```
 //!
 //! It reads the variables that BamboUI's programs read: `BENCH_ANIM=0` holds the page still, and `BENCH_FPS=1` prints how
-//! many changes a second it made. `--shoot PATH` draws the page into a picture instead of a window.
+//! many changes a second it made. On a Mac `--shoot PATH` draws the page into a picture instead of a window.
 //!
 //! Derived from BamboUI (Apache-2.0) and changed. See NOTICE.
 
@@ -377,6 +377,7 @@ fn main() {
 }
 
 /// Draws the page after ten changes into a picture at `path`, without a window.
+#[cfg(target_os = "macos")]
 fn shoot(options: WindowOptions, path: &str, build: impl FnOnce(&mut Ui) -> Box<dyn App>) {
     let drawn = organza_desktop::Headless::new(&options, 1., build).and_then(|mut page| {
         for _ in 0..10 {
@@ -388,4 +389,10 @@ fn shoot(options: WindowOptions, path: &str, build: impl FnOnce(&mut Ui) -> Box<
         eprintln!("bench-bamboo: {err}");
         std::process::exit(1);
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn shoot(_: WindowOptions, _: &str, _: impl FnOnce(&mut Ui) -> Box<dyn App>) {
+    eprintln!("bench-bamboo: --shoot works on a Mac only");
+    std::process::exit(2);
 }
