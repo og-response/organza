@@ -134,7 +134,7 @@ the same scenes in a window, with every program read from outside:
 | Program file, MB | 2.1 | 21.8 | 10.1 |
 
 The program is a `release` build of 22 December. Built as [an app that ships](docs/GUIDE.md#a-smaller-program-file) it has
-1.32 MB on Windows, 1.23 MB on macOS and 1.70 MB on Linux.
+1.36 MB on Windows, 1.25 MB on macOS and 1.73 MB on Linux.
 
 Organza draws all 240 frames a second in the seven scenes that ask for them, and takes 1.2 to 3.4
 times less GPU time than GPUI Fast. On an integrated GPU, measured before its last change, it took

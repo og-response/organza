@@ -36,5 +36,13 @@ xcrun simctl terminate "$device" org.organza.phone || true
 TEST_RUNNER_PICTURES=$pictures xcodebuild test -quiet -project "$here/Phone.xcodeproj" -scheme PhoneTests \
     -destination "id=$device" -derivedDataPath "$work/build" -resultBundlePath "$work/result.xcresult" && exit
 # It says only that a test failed.
-xcrun xcresulttool get test-results tests --path "$work/result.xcresult" | grep '"name"' | sort -u
+xcrun xcresulttool get test-results tests --path "$work/result.xcresult" > "$work/result.json"
+grep '"name"' "$work/result.json" | sort -u
+# XCTest says these two when the simulator does not answer it. No assertion of the test does.
+silent='Failed to (get screenshot: Timed out while requesting screenshot|set device orientation: Timed out waiting for confirmation of orientation change)'
+unanswered=$(grep -cE "\"name\" : \"PhoneTests\.swift:[0-9]+: $silent" "$work/result.json" || true)
+failures=$(grep -c '"nodeType" : "Failure Message"' "$work/result.json" || true)
+if [ "$unanswered" -gt 0 ] && [ "$unanswered" = "$failures" ]; then
+    echo "::error title=The simulator did not answer::No assertion failed, so this run does not say whether the app is right."
+fi
 exit 1

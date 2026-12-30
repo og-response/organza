@@ -12,18 +12,20 @@ released compiler and the sources of `ui` at v0.0.26.
 
 | | Better | By how much |
 | --- | --- | --- |
-| CPU time for a frame of a busy page | Organza | 3 times less on a Mac, 12 on Linux and 38 on Windows without a GPU |
-| Frames a second without a GPU | Organza | 64 to 120 against 12 to 90, but for one scene that needs only 32 |
-| Memory of a busy page | Organza | 19 to 77 % less on the machines of GitHub, 2 to 12 % on a Mac with an M5 Max |
-| Size of the program | Organza | 32 % smaller on macOS, 30 % on Windows and 2 % on Linux, where Blood's needs a library of 9.33 MB beside it |
+| CPU time for a frame of a busy page | Organza | 3 times less on a Mac, 10 to 17 on Linux and 37 on Windows without a GPU |
+| Frames a second without a GPU | Organza | 63 to 120 against 14 to 96, but for one scene that needs only 32 |
+| Memory of a busy page | Organza | 24 to 78 % less on the machines of GitHub, 2 to 12 % on a Mac with an M5 Max |
+| Size of the program | Organza | 31 % smaller on macOS, 28 % on Windows and as large on Linux, where Blood's needs a library of 9.33 MB beside it |
 | Ready controls | Organza | 59 of the 65 kinds that we looked for, against 31 |
-| Checking an app | Blood | 1.1 to 1.5 times sooner from nothing, 2 to 9 times after an edit |
-| Building an app for development | neither | after a changed text level on macOS and Linux, and Blood 1.5 times sooner on Windows |
+| Checking an app | Blood | 1.1 to 1.7 times sooner from nothing, 1.7 to 9 times after an edit |
+| Building an app for development | neither | after a changed text level on macOS and Linux, and Blood 1.4 times sooner on Windows |
 | Building a small program | Rust | 1.2 to 5.8 times sooner, but not after a comment on macOS and Linux |
 | Speed of the language | neither | within 5 % on average |
 | Regular expressions, TOML, Markdown | Blood | 1.6 to 3.5 times faster than the usual crates, and 1.6 to 1.9 times than Organza's own reader of Markdown |
 | A page that follows from its state | neither | both have it, Organza since 30 December. See [the counter](#a-button-that-counts) |
 | Screen readers | Organza | both have them on macOS, Windows, iOS, Android and in a browser. Blood has none on Linux |
+
+The two sections that follow are of a Mac with an M5 Max, measured before Organza's node became smaller.
 
 ## The same small app in both
 
@@ -113,47 +115,47 @@ What to keep in mind:
 
 ## The same pages on three systems
 
-The same nine scenes on the machines of GitHub, on 30 December 2026, five rounds of two seconds. Each cell is Blood /
-Organza. Linux and Windows have no GPU there: the processor draws, so the CPU time is all the work of a frame. The Mac is
-a virtual one with three cores. An asterisk means that the ranges of the two overlap.
+The same nine scenes on the machines of GitHub, on the evening of 30 December 2026, five rounds of two seconds. Each
+cell is Blood / Organza. Linux and Windows have no GPU there: the processor draws, so the CPU time is all the work of a
+frame. The Mac is a virtual one with three cores. An asterisk means that the ranges of the two overlap.
 
 CPU time for a frame, in ms:
 
 | Scene | Mac | Linux | Windows |
 | --- | --- | --- | --- |
-| Spinner | 1.01 / 0.42 | 49.86 / 0.29 | 194.08 / 0.26 |
-| Scroll the sidebar | 1.67 / 0.46 | 49.66 / 8.50 | 197.42 / 12.77 |
-| Scroll a page | 1.57 / 0.45 | 49.66 / 8.04 | 196.74 / 12.37 |
-| Scroll a table | 2.56 / 0.87\* | 69.02 / 11.50 | 295.12 / 17.78 |
-| Refresh a table | 1.50 / 0.74 | 68.32 / 2.04 | 281.24 / 0.74 |
-| Scroll a list | 1.86 / 0.56 | 40.58 / 6.87 | 156.76 / 11.72 |
-| Trading: quotes | 6.28 / 2.18 | 76.80 / 11.49 | 292.87 / 18.78 |
-| Trading: scroll | 6.90 / 1.87 | 76.94 / 7.20 | 299.37 / 11.51 |
-| Trading: hover | 5.74 / 1.88 | 76.57 / 6.36 | 302.37 / 10.98 |
-| **Blood ÷ Organza, geometric mean** | **3.0** | **12.3** | **38.2** |
+| Spinner | 0.86 / 0.33 | 89.43 / 0.37 | 176.64 / 0.26 |
+| Scroll the sidebar | 1.03 / 0.42 | 90.62 / 11.33 | 176.19 / 10.75 |
+| Scroll a page | 1.53 / 0.33 | 89.77 / 10.91 | 177.99 / 10.62 |
+| Scroll a table | 1.63 / 0.93\* | 128.57 / 15.08 | 254.57 / 15.86 |
+| Refresh a table | 3.49 / 0.80 | 125.05 / 2.67 | 247.70 / 1.23 |
+| Scroll a list | 1.36 / 0.65\* | 72.40 / 9.17 | 138.17 / 8.72 |
+| Trading: quotes | 5.79 / 2.08 | 136.89 / 14.94 | 257.85 / 16.41 |
+| Trading: scroll | 7.12 / 1.79 | 136.46 / 9.86 | 262.16 / 9.71 |
+| Trading: hover | 6.21 / 1.55 | 136.11 / 8.79 | 257.83 / 8.34 |
+| **Blood ÷ Organza, geometric mean** | **3.0** | **16.6** | **36.9** |
 
 Frames a second, of 120 that were asked for, and memory in MB:
 
 | Scene | Mac | | Linux | | Windows | |
 | --- | --- | --- | --- | --- | --- | --- |
 | | Frames | Memory | Frames | Memory | Frames | Memory |
-| Spinner | 58 / 48\* | 37 / 17 | 75 / 120 | 56 / 34 | 18 / 120 | 71 / 17 |
-| Scroll the sidebar | 55 / 49\* | 37 / 18 | 75 / 120 | 57 / 35 | 18 / 120 | 71 / 19 |
-| Scroll a page | 57 / 54\* | 37 / 17 | 75 / 120 | 56 / 35 | 18 / 120 | 70 / 19 |
-| Scroll a table | 56 / 46\* | 25 / 18 | 55 / 120 | 49 / 35 | 13 / 120 | 60 / 21 |
-| Refresh a table | 19 / 18\* | 23 / 18 | 30 / 32 | 48 / 35 | 13 / 32 | 60 / 19 |
-| Scroll a list | 57 / 52\* | 22 / 18 | 90 / 120 | 48 / 35 | 23 / 120 | 59 / 21 |
-| Trading: quotes | 18 / 41 | 43 / 25 | 46 / 64 | 64 / 45 | 12 / 64 | 76 / 30 |
-| Trading: scroll | 52 / 52\* | 51 / 25 | 45 / 120 | 67 / 46 | 12 / 116 | 97 / 32 |
-| Trading: hover | 49 / 45\* | 44 / 25 | 46 / 116 | 64 / 45 | 12 / 112 | 76 / 29 |
+| Spinner | 55 / 54\* | 37 / 16 | 43 / 120 | 56 / 33\* | 20 / 117 | 71 / 16 |
+| Scroll the sidebar | 52 / 50\* | 37 / 17 | 42 / 120 | 57 / 34 | 20 / 116 | 70 / 19 |
+| Scroll a page | 52 / 48\* | 37 / 16 | 42 / 120 | 56 / 34 | 20 / 116 | 70 / 19 |
+| Scroll a table | 60 / 53\* | 25 / 17 | 30 / 120 | 49 / 35 | 15 / 115 | 59 / 20 |
+| Refresh a table | 16 / 18\* | 24 / 17 | 28 / 32 | 48 / 34 | 15 / 32 | 60 / 18 |
+| Scroll a list | 60 / 48\* | 22 / 17 | 52 / 120 | 48 / 34 | 26 / 116 | 59 / 20 |
+| Trading: quotes | 20 / 40 | 43 / 22 | 27 / 63 | 64 / 44 | 14 / 63 | 76 / 29 |
+| Trading: scroll | 54 / 53\* | 51 / 23 | 26 / 111 | 67 / 44 | 14 / 115 | 97 / 30 |
+| Trading: hover | 53 / 53\* | 44 / 22 | 27 / 108 | 64 / 44 | 14 / 112 | 76 / 28 |
 
 The program, built as an app that ships and without its tables for a debugger:
 
 | | Blood | Organza |
 | --- | --- | --- |
-| macOS | 1.80 MB | **1.23 MB** |
-| Windows | 1.88 MB | **1.32 MB** |
-| Linux | 1.73 MB, and `libwgpu_native.so` of 9.33 MB beside it | **1.70 MB**, and the libraries that a desktop has |
+| macOS | 1.80 MB | **1.25 MB** |
+| Windows | 1.88 MB | **1.36 MB** |
+| Linux | 1.73 MB, and `libwgpu_native.so` of 9.33 MB beside it | 1.73 MB, and the libraries that a desktop has |
 
 What this shows and what not:
 
@@ -163,8 +165,13 @@ What this shows and what not:
 - The virtual Mac gives a program about half of the frames it asks for. Its frame rates say little.
 - Nobody saw these windows: both programs drew into a texture. We measured Windows with a real GPU against GPUI, not
   against Blood.
-- The numbers move by up to a third from one run to the next, as the machines differ. In six or more runs the mean was
-  2.4 to 3.1 on the Mac, 12 to 17 on Linux and 33 to 41 on Windows.
+- The numbers move from one run to the next, as the machines differ. A second run of the same version gave 2.8 on the
+  Mac, 9.7 on Linux and 38 on Windows. In nine or more runs the mean was 2.4 to 3.1 on the Mac, 9.7 to 17 on Linux and
+  33 to 41 on Windows.
+- That evening Organza's node had become smaller, 368 bytes in place of 904. The version from before it ran at the same
+  time: on average the new one takes 8 % less memory in these scenes on the Mac, 4 % on Windows and 2 % on Linux. The
+  time of a frame differs by no more than between two runs. The program of the new version, which has more in it than the
+  smaller node, is 0.02 to 0.04 MB larger.
 - Organza was built with the [settings](GUIDE.md#a-smaller-program-file) for a small file. They make a frame 10 to 14 %
   more work for the CPU, which is in these times.
 
@@ -247,15 +254,15 @@ The program of the nine scenes with the library it is written with, in ms, the m
 
 | | From nothing | A comment added | A text changed |
 | --- | --- | --- | --- |
-| Check, Mac | 2630 / 3796 | 45 / 275 | 52 / 274 |
-| Check, Linux | 2171 / 3244 | 28 / 246 | 42 / 240 |
-| Check, Windows | 4459 / 5050 | 219 / 465 | 242 / 468 |
-| Development build, Mac | 10230 / 6820 | 913 / 986 | 1078 / 1051 |
-| Development build, Linux | 6062 / 6870 | 729 / 849 | 868 / 844 |
-| Development build, Windows | 7870 / 12646 | 1176 / 2172 | 1482 / 2168 |
+| Check, Mac | 2580 / 4310 | 42 / 300 | 50 / 307 |
+| Check, Linux | 2503 / 4041 | 31 / 289 | 47 / 293 |
+| Check, Windows | 3636 / 4176 | 194 / 364 | 213 / 363 |
+| Development build, Mac | 10348 / 7371 | 1013 / 1108 | 1126 / 1101 |
+| Development build, Linux | 7024 / 8703 | 779 / 1066 | 995 / 1076 |
+| Development build, Windows | 6719 / 10645 | 998 / 1718 | 1196 / 1698 |
 
 Here Blood checks sooner on all three systems. After a changed text a development build takes both about as long on the
-Mac and on Linux, and Rust 1.5 times longer on Windows. This is the time of `rustc` and Cargo for a program of all nine
+Mac and on Linux, and Rust 1.4 times longer on Windows. This is the time of `rustc` and Cargo for a program of all nine
 scenes. Organza's own part is small: a new app with one page and Organza is checked again in 44 to 47 ms on an M5 Max,
 and an empty program in 37 ms.
 
@@ -296,10 +303,12 @@ machine with Linux). Its authors call them exploratory. We did not run these aga
 - The builds were run two or three times each, on code made for the test.
 - None of this says how fast a window is. We found no published times for Blood's `ui`, only our own above.
 
-All of our numbers on the three systems are in
-[`bench/results/2026-12-30-1258-blood`](../bench/results/2026-12-30-1258-blood), every single run is
-[in the history](https://github.com/og-response/organza/tree/d3414a5/bench/results/2026-12-30-1258-blood), and
-[`bench/blood`](../bench/blood) makes them again.
+The pages on the three systems, and building them, are in
+[`bench/results/2026-12-30-1928-blood`](../bench/results/2026-12-30-1928-blood): the run of the tables, a second one and
+the version with the larger node. The languages and the libraries are in
+[`bench/results/2026-12-30-1258-blood`](../bench/results/2026-12-30-1258-blood), whose single runs are
+[in the history](https://github.com/og-response/organza/tree/d3414a5/bench/results/2026-12-30-1258-blood).
+[`bench/blood`](../bench/blood) makes all of them again.
 
 ## A button that counts
 
