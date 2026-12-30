@@ -1,12 +1,15 @@
-//! Checkboxes and switches: two-state controls that share their click handling.
+//! Checkboxes, switches and buttons that stay pressed: two-state controls that share their click handling.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::Display;
-use organza::{AccessValue, Canvas, Color, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, point, text};
+use organza::{
+    AccessValue, Canvas, Color, Cursor, El, IconId, Lasting, Local, Role, Slot, Ui, canvas, div, icon, point, text,
+};
 
+use crate::button::{ICON, PADDING};
 use crate::callback::Callback;
 use crate::theme::DISABLED;
 use crate::value::{Given, Show};
@@ -141,9 +144,81 @@ impl Theme {
             .child(puck_el)
             .on_click(move |ui, _| toggle.get().flip(ui))
     }
+
+    /// A button with `label` that stays pressed: in the accent colour while it
+    /// is `on`, and as [`Theme::button`] while it is not. A press, Enter or
+    /// Space flips it, shows the new state and calls `on_change` once with it.
+    /// For something that is on or off and acts at once, such as Bold or a
+    /// filter. A screen reader says it as a checkbox. For several side by side
+    /// use [`Theme::toggle_group`], and for one of several [`Theme::segmented`].
+    /// Give it a [`Value`] to read and set it from outside.
+    pub fn toggle_button(
+        &self,
+        label: &str,
+        on: impl Into<Value<bool>>,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> El {
+        let face = self.pressable(self.surface, self.hover, self.pressed, self.border).px(14.).py(PADDING);
+        let off = [self.surface, self.hover, self.border];
+        self.stays_pressed(face, text(label).text_size(self.text_size), off, on.into(), on_change)
+    }
+
+    /// A square button with an icon that stays pressed, as [`Theme::toggle_button`]
+    /// does. While it is off it has no fill and no border, as [`Theme::icon_button`].
+    /// `name` is what a screen reader says, such as "Bold".
+    pub fn icon_toggle(
+        &self,
+        picture: IconId,
+        name: &str,
+        on: impl Into<Value<bool>>,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> El {
+        let clear = Color::TRANSPARENT;
+        let face = self.pressable(clear, self.hover, self.pressed, clear);
+        let face = face.access_label(name).flex_shrink_0().size(self.button_height());
+        self.stays_pressed(face, icon(picture).size(ICON), [clear, self.hover, clear], on.into(), on_change)
+    }
+
+    /// Makes `face` a button that stays pressed, with `mark` on it. `off` are its fill, its fill under the pointer and
+    /// its edge while it is off.
+    fn stays_pressed(
+        &self,
+        face: El,
+        mark: El,
+        off: [Color; 3],
+        value: Value<bool>,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> El {
+        let on = value.get();
+        let (button, words) = (Slot::default(), Slot::default());
+        let looks = [(off, self.text), ([self.accent, self.accent.opacity(0.85), self.accent], self.on_accent)];
+        let show = {
+            let (button, words) = (button.clone(), words.clone());
+            move |ui: &mut Ui, on: bool, _: bool| {
+                let ([fill, hover, edge], ink) = looks[usize::from(on)];
+                if let (Some(button), Some(words)) = (button.get(), words.get()) {
+                    ui.set_paint(button, |p| (p.bg, p.border_color) = (fill, edge));
+                    ui.set_hover(button, |r| r.bg = Some(hover));
+                    ui.set_text_color(words, ink);
+                }
+            }
+        };
+        let toggle = Toggle::new(self, value, show, on_change);
+        let ([fill, hover, edge], ink) = looks[usize::from(on)];
+        face.local(&toggle)
+            .slot(&toggle.get().root)
+            .slot(&button)
+            .role(Role::CheckBox)
+            .access_value(AccessValue::Toggled(on))
+            .bg(fill)
+            .hover_bg(hover)
+            .border_color(edge)
+            .child(mark.slot(&words).text_color(ink))
+            .on_click(move |ui, _| toggle.get().flip(ui))
+    }
 }
 
-/// The state of a checkbox or a switch.
+/// The state of a checkbox, a switch or a button that stays pressed.
 struct Toggle<S> {
     value: Value<bool>,
     root: Slot,
@@ -482,5 +557,43 @@ mod tests {
         assert!(ring_is(&ui, track, theme.focus));
         assert!(!filled_with(&ui, track, theme.focus));
         assert_eq!(ui.layout_size(track), size);
+    }
+
+    #[test]
+    fn a_toggle_button_stays_in_the_accent_colour_until_the_next_press() {
+        let theme = Theme::light();
+        let log = Log::default();
+        let mut ui = ui_with(theme.toggle_button("Bold", false, logging(&log)));
+        let button = widget(&ui);
+        assert!(filled_with(&ui, button, theme.surface));
+        click_on(&mut ui, button);
+        move_to(&mut ui, organza::point(390., 290.));
+        assert!(filled_with(&ui, button, theme.accent));
+        assert!(focus_drawn(&ui, theme.on_accent), "its words can be read on it");
+        ui.focus(button);
+        key(&mut ui, "space");
+        assert!(filled_with(&ui, button, theme.surface));
+        assert_eq!(*log.borrow(), [true, false]);
+        assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
+    }
+
+    #[test]
+    fn an_icon_toggle_is_as_large_as_an_icon_button_and_has_a_name_and_a_state() {
+        let (theme, on) = (Theme::light(), crate::Value::new(true));
+        let row = organza::div().flex_row().items_start();
+        let row = row.child(theme.icon_toggle(an_icon(), "Bold", &on, |_, _| {}));
+        let mut ui = ui_with(row.child(theme.icon_button(an_icon(), "Close")));
+        let [toggle, button] = [0, 1].map(|index| child(&ui, widget(&ui), index));
+        assert_eq!(ui.layout_size(toggle), ui.layout_size(button));
+        assert!(filled_with(&ui, toggle, theme.accent));
+        let heard = |ui: &organza::Ui| {
+            let node = ui.access_tree().remove(0);
+            (node.role, node.label, node.value)
+        };
+        assert_eq!(heard(&ui), (organza::Role::CheckBox, "Bold".into(), organza::AccessValue::Toggled(true)));
+        on.set(&mut ui, false);
+        ui.prepare();
+        assert_eq!(heard(&ui).2, organza::AccessValue::Toggled(false));
+        assert!(!filled_with(&ui, toggle, theme.accent));
     }
 }

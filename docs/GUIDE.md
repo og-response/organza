@@ -1659,6 +1659,62 @@ nor drawn, and keep what the user typed in them.
 `Option<usize>`, the second as a `bool`. What is closed takes no space, costs no layout
 and is not reached by Tab.
 
+`Theme::rating(stars, most, on_change)` is a row of stars. A press on one fills it and those before it, and a
+press on the last filled one empties them all, so 0 is an answer too. For a screen reader it is a slider.
+
+### Ways through an app
+
+| Call | What it is |
+| --- | --- |
+| `theme.sidebar(items, chosen, on_change)` | the places of an app under each other |
+| `theme.sidebar_rail(items, chosen, on_change)` | the same in 56 px, with the icons alone |
+| `theme.toolbar()` | a bar of controls at the top, which you chain with `child` |
+| `theme.status_bar()` | a thin bar of small words at the bottom |
+| `theme.breadcrumb(path, on_open)` | the way to a page, such as Home › Projects › Organza |
+| `theme.pagination(page, count, on_change)` | the numbers of the pages of a long list |
+| `theme.stepper(steps, at, on_change)` | the steps of something that takes several pages |
+
+A `SidebarItem` has a title, and may have an `icon`, a `badge` at its right and a `section`, which is a title over
+it for a new part. The sidebar takes and gives the index of a place, and shows no pages itself: the app does that in
+`on_change`. In the rail the title is a tooltip, a badge is a dot and a place without an icon has its first
+letters.
+
+```rust
+use organza::{El, View, div, text};
+use organza_widgets::{SidebarItem, Theme};
+
+fn mail(theme: &Theme) -> El {
+    let theme = theme.clone();
+    let draw = move |place: &usize, view: &View<usize>| {
+        let places = [
+            SidebarItem::new("Inbox").badge("12"),
+            SidebarItem::new("Sent"),
+            SidebarItem::new("Work").section("Labels"),
+        ];
+        let sidebar = theme.sidebar(places, *place, view.on_value(|place: &mut usize, to| *place = to));
+        let tools = theme.toolbar().access_label("Message").child(theme.button("Reply")).child(theme.button("Archive"));
+        let page = div().flex_1().p(16.).child(text(format!("Place {place}")).text_color(theme.text));
+        let state = theme.status_bar().child(text("Up to date")).child(div().flex_1()).child(text("3 new"));
+        let main = div().flex_1().min_w_0().flex_col().child(tools).child(page).child(state);
+        div().size_full().flex_row().child(sidebar.access_label("Places")).child(main)
+    };
+    View::new(0, draw).el().size_full()
+}
+```
+
+In a toolbar Left and Right go from one control to the next, Home and End to the first and the last. A control that uses
+these keys itself, such as a text field, keeps them. Tab stops at each control as everywhere.
+
+Of a path with more than five places the breadcrumb shows the first and the last three. The others are in a menu behind
+`…`. `on_open` gets the index in the whole path. The last place is the page itself and cannot be pressed.
+
+`pagination` counts its pages from 0 and writes them from 1. Of more than seven it shows the first, the last and those beside the
+one that shows, and its numbers keep their places while the user goes through the pages. Tab stops once, and Left, Right, Home
+and End go to another page.
+
+In a stepper the steps before `at` have a check mark, and `at` past the end says that all are done. The user can only go
+back to a step that is done. To go on is for a button of the page, which knows whether the step is filled in and sets the `Value`.
+
 ### Progress
 
 `Theme::progress(value)` is a bar filled from 0 to 1. Give it a `Value` and set that as
@@ -1704,9 +1760,42 @@ fn write_a_note(ui: &mut Ui, theme: &Theme) -> El {
 }
 ```
 
+### Buttons that stay pressed, and buttons with a menu
+
+| Call | What it is |
+| --- | --- |
+| `theme.toggle_button(label, on, on_change)` | a button that stays pressed until the next press |
+| `theme.icon_toggle(icon, name, on, on_change)` | the same with an icon, as high as an icon button |
+| `theme.toggle_group(options, on, on_change)` | some of these side by side, of which any number is on |
+| `theme.menu_button(label, menu)` | a button with an arrow, which opens a menu under it |
+| `theme.split_button(label, menu, on_click)` | a button that does the usual thing, with an arrow for the other ways |
+
+A toggle group takes and gives the indices of those that are on, from the lowest. It is one stop for Tab, and the arrow
+keys move the focus in it without a change. For one of several use a segmented control.
+
+```rust
+use organza::{El, Menu, MenuItem};
+use organza_widgets::Theme;
+
+fn tools(theme: &Theme) -> El {
+    let ways = Menu::new("More ways to save")
+        .item(MenuItem::new("Save as…", |_| println!("save as")))
+        .item(MenuItem::new("Save a copy", |_| println!("save a copy")));
+    theme
+        .toolbar()
+        .access_label("Document")
+        .child(theme.toggle_group(&["Bold", "Italic", "Underline"], vec![0], |_, on| println!("on: {on:?}")))
+        .child(theme.toggle_button("Wrap lines", true, |_, on| println!("wrap: {on}")))
+        .child(theme.split_button("Save", ways, |_, _| println!("save")))
+}
+```
+
+A press, Enter, Space or Down opens the menu. A key highlights its first item, and a press none. `Theme::open_menu_under(ui, owner, menu)`
+opens such a menu under any element. It follows the element, and goes above it when there is no room below.
+
 ### Cards, signs and callouts
 
-These only show something, and none of them has a state:
+These only show something, and none of them has a state of its own:
 
 | Call | What it is |
 | --- | --- |
@@ -1719,6 +1808,7 @@ These only show something, and none of them has a state:
 | `theme.callout(tone, title, words)` | a note, a warning or an error that stays in the page |
 | `theme.skeleton()` | a plain shape in the place of what is still loading. It stands still |
 | `theme.empty_state(title, words)` | what a list shows when there is nothing in it |
+| `theme.description_list(rows)` | names with their values in two columns, such as "Size" with `text("12 MB")` |
 
 `Tone` is `Note`, `Success`, `Warning` or `Danger`. It picks a colour of the theme (`muted`, `success`,
 `warning`, `danger`), and the sign of a callout. The words are in the text colour on every tone. A
@@ -1762,6 +1852,11 @@ into the handlers, so that all messages come in one column. `show_with` adds a w
 press, such as "Undo", and stays ten seconds. A message does not go while the pointer or
 the keyboard's focus is on it. A screen reader says it when it comes.
 
+`theme.hover_card(el, content)` shows a panel under `el` when the pointer rests on it for half a second, or when it has the focus
+from the keyboard for as long. The panel stays while the pointer is on either of them, so a button in it can be pressed.
+`content` is a closure, called each time that the panel opens. A touch screen has no pointer that rests, so what is in the
+panel has to be somewhere else too.
+
 ```rust
 use organza::{El, div};
 use organza_widgets::{DrawerSide, Theme};
@@ -1793,6 +1888,7 @@ fn tools(theme: &Theme) -> El {
 | `theme.multi_select(options, chosen, on_change)` | the same for several of them, each shown as a tag with a cross |
 | `theme.time_field(time, options, on_change)` | a field for a time of the day, with arrows that step the hour or the minute |
 | `theme.code_field(pattern, code, on_change)` | a cell for each character of a one-time code |
+| `theme.shortcut_field(keys, options, on_change)` | a field that takes a shortcut from the keyboard |
 | `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
 | `theme.calendar(date, options, on_change)` | that calendar on the page |
 | `theme.color_picker(color, options, on_change)` | a field that opens a panel for a colour |
@@ -1813,6 +1909,10 @@ In the pattern of a code field `0` is a digit, `a` a letter or a digit, and `A` 
 stands between the cells, as the line in `"000-000"`. A code pasted into any cell fills them all. `on_change` gets the
 code without the line and without empty cells, at each change: it is whole when it is as long as there are cells. When
 the focus comes to a whole code, what is typed starts a new one, for a code that was wrong.
+
+A press on a shortcut field has it wait for the keys. The next ones with Command, Control or Option (Alt) are the shortcut,
+and so is a function key alone. They come to the field also when a menu item has them. Escape and going away leave it as it was, and
+Backspace or the cross takes it away, which gives `None`. It holds a `Key`, which `MenuItem::shortcut` takes.
 
 A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
 you give others, the first and the last day that can be chosen, and today: the calendar

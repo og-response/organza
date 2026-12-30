@@ -10,9 +10,9 @@ use crate::choice::Choice;
 use crate::{Theme, Value};
 
 /// The space between the pill and the edge of the control.
-const INSET: f32 = 2.;
+pub(crate) const INSET: f32 = 2.;
 /// The height of a segment, without the inset.
-const HEIGHT: f32 = 28.;
+pub(crate) const HEIGHT: f32 = 28.;
 /// How long the pill takes to reach another segment.
 const SLIDE: Duration = Duration::from_millis(160);
 

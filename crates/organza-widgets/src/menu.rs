@@ -1,12 +1,18 @@
-//! Context menus: a [`Menu`] that opens at a point of the window.
+//! Menus that open over the page: a [`Menu`] at a point of the window or under
+//! a button, and the buttons that open one.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use organza::style::LengthPercentageAuto;
-use organza::{Color, El, Key, Menu, NodeId, Overlay, Point, Role, Ui, div, point, text};
+use organza::{
+    Anchor, AnchorAlign, Canvas, Color, Corners, El, Handler, Key, Menu, NodeId, Overlay, Point, Role, Ui, canvas, div,
+    point, text,
+};
 
 use crate::Theme;
+use crate::button::PADDING as BUTTON_PADDING;
+use crate::select::chevron;
 
 /// The least width of a menu, so that its keys stand clear of short titles.
 const MIN_WIDTH: f32 = 200.;
@@ -20,6 +26,10 @@ const PADDING: f32 = 5.;
 const MARGIN: f32 = 8.;
 /// The least space between a title and its key.
 const KEY_GAP: f32 = 24.;
+/// The space between a button and its menu.
+const GAP: f32 = 4.;
+/// The size of the arrow on a button with a menu.
+const ARROW: [f32; 2] = [10., 6.];
 
 /// An open menu. Its items are its nodes, one for one and in order.
 struct Popup {
@@ -84,6 +94,11 @@ impl Popup {
     }
 }
 
+/// A press outside a menu, or Escape, closes it.
+fn closes() -> Handler {
+    Box::new(|ui, id| ui.close_overlay(id))
+}
+
 impl Theme {
     /// Opens `menu` with its corner at `at`, a point of the window, or as near
     /// as it fits: at the pointer for a context menu, which `El::on_press`
@@ -97,31 +112,14 @@ impl Theme {
     /// outside and another size of the window close the menu. Returns the menu,
     /// which `Ui::close_overlay` closes from code.
     pub fn open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId {
-        let enabled = menu.items.iter().map(|item| !item.is_separator() && item.is_enabled(ui)).collect();
-        let popup = Rc::new(Popup { menu, enabled, pointer: Cell::new(None) });
-        let rows: Vec<El> = (0..popup.menu.items.len()).map(|i| self.menu_row(&popup, i)).collect();
-        let keys = popup.clone();
         let room = ui.viewport();
-        let el = div()
-            .role(Role::Menu)
-            .access_label(&popup.menu.title)
+        let el = self
+            .menu_box(ui, menu)
             .absolute()
-            .overflow_y_scroll()
-            .flex_col()
             .min_w(MIN_WIDTH.min(room.w - 2. * MARGIN))
             .max_w(MAX_WIDTH.min(room.w - 2. * MARGIN))
-            .max_h(room.h - 2. * MARGIN)
-            .p(PADDING)
-            .bg(self.surface)
-            .border(1.)
-            .border_color(self.border)
-            .rounded(self.radius + PADDING)
-            .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
-            .focusable()
-            .on_key(move |ui, node, key| keys.key(ui, node, key))
-            .children(rows);
-        let on_dismiss = Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id));
-        let node = ui.open_overlay(el, Overlay { modal: true, on_dismiss: Some(on_dismiss), ..Default::default() });
+            .max_h(room.h - 2. * MARGIN);
+        let node = ui.open_overlay(el, Overlay { modal: true, on_dismiss: Some(closes()), ..Default::default() });
         ui.layout();
         let size = ui.layout_size(node).unwrap_or_default();
         let near = |at: f32, size: f32, room: f32| at.min(room - size - MARGIN).max(MARGIN);
@@ -133,6 +131,115 @@ impl Theme {
         ui.focus(node);
         ui.dismiss_on_resize(node);
         node
+    }
+
+    /// Opens `menu` under `owner`, or above it when there is no room below, as
+    /// the menu of a button does: for an [`icon_button`](Theme::icon_button)
+    /// with three dots, say, from whose `on_click` you call it with the id that
+    /// it gets. The menu is at least as wide as `owner`, follows it and closes
+    /// with it. When a key has opened it, the first item that can be chosen is
+    /// highlighted. Else it is as [`Theme::open_menu`].
+    pub fn open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId {
+        let width = ui.layout_size(owner).unwrap_or_default().w.max(MIN_WIDTH);
+        let el = self.menu_box(ui, menu).min_w(width).max_w(width.max(MAX_WIDTH));
+        // It would take the width of the owner for the least one.
+        let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Start, match_width: false };
+        let overlay = Overlay { modal: true, on_dismiss: Some(closes()), owner: Some(owner), anchor: Some(anchor) };
+        let by_key = ui.used_keyboard();
+        let node = ui.open_overlay(el, overlay);
+        ui.layout();
+        ui.focus(node);
+        if by_key {
+            ui.key(&Key { name: "home".into(), ..Default::default() });
+        }
+        node
+    }
+
+    /// A button with `label` and an arrow, which opens `menu` under it: a press,
+    /// Enter, Space or Down. The items run what they were made with. For a
+    /// choice whose answer the button shows use [`Theme::select`], and for one
+    /// that also does the first thing itself [`Theme::split_button`].
+    ///
+    /// ```
+    /// use organza::{Menu, MenuItem};
+    /// use organza_widgets::Theme;
+    ///
+    /// let menu = Menu::default()
+    ///     .item(MenuItem::new("Rename", |_| println!("rename")))
+    ///     .item(MenuItem::new("Delete", |_| println!("delete")).danger());
+    /// let actions = Theme::light().menu_button("Actions", menu);
+    /// # let _ = actions;
+    /// ```
+    pub fn menu_button(&self, label: &str, menu: Menu) -> El {
+        let button = self.button(label).gap(8.).child(self.arrow_down(self.muted));
+        self.opens(button.access_expanded(false), menu)
+    }
+
+    /// Two buttons in one box: the first has `label` and calls `on_click`, and
+    /// the arrow beside it opens `menu` with the other ways to do that, such as
+    /// "Save" with "Save as" and "Save a copy". Tab stops at both. A screen
+    /// reader names the arrow by the title of `menu`, or by `label` when it has none.
+    pub fn split_button(&self, label: &str, menu: Menu, on_click: impl FnMut(&mut Ui, NodeId) + 'static) -> El {
+        let round = self.radius;
+        let name = if menu.title.is_empty() { label } else { &menu.title }.to_string();
+        let first = self
+            .button(label)
+            .flex_1()
+            .rounded_corners(Corners { tr: 0., br: 0., ..Corners::all(round) })
+            .on_click(on_click);
+        let arrow = self
+            .pressable(self.surface, self.hover, self.pressed, self.border)
+            .flex_shrink_0()
+            .px(BUTTON_PADDING)
+            .rounded_corners(Corners { tl: 0., bl: 0., ..Corners::all(round) })
+            .access_label(name)
+            .access_expanded(false)
+            // The edge between the two is drawn once.
+            .style(|s| s.margin.left = LengthPercentageAuto::Length(-1.))
+            .child(self.arrow_down(self.muted));
+        div().flex_row().flex_shrink_0().child(first).child(self.opens(arrow, menu))
+    }
+
+    /// Makes `button` open `menu` under it.
+    fn opens(&self, button: El, menu: Menu) -> El {
+        let (theme, menu) = (self.clone(), Rc::new(menu));
+        let open = move |ui: &mut Ui, button: NodeId| _ = theme.open_menu_under(ui, button, (*menu).clone());
+        let down = open.clone();
+        button.on_click(open).on_key(move |ui, button, key| {
+            let is_down = key.name == "down" && key.modifiers() == Default::default();
+            if is_down {
+                down(ui, button);
+            }
+            is_down
+        })
+    }
+
+    /// The arrow of a button that opens something under it.
+    fn arrow_down(&self, ink: Color) -> El {
+        let [w, h] = ARROW;
+        canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(w).h(h)
+    }
+
+    /// The box of `menu` with its items, for an overlay.
+    fn menu_box(&self, ui: &Ui, menu: Menu) -> El {
+        let enabled = menu.items.iter().map(|item| !item.is_separator() && item.is_enabled(ui)).collect();
+        let popup = Rc::new(Popup { menu, enabled, pointer: Cell::new(None) });
+        let rows: Vec<El> = (0..popup.menu.items.len()).map(|i| self.menu_row(&popup, i)).collect();
+        let keys = popup.clone();
+        div()
+            .role(Role::Menu)
+            .access_label(&popup.menu.title)
+            .overflow_y_scroll()
+            .flex_col()
+            .p(PADDING)
+            .bg(self.surface)
+            .border(1.)
+            .border_color(self.border)
+            .rounded(self.radius + PADDING)
+            .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
+            .focusable()
+            .on_key(move |ui, node, key| keys.key(ui, node, key))
+            .children(rows)
     }
 
     fn menu_row(&self, popup: &Rc<Popup>, index: usize) -> El {
@@ -442,5 +549,87 @@ mod tests {
         let all = [item("Open", false), item("Copy", false), item("Rename", true), item("Delete", false)];
         assert_eq!(items[0], (Role::Menu, "File".into(), false));
         assert_eq!(items[1..], all);
+    }
+
+    /// A page with a button at `top` that has a menu of three items, and what they ran.
+    fn with_button(top: f32) -> (Ui, NodeId, Log) {
+        let ran = Log::default();
+        let item = |title: &'static str| {
+            let ran = ran.clone();
+            MenuItem::new(title, move |_: &mut Ui| ran.borrow_mut().push(title))
+        };
+        let menu = Menu::default().item(item("Cut").enabled_when(|_| false)).item(item("Copy")).item(item("Paste"));
+        let button = Slot::default();
+        let ui = ui_with(
+            div().pt(top).flex_col().items_start().child(Theme::light().menu_button("Edit", menu).slot(&button)),
+        );
+        (ui, button.get().expect("mounted"), ran)
+    }
+
+    #[test]
+    fn a_press_on_a_menu_button_opens_the_menu_under_it_with_nothing_highlighted() {
+        let (mut ui, button, ran) = with_button(0.);
+        for _ in 0..2 {
+            click_on(&mut ui, button);
+            let menu = ui.overlays()[0];
+            let (under, over) = (ui.bounds(menu).expect("laid out"), ui.bounds(button).expect("laid out"));
+            assert_eq!(under.y, over.y + over.h + super::GAP);
+            assert_eq!(under.w, super::MIN_WIDTH, "as wide as another menu");
+            assert_eq!(ui.focused(), Some(menu));
+            let copy = child(&ui, menu, 1);
+            click_on(&mut ui, copy);
+            assert!(ui.overlays().is_empty());
+        }
+        assert_eq!(*ran.borrow(), ["Copy", "Copy"], "it opens again and again");
+    }
+
+    #[test]
+    fn a_key_opens_it_at_the_first_item_that_can_be_chosen_and_gives_the_focus_back() {
+        let (mut ui, button, ran) = with_button(0.);
+        tab(&mut ui);
+        for name in ["down", "enter", "space"] {
+            assert!(key(&mut ui, name));
+            let menu = ui.overlays()[0];
+            assert_eq!(ui.focused(), Some(child(&ui, menu, 1)), "{name}");
+            key(&mut ui, "enter");
+            assert_eq!(ui.focused(), Some(button));
+        }
+        assert_eq!(*ran.borrow(), ["Copy"; 3]);
+        key(&mut ui, "down");
+        key(&mut ui, "escape");
+        assert_eq!((ui.overlays().len(), ui.focused()), (0, Some(button)));
+    }
+
+    #[test]
+    fn without_room_below_the_menu_is_above_the_button_and_it_goes_with_the_button() {
+        let (mut ui, button, _) = with_button(250.);
+        click_on(&mut ui, button);
+        let menu = ui.bounds(ui.overlays()[0]).expect("laid out");
+        assert!(menu.y + menu.h <= ui.bounds(button).expect("laid out").y);
+        ui.remove(button);
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_split_button_runs_its_first_half_and_opens_the_menu_with_the_second() {
+        let ran = Log::default();
+        let (save, copy) = (ran.clone(), ran.clone());
+        let menu = Menu::new("More ways to save").item(MenuItem::new("Copy", move |_| copy.borrow_mut().push("Copy")));
+        let split = Theme::light().split_button("Save", menu, move |_, _| save.borrow_mut().push("Save"));
+        let mut ui = ui_with(div().flex_row().child(split));
+        let split = child(&ui, widget(&ui), 0);
+        let (first, second) = (child(&ui, split, 0), child(&ui, split, 1));
+        click_on(&mut ui, first);
+        assert_eq!((ran.borrow().clone(), ui.overlays().len()), (vec!["Save"], 0));
+        tab(&mut ui);
+        assert_eq!(ui.focused(), Some(second));
+        key(&mut ui, "down");
+        key(&mut ui, "enter");
+        assert_eq!(*ran.borrow(), ["Save", "Copy"]);
+        let heard: Vec<_> = ui.access_tree().into_iter().map(|n| (n.role, n.label, n.expanded)).collect();
+        let button = |label: &str, opens| (Role::Button, label.to_string(), opens);
+        assert_eq!(heard, [button("Save", None), button("More ways to save", Some(false))]);
+        let height = |id| ui.layout_size(id).map(|size| size.h);
+        assert_eq!(height(first), height(second));
     }
 }

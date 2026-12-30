@@ -9,7 +9,8 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Confirm, Date, DrawerSide, Theme, TimeOptions, Tone, TreeItem, Value,
+    CalendarOptions, ColorOptions, Column, Confirm, Date, DrawerSide, ShortcutOptions, SidebarItem, Theme, TimeOptions,
+    Tone, TreeItem, Value,
 };
 
 /// The counts of a widget.
@@ -129,6 +130,30 @@ fn cost_of_rolling_number(t: &Theme) -> Cost {
     cost(t.rolling_number(&value, |v| format!("{v}")), move |ui, _| value.set(ui, 29.))
 }
 
+/// A field for a shortcut, and a press that has it wait for the keys.
+fn shortcut(t: &Theme) -> El {
+    t.shortcut_field(Some("f5".parse().unwrap()), &ShortcutOptions::default(), |_, _| {})
+}
+
+/// Three places, of which one has an icon and a badge and one starts a part.
+fn places() -> [SidebarItem; 3] {
+    [SidebarItem::new("One").icon(an_icon()).badge("2"), "Two".into(), SidebarItem::new("Six").section("More")]
+}
+
+/// The steps of an order, and the next one.
+fn cost_of_stepper(t: &Theme) -> Cost {
+    let at = Value::new(0);
+    cost(t.stepper(&WORDS, &at, |_, _| {}), move |ui, _| at.set(ui, 1))
+}
+
+/// An element with a card, and the pointer on it until the card is there.
+fn cost_of_hover_card(t: &Theme) -> Cost {
+    cost(t.hover_card(div().w(80.).h(20.), || div().h(20.)), |ui, id| {
+        let pos = centre(ui, id);
+        ui.dispatch(organza::Event::MouseMove { pos });
+    })
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -178,6 +203,22 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("skeleton", cost(t.skeleton(), |_, _| {})),
         ("callout", cost(t.callout(Tone::Warning, "One", "Two"), |_, _| {})),
         ("empty state", cost(t.empty_state("One", "Two"), |_, _| {})),
+        ("toggle button", cost(t.toggle_button("One", false, |_, _| {}), press_on(&[]))),
+        ("icon toggle", cost(t.icon_toggle(an_icon(), "One", false, |_, _| {}), press_on(&[]))),
+        ("toggle group", cost(t.toggle_group(&WORDS, vec![0], |_, _| {}), press_on(&[1]))),
+        ("menu button", cost(t.menu_button("One", commands()), press_on(&[]))),
+        ("split button", cost(t.split_button("One", commands(), |_, _| {}), press_on(&[0]))),
+        ("rating", cost(t.rating(1, 5, |_, _| {}), press_on(&[2]))),
+        ("shortcut field", cost(shortcut(&t), press_on(&[]))),
+        ("sidebar", cost(t.sidebar(places(), 0, |_, _| {}), press_on(&[1]))),
+        ("sidebar rail", cost(t.sidebar_rail(places(), 0, |_, _| {}), press_on(&[1]))),
+        ("toolbar", cost(t.toolbar(), |_, _| {})),
+        ("status bar", cost(t.status_bar(), |_, _| {})),
+        ("breadcrumb", cost(t.breadcrumb(&WORDS, |_, _| {}), press_on(&[0]))),
+        ("pagination", cost(t.pagination(0, 20, |_, _| {}), press_on(&[3]))),
+        ("stepper", cost_of_stepper(&t)),
+        ("hover card", cost_of_hover_card(&t)),
+        ("description list", cost(t.description_list([("One", div().h(20.))]), |_, _| {})),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -230,6 +271,22 @@ fn every_widget_costs_what_the_table_says() {
         ("skeleton", budget(1, 1, 0, 0, 0)),
         ("callout", budget(6, 13, 0, 0, 0)),
         ("empty state", budget(3, 6, 0, 0, 0)),
+        ("toggle button", budget(2, 5, 0, 2, 1)),
+        ("icon toggle", budget(2, 3, 0, 2, 1)),
+        ("toggle group", budget(7, 14, 0, 6, 1)),
+        ("menu button", budget(3, 7, 18, 15, 1)),
+        ("split button", budget(5, 9, 0, 1, 1)),
+        ("rating", budget(11, 41, 0, 5, 1)),
+        ("shortcut field", budget(4, 7, 4, 18, 1)),
+        ("sidebar", budget(10, 22, 0, 3, 1)),
+        ("sidebar rail", budget(10, 12, 10, 4, 1)),
+        ("toolbar", budget(1, 2, 0, 0, 0)),
+        ("status bar", budget(1, 2, 0, 0, 0)),
+        ("breadcrumb", budget(8, 17, 0, 1, 1)),
+        ("pagination", budget(19, 28, 0, 10, 1)),
+        ("stepper", budget(18, 20, 12, 11, 1)),
+        ("hover card", budget(1, 0, 3, 0, 1)),
+        ("description list", budget(4, 3, 0, 0, 0)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -277,7 +334,24 @@ fn a_page_of_every_widget_rests() {
         .child(t.meter(0.5, 0. ..=1., 0. ..=0.8))
         .child(t.rolling_number(18., |v| format!("{v}")))
         .child(t.callout(Tone::Note, "One", "Two"))
-        .child(t.empty_state("One", "Two"));
+        .child(t.empty_state("One", "Two"))
+        .child(t.toolbar().child(t.toggle_button("One", true, |_, _| {})).child(t.toggle_group(
+            &WORDS,
+            vec![0],
+            |_, _| {},
+        )))
+        .child(t.menu_button("One", commands()))
+        .child(t.split_button("One", commands(), |_, _| {}))
+        .child(t.rating(1, 5, |_, _| {}))
+        .child(shortcut(&t))
+        .child(t.sidebar(places(), 0, |_, _| {}))
+        .child(t.sidebar_rail(places(), 0, |_, _| {}))
+        .child(t.breadcrumb(&WORDS, |_, _| {}))
+        .child(t.pagination(0, 20, |_, _| {}))
+        .child(t.stepper(&WORDS, 1, |_, _| {}))
+        .child(t.hover_card(div().w(80.).h(20.), || div().h(20.)))
+        .child(t.description_list([("One", div().h(20.))]))
+        .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
     settle(&mut ui);

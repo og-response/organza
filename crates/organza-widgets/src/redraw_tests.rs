@@ -4,10 +4,13 @@
 use std::time::{Duration, Instant};
 
 use organza::text::FakeText;
-use organza::{Color, El, Event, NodeId, Slot, Ui, View, div, point, rgb, size, text, text_input};
+use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div, point, rgb, size, text, text_input};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, ColorOptions, Column, Date, Theme, Time, TimeOptions, TreeItem, Value};
+use crate::{
+    CalendarOptions, ColorOptions, Column, Date, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem,
+    Value,
+};
 
 /// A generator of numbers for the random test.
 struct Rng(u64);
@@ -39,6 +42,7 @@ struct State {
     time: Option<Time>,
     error: Option<String>,
     color: Color,
+    keys: Option<Key>,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -82,6 +86,50 @@ fn draw(state: &State, view: &View<State>) -> El {
         theme.tabs(pages("Page"), state.chosen, chosen()),
         theme.color_picker(state.color, &options, color),
         button,
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// Three to five places, of which the third starts a part.
+fn places(names: &[&str], badge: &str) -> Vec<SidebarItem> {
+    let item = |(i, &name): (usize, &&str)| match i {
+        1 => SidebarItem::new(name).badge(badge),
+        2 => SidebarItem::new(name).section("More"),
+        _ => name.into(),
+    };
+    names.iter().enumerate().map(item).collect()
+}
+
+/// A menu with an item for each of `names`.
+fn menu(names: &[&str]) -> Menu {
+    names.iter().fold(Menu::new("Names"), |menu, &name| menu.item(MenuItem::new(name, |_| {})))
+}
+
+/// The bars, the ways through an app and the other widgets that [`draw`] has no room for.
+fn draw_ways(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let keys = view.on_value(|s: &mut State, keys| s.keys = keys);
+    let badge = if state.tip { "12" } else { "" };
+    let bar = theme
+        .toolbar()
+        .child(theme.toggle_button("On", state.on, view.on_value(|s: &mut State, on| s.on = on)))
+        .child(theme.menu_button("Names", menu(names)))
+        .child(theme.split_button("Dark", menu(names), view.on(|s: &mut State| s.dark = !s.dark)));
+    let name = theme.button("Ada");
+    let rows = [
+        bar,
+        theme.rating(state.chosen, state.options, chosen()),
+        theme.shortcut_field(state.keys.clone(), &ShortcutOptions::default(), keys),
+        theme.sidebar(places(names, badge), state.chosen, chosen()),
+        theme.sidebar_rail(places(names, badge), state.chosen, chosen()),
+        theme.breadcrumb(names, chosen()),
+        theme.pagination(state.chosen, if state.cents { 40 } else { state.options }, chosen()),
+        theme.stepper(names, state.chosen, chosen()),
+        if state.tip { theme.hover_card(name, || text("Ada Lovelace")) } else { name },
+        theme.description_list(names.iter().map(|&name| (name, text(state.number.to_string())))),
+        theme.status_bar().child(text(format!("{} names", names.len()))),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
@@ -141,7 +189,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(14) {
+    match rng.below(15) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -155,6 +203,7 @@ fn change(s: &mut State, rng: &mut Rng) {
         10 => s.time = Time::new(rng.below(25) as u8, rng.below(60) as u8, 0),
         11 => s.error = [None, Some("Wrong"), Some("")][rng.below(3)].map(str::to_string),
         12 => s.color = organza::rgba([0xff0000ff, 0x808080ff, 0x00000000, 0x12ab56cd][rng.below(4)]),
+        13 => s.keys = [None, Some("f5"), Some("cmd-s")][rng.below(3)].map(|keys| keys.parse().expect("a key")),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
     s.number = s.number.min(s.most);
@@ -189,6 +238,15 @@ fn act(ui: &mut Ui, rng: &mut Rng) {
 
 #[test]
 fn a_page_drawn_again_from_its_state_is_the_page_made_anew() {
+    is_as_made_anew(draw);
+}
+
+#[test]
+fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_ways);
+}
+
+fn is_as_made_anew(draw: fn(&State, &View<State>) -> El) {
     for seed in 1..=seeds() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed));
         let start = State { options: 3, most: 100., ..Default::default() };
@@ -270,8 +328,39 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
     div().bg(theme.background).flex_row().child(column(left.into())).child(column(right.into()))
 }
 
+/// Those that [`unheard`] has no room for, in the same way.
+fn unheard_ways(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let bar = theme
+        .toolbar()
+        .child(theme.toggle_button("On", false, |_, _| {}))
+        .child(theme.toggle_group(&NAMES[..3], vec![1], |_, _| {}))
+        .child(theme.menu_button("Names", menu(&NAMES)))
+        .child(theme.split_button("One", menu(&NAMES), |_, _| {}));
+    let rows = [
+        bar,
+        theme.rating(2, 5, |_, _| {}),
+        theme.shortcut_field(None, &ShortcutOptions::default(), |_, _| {}),
+        theme.sidebar(places(&NAMES, "3"), 1, |_, _| {}),
+        theme.sidebar_rail(places(&NAMES, "3"), 1, |_, _| {}),
+        theme.breadcrumb(&["A", "B", "C", "D", "E", "F"], |_, _| {}),
+        theme.pagination(0, 40, |_, _| {}),
+        theme.stepper(&NAMES, 4, |_, _| {}),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 #[test]
 fn a_page_drawn_again_with_no_other_state_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard);
+}
+
+#[test]
+fn a_page_of_bars_and_ways_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_ways);
+}
+
+fn keeps_what_the_user_did(unheard: fn(&bool, &View<bool>) -> El) {
     for seed in 1..=seeds() {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed));
         let view = View::new(false, unheard);

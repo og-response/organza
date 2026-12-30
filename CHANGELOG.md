@@ -53,6 +53,11 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::code_field` for a one-time code, `Theme::time_field` with `Time` and `TimeOptions`, and `Theme::multi_select` for
   several of many options. `Theme::open_confirm` with `Confirm` asks before something is done, and `Theme::danger_button`
   is for what cannot be taken back.
+- The ways through an app: `Theme::sidebar` and the narrow `Theme::sidebar_rail` with `SidebarItem`, `Theme::toolbar`,
+  `Theme::status_bar`, `Theme::breadcrumb`, `Theme::pagination` and `Theme::stepper`.
+- Buttons that stay pressed, `Theme::toggle_button`, `Theme::icon_toggle` and `Theme::toggle_group`, and buttons with a menu,
+  `Theme::menu_button` and `Theme::split_button`. `Theme::open_menu_under` opens a menu under any element.
+- `Theme::rating`, `Theme::shortcut_field` with `ShortcutOptions`, `Theme::hover_card` and `Theme::description_list`.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that
   may go, or stay: the lower of the two counts.

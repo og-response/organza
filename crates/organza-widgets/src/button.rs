@@ -7,11 +7,11 @@ use crate::Theme;
 use crate::theme::DISABLED;
 
 /// The padding above and below the label, in logical pixels.
-const PADDING: f32 = 8.;
+pub(crate) const PADDING: f32 = 8.;
 /// The border's width, in logical pixels.
 const BORDER: f32 = 1.;
 /// The side of the icon in an icon button.
-const ICON: f32 = 18.;
+pub(crate) const ICON: f32 = 18.;
 
 impl Theme {
     /// A button with `label`, centred when the button is wider than the label.
@@ -46,13 +46,18 @@ impl Theme {
     /// reader says, such as "Close". For people who see it, wrap it in a
     /// [`Theme::tooltip`]. The icon has the text colour, and `text_color` changes it.
     pub fn icon_button(&self, picture: IconId, name: &str) -> El {
-        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
         self.pressable(Color::TRANSPARENT, self.hover, self.pressed, Color::TRANSPARENT)
             .access_label(name)
             .flex_shrink_0()
-            .size(line + 2. * (PADDING + BORDER))
+            .size(self.button_height())
             .text_color(self.text)
             .child(icon(picture).size(ICON))
+    }
+
+    /// The height of a button with a label of one line.
+    pub(crate) fn button_height(&self) -> f32 {
+        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
+        line + 2. * (PADDING + BORDER)
     }
 
     /// The box of the buttons with a label, filled and inked as given.
@@ -64,7 +69,7 @@ impl Theme {
     }
 
     /// What all buttons share: the states, the edge and the ring of the focus.
-    fn pressable(&self, fill: Color, hover: Color, pressed: Color, edge: Color) -> El {
+    pub(crate) fn pressable(&self, fill: Color, hover: Color, pressed: Color, edge: Color) -> El {
         div()
             .role(Role::Button)
             .focusable()

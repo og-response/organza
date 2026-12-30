@@ -5,11 +5,13 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 
 - [A page that follows from its state](#a-page-that-follows-from-its-state)
 - [Two panes](#two-panes)
+- [An app with a sidebar, a toolbar and a status bar](#an-app-with-a-sidebar-a-toolbar-and-a-status-bar)
 - [A form with Reset](#a-form-with-reset)
 - [A form that says what is wrong](#a-form-that-says-what-is-wrong)
 - [A dialog that asks first](#a-dialog-that-asks-first)
 - [A dialog with a field in it](#a-dialog-with-a-field-in-it)
 - [A context menu](#a-context-menu)
+- [A button with a menu](#a-button-with-a-menu)
 - [A list with a search field](#a-list-with-a-search-field)
 - [A button that takes something away](#a-button-that-takes-something-away)
 - [A list of 100,000 rows](#a-list-of-100000-rows)
@@ -25,6 +27,7 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A card with people in it, and what to show when there is none](#a-card-with-people-in-it-and-what-to-show-when-there-is-none)
 - [Tabs](#tabs)
 - [One of a few](#one-of-a-few)
+- [Several pages: numbers and steps](#several-pages-numbers-and-steps)
 - [A number, a date and one of many](#a-number-a-date-and-one-of-many)
 - [A command palette](#a-command-palette)
 - [A panel beside a button, or from the edge](#a-panel-beside-a-button-or-from-the-edge)
@@ -112,6 +115,44 @@ fn panes(t: &Theme, names: &[&str], body: El) -> El {
     let side = side.child(t.scroll_area(div().flex_col().children(rows)).flex_1().min_h_0());
     let main = div().flex_1().min_w_0().h_full().p(24.).child(body);
     div().size_full().flex_row().bg(t.background).child(side).child(main)
+}
+```
+
+## An app with a sidebar, a toolbar and a status bar
+
+The state says which place is open. `sidebar_rail` takes the same places for a narrow window.
+
+```rust
+use organza::{El, View, div, text};
+use organza_widgets::{SidebarItem, Theme};
+
+#[derive(Default)]
+struct Mail {
+    place: usize,
+    is_narrow: bool,
+}
+
+fn draw(m: &Mail, view: &View<Mail>) -> El {
+    let t = Theme::light();
+    let names = ["Inbox", "Sent", "Work"];
+    let places = [SidebarItem::new(names[0]).badge("12"), names[1].into(), SidebarItem::new(names[2]).section("Labels")];
+    let go = view.on_value(|m: &mut Mail, place| m.place = place);
+    let sidebar = if m.is_narrow { t.sidebar_rail(places, m.place, go) } else { t.sidebar(places, m.place, go) };
+    let narrow = view.on_value(|m: &mut Mail, on| m.is_narrow = on);
+    let tools = t
+        .toolbar()
+        .access_label("Message")
+        .child(t.button("Reply"))
+        .child(div().flex_1())
+        .child(t.toggle_button("Icons only", m.is_narrow, narrow));
+    let page = div().flex_1().p(16.).child(text(names[m.place]).text_size(20.).text_color(t.text));
+    let state = t.status_bar().child(text("Up to date")).child(div().flex_1()).child(text("12 new"));
+    let main = div().flex_1().min_w_0().flex_col().child(tools).child(page).child(state);
+    div().size_full().flex_row().bg(t.background).child(sidebar.access_label("Places")).child(main)
+}
+
+fn app() -> El {
+    View::new(Mail::default(), draw).el().size_full()
 }
 ```
 
@@ -289,6 +330,23 @@ fn file_row(t: &Theme, name: &'static str) -> El {
         theme.open_menu(ui, press.pos, menu);
         true
     })
+}
+```
+
+## A button with a menu
+
+```rust
+use organza::{El, Menu, MenuItem, div};
+use organza_widgets::Theme;
+
+fn actions(t: &Theme) -> El {
+    let more = Menu::default()
+        .item(MenuItem::new("Rename", |_| println!("rename")))
+        .separator()
+        .item(MenuItem::new("Delete", |_| println!("delete")).danger());
+    let ways = Menu::new("More ways to save").item(MenuItem::new("Save a copy", |_| println!("copy")));
+    let save = t.split_button("Save", ways, |_, _| println!("save"));
+    div().flex_row().gap(8.).child(save).child(t.menu_button("Actions", more))
 }
 ```
 
@@ -815,6 +873,23 @@ fn choices(t: &Theme) -> El {
         .child(t.segmented(&["Day", "Week", "Month"], 1, |_, chosen| println!("{chosen}")).access_label("Show"))
         .child(t.radio_group(&["Every new letter", "Only those to me"], 0, |_, _| {}).access_label("Tell me of"))
         .child(t.select(&["Oslo", "Paris", "Rome", "Vienna"], 2, |_, _| {}).access_label("City"))
+}
+```
+
+## Several pages: numbers and steps
+
+`pagination` counts from 0. A `stepper` goes back by a press, and on by the button of the page.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value};
+
+fn order(t: &Theme) -> El {
+    let at = Value::new(0);
+    let steps = t.stepper(&["Address", "Payment", "Check"], &at, |_, step| println!("back to {step}")).w_full();
+    let next = t.primary_button("Next").on_click(move |ui, _| at.set(ui, (at.get() + 1).min(3)));
+    let orders = t.pagination(0, 20, |_, page| println!("page {page}")).access_label("Pages");
+    div().flex_col().items_start().gap(16.).child(steps).child(next).child(orders)
 }
 ```
 
