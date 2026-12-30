@@ -239,6 +239,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
 - `.glass(glass: Glass)` Puts the system's glass behind the node.
 - `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
+- `.bg_shader(fill: ShaderFill)` Fills the element with what a shader draws, over its background and under its border and what is in it, cut to its rounded corners.
 - `.key(key: impl Hash)` Names the element among its siblings, for a `View`: the element with the same key in the next description is the same node, wherever it is among them.
 - `.local<T: 'static>(local: &Local<T>)` Lets the element drawn in the place of this one go on with what `local` remembers.
 - `.keep_children()` Leaves what is in the element to its widget: when a `View` draws it again, the nodes in it stay as they are.
@@ -1275,6 +1276,38 @@ How far a scroll container is scrolled, on each axis.
 - `.view: Size` The size the container shows.
 - `.content: Size` The size of the content.
 
+### Shader
+
+The code of a fill, compiled for each of the systems.
+
+- `.name: &str` A name for error messages.
+- `.spirv: &[u8]` For Vulkan: SPIR-V with the entry point `fill`.
+- `.dxbc: &[u8]` For Direct3D 11: the bytecode of a pixel shader.
+- `.metal: &str` For Metal: the source, with the function `fill`.
+- `.wgsl: &str` For WebGPU: the source, with the entry point `fill`.
+
+### ShaderFill
+
+A shader with what it is told: its colours, its numbers, and how fast it goes.
+
+- `.shader: &Shader` What works the pixels out.
+- `.colors: [Color; 4]` The colours, whose places mean what the shader says.
+- `.params: [f32; 4]` The numbers that `ShaderFill::scale`, `ShaderFill::strength`, `ShaderFill::grain` and `ShaderFill::detail` set, or whatever else the shader takes them for.
+- `.speed: f32` How fast the time of the shader goes: 1 is as its author meant it, and at 0 it stands still.
+- `.start: f32` The time in seconds at which the shader begins, and where it stays while motion is reduced.
+- `.follows_pointer: bool` Whether the shader is told where the pointer is.
+- `.max_fps: f32` The most frames in a second. 0: as many as the display shows.
+- `ShaderFill::new(shader: &Shader, colors: [Color; 4], params: [f32; 4]) -> Self` A fill by `shader`, at speed 1 and from the time 0, that does not follow the pointer.
+- `.colors(colors: [Color; 4])` Other colours.
+- `.scale(scale: f32)` How large its shapes are: 1 is as its author meant them, and 2 is twice as large.
+- `.strength(strength: f32)` How strong its effect is: 1 is as its author meant it.
+- `.grain(grain: f32)` How much film grain lies over it, from 0 to 1.
+- `.detail(detail: f32)` The number that each shader has a use of its own for, which it names.
+- `.speed(speed: f32)` How fast it goes: 1 is as its author meant it, 0.5 half as fast, and at 0 it stands still.
+- `.start(seconds: f32)` Begins at `seconds` of the shader's time, so that two of a kind on one page differ.
+- `.follow_pointer(follows: bool)` Whether it answers to the pointer, if its shader can.
+- `.max_fps(fps: f32)` Draws at most `fps` frames in a second.
+
 ### Shadow
 
 A shadow, as CSS `box-shadow`. Has `Default`.
@@ -1335,6 +1368,7 @@ What a node draws of itself, apart from text. Has `Default`.
 - `.ring: Option<Ring>` The focus ring, if any.
 - `.gradient: Option<Gradient>` The gradient fill, if any.
 - `.image: Option<ImageFill>` The image drawn over the background.
+- `.shader: Option<Box<ShaderFill>>` The shader that fills the box over the background, in place of the image.
 - `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
 - `.text_gradient: Option<Gradient>` The gradient that the node's own text or icon is filled with, in place of its colour.
 - `.backdrop_blur: f32` How much of what is drawn behind the node is blurred in its box, as the radius of CSS `backdrop-filter: blur()`, in logical pixels. 0 for none.
@@ -1904,12 +1938,30 @@ An item of a `Tree`, with the items under it. Has `Default`.
 - `.children(items: impl IntoIterator<Item = TreeItem>) -> TreeItem` Puts `items` under this one, after those that are there.
 - `.open() -> TreeItem` Shows what is under the item from the start.
 
+## organza-shaders
+
+Moving backgrounds for `El::bg_shader`.
+
+- `silk() -> ShaderFill` Satin in slow folds, with light that runs over it.
+- `aurora() -> ShaderFill` Curtains of light over a night sky.
+- `bloom() -> ShaderFill` Four colours that flow into each other like ink in water, and make room for the pointer.
+- `pond() -> ShaderFill` A field of dots that waves run through, and that swells around the pointer.
+- `beams() -> ShaderFill` Shafts of light that fall from above, with dust in them, and lean to the pointer.
+- `drift() -> ShaderFill` A flight among the stars, with a nebula behind them, that leans with the pointer.
+- `mercury() -> ShaderFill` Liquid metal that mirrors a room of soft lamps, and dents under the pointer.
+- `terrain() -> ShaderFill` The lines of a map of hills that slowly change, and rise under the pointer.
+- `strings() -> ShaderFill` Threads of light that swing together and pass over each other, and that the pointer plucks.
+- `dune() -> ShaderFill` Hills of sand one behind the other, each lit along its ridge, with the grain of a film.
+- `lagoon() -> ShaderFill` Sunlight on the floor of shallow water, where the pointer makes rings.
+- `mosaic() -> ShaderFill` Small tiles that light up as clouds pass under them, and around the pointer.
+- `all() -> [(&str, ShaderFill); 12]` Each of the backgrounds, with its name.
+
 ## organza-desktop
 
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -1925,7 +1977,7 @@ An app with no window.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
 ## organza-markdown

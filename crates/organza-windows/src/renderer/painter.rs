@@ -14,11 +14,12 @@ use super::gpu::{Gpu, Texture};
 use super::layers::{INSTANCE_SIZE, Images, Layers};
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
-use super::pipeline::{IMAGES, Pipelines, TURNED};
+use super::pipeline::{FillWith, IMAGES, Pipelines, TURNED};
 use crate::atlas::SharedAtlas;
 use crate::sys::com::Com;
 use crate::sys::d3d::{
-    ID3D11Buffer, ID3D11DeviceContext1, ID3D11RenderTargetView, ID3D11ShaderResourceView, Rect, Viewport,
+    ID3D11Buffer, ID3D11DeviceContext1, ID3D11InputLayout, ID3D11PixelShader, ID3D11RenderTargetView,
+    ID3D11ShaderResourceView, ID3D11VertexShader, Rect, Viewport,
 };
 
 /// What is drawn into.
@@ -52,9 +53,13 @@ pub struct Painter {
 /// What is bound to the context, so that a draw call binds only what is new.
 #[derive(Default)]
 struct Bound {
-    vertex: Option<usize>,
-    pixel: Option<usize>,
+    vertex: Option<*mut ID3D11VertexShader>,
+    pixel: Option<*mut ID3D11PixelShader>,
+    /// The fields of an instance. `None`: those that every frame begins with.
+    layout: Option<*mut ID3D11InputLayout>,
     layer: Option<u32>,
+    /// The layer whose instances are bound once more, from the second on.
+    halves: Option<u32>,
     picture: Option<*const ID3D11ShaderResourceView>,
     scissor: Option<Px>,
 }
@@ -157,6 +162,25 @@ impl Painter {
                 let pixel = if turned { TURNED } else { self.pipelines.shader_for(kinds) };
                 #[cfg(test)]
                 let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
+                let with = if let Some(shader) = item.shader {
+                    // The two halves of its box are one instance.
+                    len = 1;
+                    let Some(with) = self.pipelines.fill(&self.gpu, shader, turned)? else { continue };
+                    if bound.halves.replace(item.layer) != Some(item.layer) {
+                        let (stride, second) = (INSTANCE_SIZE as u32, INSTANCE_SIZE as u32);
+                        // SAFETY: a buffer of this device with its stride and offset, and the context holds on to it.
+                        unsafe { self.gpu.context.IASetVertexBuffers(2, 1, &buffer.as_ptr(), &stride, &second) };
+                    }
+                    with
+                } else {
+                    let vertex = self.pipelines.vertex[usize::from(turned)].as_ptr();
+                    let pixel = self.pipelines.pixel[pixel].as_ptr();
+                    FillWith { vertex, pixel, layout: self.pipelines.layout() }
+                };
+                if bound.layout.replace(with.layout).unwrap_or(self.pipelines.layout()) != with.layout {
+                    // SAFETY: the fields are of this device, and the context holds on to them.
+                    unsafe { self.gpu.context.IASetInputLayout(with.layout) };
+                }
                 if is_picture {
                     let blur = || blurred.as_ref().and_then(|blur| self.blurs.picture(blur));
                     let view = item.image.map_or_else(blur, |id| self.images.get(id));
@@ -166,18 +190,13 @@ impl Painter {
                         unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view) };
                     }
                 }
-                if bound.pixel.replace(pixel) != Some(pixel) {
+                if bound.pixel.replace(with.pixel) != Some(with.pixel) {
                     // SAFETY: as above, with no classes to link.
-                    unsafe {
-                        self.gpu.context.PSSetShader(self.pipelines.pixel[pixel].as_ptr(), std::ptr::null(), 0);
-                    }
+                    unsafe { self.gpu.context.PSSetShader(with.pixel, std::ptr::null(), 0) };
                 }
-                let vertex = usize::from(turned);
-                if bound.vertex.replace(vertex) != Some(vertex) {
+                if bound.vertex.replace(with.vertex) != Some(with.vertex) {
                     // SAFETY: as above.
-                    unsafe {
-                        self.gpu.context.VSSetShader(self.pipelines.vertex[vertex].as_ptr(), std::ptr::null(), 0);
-                    }
+                    unsafe { self.gpu.context.VSSetShader(with.vertex, std::ptr::null(), 0) };
                 }
                 if bound.layer.replace(item.layer) != Some(item.layer) {
                     self.bind_instances(buffer.as_ptr());
@@ -191,6 +210,11 @@ impl Painter {
                 // SAFETY: the instances are in the bound buffer, and the corners of `plan.len()` calls in the other.
                 unsafe { self.gpu.context.DrawInstanced(4, len, 4 * index as u32, start) };
             }
+        }
+        if bound.layout.is_some_and(|layout| layout != self.pipelines.layout()) {
+            // The next frame begins with the fields of the others.
+            // SAFETY: the fields are of this device, and the context holds on to them.
+            unsafe { self.gpu.context.IASetInputLayout(self.pipelines.layout()) };
         }
         self.unbind(bound.picture.is_some());
         Ok(below)

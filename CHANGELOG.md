@@ -20,7 +20,11 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Frosted glass: `El::backdrop_blur` blurs what the page draws behind an element, in its box and its rounded corners, on every
   system and in a browser. A page without one costs what it did.
 - `El::text_gradient`: a text or an icon in the colours of a linear gradient.
-- `Paint` has two more fields for these, `backdrop_blur` and `text_gradient`, and `DrawItem` has `blur`: code that writes one
+- Moving backgrounds that the GPU draws: `El::bg_shader` with a `ShaderFill`, on every system and in a browser. The new crate
+  `organza-shaders` has twelve: `silk`, `aurora`, `bloom`, `pond`, `beams`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+  `lagoon` and `mosaic`. Colours, scale, speed and more can be set, most answer to the pointer, and none asks for a frame while
+  nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
+- `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one
   out field by field names them.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws

@@ -59,6 +59,11 @@ pub static FRAGMENT: [Shader; 6] = [
 /// The shaders of a step of a blur.
 pub static STEP: [Shader; 2] = [shader!("place_step", c"place_step", EVERY), shader!("step", c"blur_step", EVERY)];
 
+/// The vertex shaders of a box that a shader of its own fills, which are in `fill.wgsl`: for upright calls and for
+/// turned ones.
+pub static FILL: [Shader; 2] =
+    [shader!("place_fill", c"place_fill", 0), shader!("place_fill_turned", c"place_fill_turned", 0)];
+
 /// The indices in [`FRAGMENT`] of the shader for upright calls and of that for turned ones.
 pub const EVERYTHING: usize = 0;
 pub const TURNED: usize = 1;
@@ -101,6 +106,8 @@ pub struct Pipelines {
     made: [Option<Owned<vk::Pipeline>>; FRAGMENT.len()],
     /// That of a step of a blur.
     step: Option<Owned<vk::Pipeline>>,
+    /// Those of the shaders that fill a box, each for upright calls or for turned ones.
+    fills: Vec<(&'static organza::Shader, bool, Owned<vk::Pipeline>)>,
 }
 
 /// The fields of an instance.
@@ -112,6 +119,20 @@ const FIELDS: [(u32, u32); 7] = [
     (vk::FORMAT_R8G8B8A8_UNORM, 52),
     (vk::FORMAT_R32_SFLOAT, 56),
     (vk::FORMAT_R32_UINT, 60),
+];
+
+/// The fields of the two halves of a box that a shader fills, of which the second begins at 64.
+const HALVES: [(u32, u32); 10] = [
+    (vk::FORMAT_R32G32B32A32_SFLOAT, 0),
+    (vk::FORMAT_R32G32B32A32_SFLOAT, 16),
+    (vk::FORMAT_R32G32B32A32_SFLOAT, 32),
+    (vk::FORMAT_R8G8B8A8_UNORM, 48),
+    (vk::FORMAT_R8G8B8A8_UNORM, 52),
+    (vk::FORMAT_R32_SFLOAT, 56),
+    (vk::FORMAT_R32G32B32A32_SFLOAT, 64 + 16),
+    (vk::FORMAT_R8G8B8A8_UNORM, 64 + 48),
+    (vk::FORMAT_R8G8B8A8_UNORM, 64 + 52),
+    (vk::FORMAT_R32_SFLOAT, 64 + 56),
 ];
 
 impl Pipelines {
@@ -155,6 +176,7 @@ impl Pipelines {
             passes,
             made: Default::default(),
             step: None,
+            fills: Vec::new(),
         })
     }
 
@@ -169,7 +191,7 @@ impl Pipelines {
         }
         let vertex = &VERTEX[usize::from(index == TURNED)];
         let shaders = [vertex, &FRAGMENT[index]];
-        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, true)?;
+        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, &FIELDS)?;
         Ok(self.made[index].insert(pipeline).raw())
     }
 
@@ -179,8 +201,30 @@ impl Pipelines {
             return Ok(pipeline.raw());
         }
         let [vertex, fragment] = &STEP;
-        let pipeline = pipeline(&self.gpu, self.layout.raw(), pass, [vertex, fragment], false)?;
+        let pipeline = pipeline(&self.gpu, self.layout.raw(), pass, [vertex, fragment], &[])?;
         Ok(self.step.insert(pipeline).raw())
+    }
+
+    /// The pipeline of a box that `shader` fills. `None` when that has no code for this system.
+    pub fn fill(&mut self, shader: &'static organza::Shader, turned: bool) -> Result<Option<vk::Pipeline>, Failed> {
+        if let Some((.., pipeline)) = self.fills.iter().find(|fill| (fill.0, fill.1) == (shader, turned)) {
+            return Ok(Some(pipeline.raw()));
+        }
+        if shader.spirv.is_empty() {
+            return Ok(None);
+        }
+        let fragment = Shader {
+            code: shader.spirv,
+            entry: c"fill",
+            #[cfg(test)]
+            name: shader.name,
+            kinds: 0,
+        };
+        let shaders = [&FILL[usize::from(turned)], &fragment];
+        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, &HALVES)?;
+        let raw = pipeline.raw();
+        self.fills.push((shader, turned, pipeline));
+        Ok(Some(raw))
     }
 }
 
@@ -198,14 +242,14 @@ fn module(gpu: &Gpu, shader: &Shader) -> Result<Owned<vk::ShaderModule>, Failed>
     )
 }
 
-/// The pipeline of two shaders, for passes that go with `pass`: one that lays instances over what is there, or one
-/// that reads none and replaces it.
+/// The pipeline of two shaders, for passes that go with `pass`: one that lays instances, which have these `fields`,
+/// over what is there, or one that reads none and replaces it.
 fn pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     pass: vk::RenderPass,
     shaders: [&Shader; 2],
-    has_instances: bool,
+    fields: &[(u32, u32)],
 ) -> Result<Owned<vk::Pipeline>, Failed> {
     let modules = [module(gpu, shaders[0])?, module(gpu, shaders[1])?];
     let stage = |index: usize, stage: u32| vk::StageInfo {
@@ -217,15 +261,14 @@ fn pipeline(
     };
     let stages = [stage(0, vk::SHADER_VERTEX), stage(1, vk::SHADER_FRAGMENT)];
     let binding = vk::VertexBinding { binding: 0, stride: INSTANCE_SIZE as u32, rate: vk::PER_INSTANCE };
-    let mut fields = [vk::VertexAttribute::default(); FIELDS.len()];
-    for (location, (field, (format, offset))) in fields.iter_mut().zip(FIELDS).enumerate() {
-        *field = vk::VertexAttribute { location: location as u32, binding: 0, format, offset };
-    }
+    let has_instances = !fields.is_empty();
+    let field = |(at, &(format, offset))| vk::VertexAttribute { location: at as u32, binding: 0, format, offset };
+    let fields: Vec<vk::VertexAttribute> = fields.iter().enumerate().map(field).collect();
     let input = vk::VertexInputInfo {
         kind: kind::VERTEX_INPUT,
         binding_count: has_instances.into(),
         bindings: &binding,
-        attribute_count: if has_instances { fields.len() as u32 } else { 0 },
+        attribute_count: fields.len() as u32,
         attributes: fields.as_ptr(),
         ..Default::default()
     };

@@ -1,0 +1,136 @@
+struct Fill {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) at: vec2<f32>,
+    @location(1) @interpolate(flat) box: vec4<f32>,
+    @location(2) @interpolate(flat) moment: vec4<f32>,
+    @location(3) @interpolate(flat) params: vec4<f32>,
+    @location(4) @interpolate(flat) color0_: vec4<f32>,
+    @location(5) @interpolate(flat) color1_: vec4<f32>,
+    @location(6) @interpolate(flat) color2_: vec4<f32>,
+    @location(7) @interpolate(flat) color3_: vec4<f32>,
+    @location(8) @interpolate(flat) cut: vec4<f32>,
+    @location(9) @interpolate(flat) opacity: f32,
+}
+
+const PI: f32 = 3.1415927f;
+const TAU: f32 = 6.2831855f;
+
+fn unit(f_1: Fill) -> f32 {
+    return (sqrt(max((f_1.box.x * f_1.box.y), 1f)) * max(f_1.params.x, 0.01f));
+}
+
+fn middle(f_2: Fill) -> vec2<f32> {
+    let _e7 = unit(f_2);
+    return ((f_2.at - (0.5f * f_2.box.xy)) / vec2(_e7));
+}
+
+fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
+    let s = sin(angle);
+    let c = cos(angle);
+    return vec2<f32>(((p.x * c) - (p.y * s)), ((p.x * s) + (p.y * c)));
+}
+
+fn chances(cell: vec2<f32>) -> vec2<f32> {
+    var p_1: vec3<f32>;
+
+    p_1 = fract((cell.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
+    let _e9 = p_1;
+    let _e10 = p_1;
+    let _e11 = p_1;
+    p_1 = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
+    let _e19 = p_1;
+    let _e21 = p_1;
+    let _e24 = p_1;
+    return fract(((_e19.xx + _e21.yz) * _e24.zy));
+}
+
+fn blend(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
+    let w = saturate(t);
+    return vec4<f32>(sqrt(mix((a.xyz * a.xyz), (b.xyz * b.xyz), w)), mix(a.w, b.w, w));
+}
+
+fn palette(f_3: Fill, t_1: f32) -> vec4<f32> {
+    let at = (saturate(t_1) * 3f);
+    let _e10 = blend(f_3.color0_, f_3.color1_, smoothstep(0f, 1f, at));
+    let _e15 = blend(_e10, f_3.color2_, smoothstep(1f, 2f, at));
+    let _e20 = blend(_e15, f_3.color3_, smoothstep(2f, 3f, at));
+    return _e20;
+}
+
+fn lit(base: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
+    return (vec3(1f) - ((vec3(1f) - saturate(base)) * exp(-(light))));
+}
+
+fn coverage(f_4: Fill) -> f32 {
+    let half = (0.5f * f_4.box.xy);
+    let q_1 = ((abs((f_4.at - half)) - half) + vec2(f_4.box.z));
+    let edge = ((length(max(q_1, vec2(0f))) + min(max(q_1.x, q_1.y), 0f)) - f_4.box.z);
+    let cut = saturate(((min((f_4.at - f_4.cut.xy), (f_4.cut.zw - f_4.at)) * f_4.box.w) + vec2(0.5f)));
+    return ((saturate((0.5f - (edge * f_4.box.w))) * cut.x) * cut.y);
+}
+
+fn cloth(p_2: vec2<f32>, t_2: f32) -> f32 {
+    var q: vec2<f32>;
+
+    q = p_2;
+    let _e4 = q.x;
+    let _e6 = q.y;
+    let _e16 = q.y;
+    q.x = (_e4 + ((0.42f * sin(((_e6 * 1.5f) + (t_2 * 0.7f)))) + (0.16f * sin((((_e16 * 3.7f) - (t_2 * 0.9f)) + 1.7f)))));
+    let _e30 = q.y;
+    let _e32 = q.x;
+    let _e42 = q.x;
+    q.y = (_e30 + ((0.3f * sin(((_e32 * 1.9f) - (t_2 * 0.5f)))) + (0.1f * sin(((_e42 * 4.3f) + (t_2 * 0.8f))))));
+    let _e54 = q.x;
+    let _e58 = q.y;
+    let long = sin(((_e54 * 4.2f) + (0.9f * sin(((_e58 * 1.3f) + (t_2 * 0.4f))))));
+    let _e70 = q.x;
+    let _e74 = q.y;
+    let _e82 = q.y;
+    let short = sin(((((_e70 * 9.7f) + (_e74 * 1.9f)) - (t_2 * 0.6f)) + (1.6f * sin((_e82 * 2.1f)))));
+    return ((0.5f * long) + ((0.2f * short) * (0.65f + (0.35f * long))));
+}
+
+fn paint(f_5: Fill) -> vec4<f32> {
+    var color: vec3<f32>;
+
+    let t_3 = (f_5.moment.x * 0.55f);
+    let _e5 = middle(f_5);
+    let _e9 = turned((_e5 * 1.5f), -0.6f);
+    let _e11 = cloth(_e9, t_3);
+    let _e15 = cloth((_e9 + vec2<f32>(0.01f, 0f)), t_3);
+    let slope_x = ((_e15 - _e11) / 0.01f);
+    let _e21 = cloth((_e9 + vec2<f32>(0f, 0.01f)), t_3);
+    let slope_y = ((_e21 - _e11) / 0.01f);
+    let n = normalize(vec3<f32>(((vec2<f32>(-(slope_x), -(slope_y)) * 0.42f) * f_5.params.y), 1f));
+    let light_1 = vec3<f32>(-0.621119f, -0.42075804f, 0.6611912f);
+    let toward = dot(n, light_1);
+    let soft = pow((0.5f + (0.5f * toward)), 2.2f);
+    let sheen = pow(saturate(dot(n, normalize((light_1 + vec3<f32>(0f, 0f, 1f))))), 38f);
+    let edge_1 = (pow((1f - n.z), 1.6f) * saturate((toward + 0.35f)));
+    let deep = smoothstep(-0.75f, 0.65f, _e11);
+    let _e73 = palette(f_5, (soft * (0.45f + (0.42f * deep))));
+    color = _e73.xyz;
+    let _e76 = color;
+    let _e88 = lit(_e76, ((f_5.color3_.xyz * (0.75f * sheen)) + (f_5.color2_.xyz * (0.4f * edge_1))));
+    color = _e88;
+    let thread = (sin(((f_5.at.x + (f_5.at.y * 0.35f)) * 2.1f)) * sin(((f_5.at.y - (f_5.at.x * 0.35f)) * 2.1f)));
+    let _e110 = color;
+    color = (_e110 * (1f + ((thread * 0.03f) * f_5.params.w)));
+    let _e119 = color;
+    let _e120 = palette(f_5, deep);
+    return vec4<f32>(_e119, _e120.w);
+}
+
+@fragment 
+fn fill(f: Fill) -> @location(0) vec4<f32> {
+    let _e1 = coverage(f);
+    let covered = (_e1 * f.opacity);
+    let _e4 = paint(f);
+    let _e8 = chances(floor(f.pos.xy));
+    let bright = dot(_e4.xyz, vec3<f32>(0.3f, 0.59f, 0.11f));
+    let grain = ((((_e8.x + _e8.y) - 1f) * f.params.z) * (0.12f + (bright * (1f - bright))));
+    let rgb = saturate(((_e4.xyz + vec3(grain)) + vec3(((_e8.x - 0.5f) / 255f))));
+    let alpha = (saturate(_e4.w) * covered);
+    return vec4<f32>((rgb * alpha), alpha);
+}

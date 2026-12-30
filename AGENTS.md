@@ -29,6 +29,7 @@ without `--headless`. To see what you changed, draw it with `Headless` and look 
 | `crates/organza-widgets` | Buttons, fields and the rest, drawn from a `Theme` |
 | `crates/organza-markdown`, `crates/organza-files` | Markdown as selectable text, and folders |
 | `crates/organza-terminal` | A terminal: what programs write (`parser.rs`, `screen.rs`), the programs (`process`), and the page (`view.rs`) |
+| `crates/organza-shaders` | Moving backgrounds: the WGSL of each, and what a test makes of it for each system |
 | `crates/organza-reload` | A change of an app's code in the running app: the build, the check of the types, the library |
 | `crates/organza-shell` | What the windows of all systems share |
 | `crates/organza-macos`, `-windows`, `-linux`, `-web` | One system each: window, renderer, text. The FFI is here. iOS is in `-macos`, and Android in `-linux` |

@@ -91,7 +91,7 @@ function system(memory) {
 }
 
 /** What an entry of the passes may be besides a draw call, and the number of the first texture of a blur: see sys.rs. */
-const [COPY, STEP, BLURRED] = [2, 3, 0xfffffffe]
+const [COPY, STEP, FILL, BLURRED] = [2, 3, 4, 0xfffffffe]
 
 /** Draws the frames. */
 class Painter {
@@ -101,6 +101,8 @@ class Painter {
   #format
   #pipelines
   #stepPipeline
+  #fillPipeline
+  #fills = new Map()
   #atlases = [null, null]
   #images = new Map()
   #instances = null
@@ -127,6 +129,7 @@ class Painter {
     this.#configure(false)
     this.#atlases = [null, null]
     this.#images.clear()
+    this.#fills.clear()
     this.#instances = this.#numbers = null
   }
 
@@ -163,6 +166,17 @@ class Painter {
     })
     this.#pipelines = [pipeline('place', 'shape'), pipeline('place_turned', 'shape_turned')]
     this.#stepPipeline = () => (this.#pipelines[STEP] ??= pipeline('place_step', 'blur_step', {}, {}))
+    // The second half of a box that a shader fills is the next instance.
+    const halves = (at, list) => ({ arrayStride: 64, stepMode: 'instance',
+      attributes: list.map(([format, offset], i) => ({ format, offset, shaderLocation: at + i })) })
+    const second = [['float32x4', 16], ['unorm8x4', 48], ['unorm8x4', 52], ['float32', 56]]
+    this.#fillPipeline = ({ vertex, fragment, made }, turned) => (made[turned] ??= device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+      vertex: { module: vertex, entryPoint: turned ? 'place_fill_turned' : 'place_fill',
+        buffers: [halves(0, formats.slice(0, 6)), halves(6, second)] },
+      fragment: { module: fragment, entryPoint: 'fill', targets: [{ format: this.#format, ...blend }] },
+      primitive: { topology: 'triangle-strip' },
+    }))
     this.#sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
     this.#groups = { layouts }
     this.#nothing = this.#bind(this.#texture(1, 1, 'rgba8unorm'))
@@ -218,6 +232,12 @@ class Painter {
   dropImage(number) {
     this.#images.get(number)?.texture.destroy()
     this.#images.delete(number)
+  }
+
+  /** A shader that fills boxes, by its vertex and its fragment shader. */
+  fill(number, ...codes) {
+    const [vertex, fragment] = codes.map(code => this.#device.createShaderModule({ code }))
+    this.#fills.set(number, { vertex, fragment, made: [] })
   }
 
   /** Makes the two textures that a blur is made in, or none for sizes of 0. */
@@ -293,13 +313,16 @@ class Painter {
         continue
       }
       if (!pass) [pass, bound] = [begin('load'), []]
-      const image = number ? this.#images.get(number) : this.#nothing
+      const isFill = turned >= FILL
+      const image = number && !isFill ? this.#images.get(number) : this.#nothing
       if (!image) continue
       const scissor = `${x} ${y} ${width} ${height}`
-      if (bound[0] !== turned) pass.setPipeline(this.#pipelines[turned])
+      const pipeline = isFill ? this.#fillPipeline(this.#fills.get(number), turned - FILL) : this.#pipelines[turned]
+      if (bound[0] !== pipeline) pass.setPipeline(pipeline)
+      if (isFill) pass.setVertexBuffer(1, this.#instances, 64)
       if (bound[1] !== image) pass.setBindGroup(1, image.group)
       if (bound[2] !== scissor) pass.setScissorRect(x, y, width, height)
-      bound = [turned, image, scissor]
+      bound = [pipeline, image, scissor]
       pass.setBindGroup(2, group, [256 * i])
       pass.draw(4, count, 0, first)
     }
@@ -774,6 +797,8 @@ export async function start(canvas, address) {
     write_atlas: (index, x, y, width, height, bytes, size) =>
       painter.writeAtlas(index, [x, y, width, height], memory.bytes(bytes, size)),
     image: (number, width, height, bytes, size) => painter.image(number, width, height, memory.bytes(bytes, size)),
+    fill: (number, vertex, vertexSize, fragment, fragmentSize) =>
+      painter.fill(number, memory.text(vertex, vertexSize), memory.text(fragment, fragmentSize)),
     drop_image: number => painter.dropImage(number),
     blurs: (...sizes) => painter.blurs(...sizes),
     draw: (numbers, passes, count, ...colour) =>

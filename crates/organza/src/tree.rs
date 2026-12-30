@@ -25,6 +25,7 @@ use crate::layout_types::Layout;
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
+use crate::shader::ShaderFill;
 use crate::shadow::Shadows;
 use crate::shared::{Pool, Shared};
 use crate::style::{self, Dimension, Display, Overflow, Style};
@@ -214,6 +215,8 @@ pub struct Paint {
     pub gradient: Option<Gradient>,
     /// The image drawn over the background.
     pub image: Option<ImageFill>,
+    /// The shader that fills the box over the background, in place of the image.
+    pub shader: Option<Box<ShaderFill>>,
     /// The colour of the text and the icons of the node and of what is in it, in
     /// place of the one they inherit. Text, icons and elements inside with a
     /// colour of their own keep it. `None` leaves the inherited colour.
@@ -241,6 +244,7 @@ impl Paint {
         ring: None,
         gradient: None,
         image: None,
+        shader: None,
         text_color: None,
         text_gradient: None,
         backdrop_blur: 0.,
@@ -276,7 +280,7 @@ impl Paint {
     /// `to`. Outer shadows move to outer ones and inset shadows to inset ones,
     /// each to the one at its place. A missing shadow moves as the other shadow
     /// in a transparent colour. A missing gradient moves as a flat gradient in the background
-    /// colour. The image is `to`'s: images do not ease. So is the colour or the gradient of
+    /// colour. The image is `to`'s: images do not ease. The colours and numbers of a shader do, while it is the same one. So is the colour or the gradient of
     /// the text when only one of the two sets it, as the other end is what the node inherits.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
         let gradient = match (self.gradient, to.gradient) {
@@ -319,6 +323,10 @@ impl Paint {
             ring,
             gradient,
             image: to.image,
+            shader: match (&self.shader, &to.shader) {
+                (Some(a), Some(b)) if a != b => Some(Box::new(a.lerp(b, t))),
+                (_, b) => b.clone(),
+            },
             text_color: match (self.text_color, to.text_color) {
                 (Some(a), Some(b)) => Some(a.lerp(b, t)),
                 (_, b) => b,
@@ -973,6 +981,8 @@ pub struct Ui {
     pub(crate) entered: Vec<NodeId>,
     /// The nodes with an `on_scroll_metrics` handler. Freeing a node removes it.
     pub(crate) metric_nodes: Vec<NodeId>,
+    /// The nodes with a shader. Freeing a node removes it.
+    pub(crate) moving: Vec<crate::shader::Moving>,
     /// The nodes with glass. Freeing a node removes it.
     pub(crate) glass_nodes: Vec<NodeId>,
     /// Whether the platform draws the glass.
@@ -1069,6 +1079,7 @@ impl Ui {
             open_overlays: Vec::new(),
             entered: Vec::new(),
             metric_nodes: Vec::new(),
+            moving: Vec::new(),
             glass_nodes: Vec::new(),
             native_glass: false,
             window: Default::default(),
@@ -1359,8 +1370,9 @@ impl Ui {
             (Some(f), Some(timing)) if !self.reduced => {
                 let mut from = (*paint).clone();
                 f(&mut from);
-                // An enter changes no image: the node shows its own.
+                // An enter changes no image and no shader: the node shows its own.
                 from.image = paint.image;
+                from.shader = paint.shader.clone();
                 from.make_finite();
                 Some(Box::new(Anim { from, start: None, timing, velocity: Velocity::default() }))
             }
@@ -1448,6 +1460,9 @@ impl Ui {
         }
         if self.glass_of(idx).is_some() {
             self.glass_nodes.push(self.id(idx));
+        }
+        if self.nodes[idx as usize].paint.shader.is_some() {
+            self.note_shader(idx);
         }
         idx
     }
@@ -1659,6 +1674,9 @@ impl Ui {
         if self.glass_of(n).is_some() {
             self.glass_nodes.retain(|id| id.idx != n);
         }
+        if self.nodes[n as usize].paint.shader.is_some() {
+            self.moving.retain(|m| m.node.idx != n);
+        }
         if self.hovered == n {
             self.hovered = NONE;
         }
@@ -1836,7 +1854,9 @@ impl Ui {
                 }
             }
             let opacity_changed = paint.opacity != before.opacity || was_animating;
-            let image_changed = paint.image.map(|f| f.id) != before.image.map(|f| f.id);
+            let shader = |p: &Paint| p.shader.as_ref().map(|f| f.shader);
+            let shader_changed = shader(&paint) != shader(before);
+            let bound_changed = shader_changed || paint.image.map(|f| f.id) != before.image.map(|f| f.id);
             let transform_changed = paint.transform != before.transform;
             node.paint.set(paint);
             if transform_changed {
@@ -1844,8 +1864,11 @@ impl Ui {
                 self.hit_stale(n);
             }
             self.promote(n);
-            if image_changed {
-                // A texture is bound per draw call, so the node is emitted again.
+            if shader_changed {
+                self.note_shader(n);
+            }
+            if bound_changed {
+                // A texture or a shader is bound per draw call, so the node is emitted again.
                 let layer = self.nodes[n as usize].layer;
                 self.touch(n);
                 self.mark_partial(layer);

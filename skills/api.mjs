@@ -19,6 +19,7 @@ const file = join(here, "organza/references/api.md");
 const CRATES = [
   ["organza", "The core: nodes, styles, text, input. The same on every system."],
   ["organza-widgets", "Widgets drawn from a `Theme`."],
+  ["organza-shaders", "Moving backgrounds for `El::bg_shader`."],
   ["organza-desktop", "The window on macOS, Windows and Linux, and `Headless`, which draws without one."],
   ["organza-markdown", "Markdown as selectable text."],
   ["organza-terminal", "A terminal, with a program that runs in it or with what the app feeds it."],

@@ -1,0 +1,196 @@
+struct Fill {
+    float4 pos : SV_Position;
+    float2 at : LOC0;
+    nointerpolation float4 box : LOC1;
+    nointerpolation float4 moment : LOC2;
+    nointerpolation float4 params : LOC3;
+    nointerpolation float4 color0_ : LOC4;
+    nointerpolation float4 color1_ : LOC5;
+    nointerpolation float4 color2_ : LOC6;
+    nointerpolation float4 color3_ : LOC7;
+    nointerpolation float4 cut : LOC8;
+    nointerpolation float opacity : LOC9;
+};
+
+static const float PI = 3.1415927;
+static const float TAU = 6.2831855;
+
+struct FragmentInput_fill {
+    float2 at_1 : LOC0;
+    nointerpolation float4 box : LOC1;
+    nointerpolation float4 moment : LOC2;
+    nointerpolation float4 params : LOC3;
+    nointerpolation float4 color0_ : LOC4;
+    nointerpolation float4 color1_ : LOC5;
+    nointerpolation float4 color2_ : LOC6;
+    nointerpolation float4 color3_ : LOC7;
+    nointerpolation float4 cut : LOC8;
+    nointerpolation float opacity : LOC9;
+    float4 pos : SV_Position;
+};
+
+float unit(Fill f_1)
+{
+    return (sqrt(max((f_1.box.x * f_1.box.y), 1.0)) * max(f_1.params.x, 0.01));
+}
+
+float2 middle(Fill f_2)
+{
+    const float _e7 = unit(f_2);
+    return ((f_2.at - (0.5 * f_2.box.xy)) / (_e7).xx);
+}
+
+float chance(float2 cell)
+{
+    float3 p = (float3)0;
+
+    p = frac((cell.xyx * float3(0.1031, 0.103, 0.0973)));
+    float3 _e9 = p;
+    float3 _e10 = p;
+    float3 _e11 = p;
+    p = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
+    float _e20 = p.x;
+    float _e22 = p.y;
+    float _e25 = p.z;
+    return frac(((_e20 + _e22) * _e25));
+}
+
+float2 chances(float2 cell_1)
+{
+    float3 p_1 = (float3)0;
+
+    p_1 = frac((cell_1.xyx * float3(0.1031, 0.103, 0.0973)));
+    float3 _e9 = p_1;
+    float3 _e10 = p_1;
+    float3 _e11 = p_1;
+    p_1 = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
+    float3 _e19 = p_1;
+    float3 _e21 = p_1;
+    float3 _e24 = p_1;
+    return frac(((_e19.xx + _e21.yz) * _e24.zy));
+}
+
+float slope(float2 cell_2, float2 from_corner)
+{
+    const float _e2 = chance(cell_2);
+    float angle = (_e2 * TAU);
+    return dot(float2(cos(angle), sin(angle)), from_corner);
+}
+
+float noise_(float2 p_2)
+{
+    float2 cell_3 = floor(p_2);
+    float2 q = (p_2 - cell_3);
+    float2 w = (((q * q) * q) * ((q * ((q * 6.0) - (15.0).xx)) + (10.0).xx));
+    const float _e15 = slope(cell_3, q);
+    const float _e24 = slope((cell_3 + float2(1.0, 0.0)), (q - float2(1.0, 0.0)));
+    float top = lerp(_e15, _e24, w.x);
+    const float _e35 = slope((cell_3 + float2(0.0, 1.0)), (q - float2(0.0, 1.0)));
+    const float _e42 = slope((cell_3 + (1.0).xx), (q - (1.0).xx));
+    float low = lerp(_e35, _e42, w.x);
+    return (lerp(top, low, w.y) * 1.5);
+}
+
+float4 blend(float4 a, float4 b, float t)
+{
+    float w_1 = saturate(t);
+    return float4(sqrt(lerp((a.xyz * a.xyz), (b.xyz * b.xyz), w_1)), lerp(a.w, b.w, w_1));
+}
+
+float3 lit_(float3 base, float3 light)
+{
+    return ((1.0).xxx - (((1.0).xxx - saturate(base)) * exp(-(light))));
+}
+
+float coverage(Fill f_3)
+{
+    float2 half_ = (0.5 * f_3.box.xy);
+    float2 q_1 = ((abs((f_3.at - half_)) - half_) + (f_3.box.z).xx);
+    float edge = ((length(max(q_1, (0.0).xx)) + min(max(q_1.x, q_1.y), 0.0)) - f_3.box.z);
+    float2 cut_1 = saturate(((min((f_3.at - f_3.cut.xy), (f_3.cut.zw - f_3.at)) * f_3.box.w) + (0.5).xx));
+    return ((saturate((0.5 - (edge * f_3.box.w))) * cut_1.x) * cut_1.y);
+}
+
+float stars(float2 at, float t_1, float share)
+{
+    float2 cell_4 = floor((at / (26.0).xx));
+    const float2 _e10 = chances((cell_4 + (3.0).xx));
+    float2 apart = (at - (((cell_4 + (0.15).xx) + (0.7 * _e10)) * 26.0));
+    const float _e23 = chance((cell_4 + (91.0).xx));
+    float shines = step((1.0 - (0.34 * share)), _e23);
+    float twinkle = (0.65 + (0.35 * sin(((t_1 * (1.0 + (2.0 * _e10.x))) + (_e10.y * TAU)))));
+    return (((shines * twinkle) * smoothstep(1.25, 0.1, length(apart))) * (0.25 + ((0.75 * _e10.x) * _e10.x)));
+}
+
+float2 curtain(float2 p_3, float t_2, float depth)
+{
+    const float _e13 = noise_(float2(((p_3.x * 0.85) + (depth * 7.3)), ((t_2 * 0.16) + depth)));
+    const float _e28 = noise_(float2(((p_3.x * 2.3) - (t_2 * 0.1)), ((depth * 3.1) + (t_2 * 0.11))));
+    float bend = ((_e13 * 0.42) + (_e28 * 0.13));
+    float foot = ((0.24 - (depth * 0.2)) + bend);
+    float up = (foot - p_3.y);
+    const float _e54 = noise_(float2((((p_3.x * 11.0) + (bend * 9.0)) + (t_2 * 0.35)), ((t_2 * 0.22) + (depth * 5.0))));
+    const float _e74 = noise_(float2((((p_3.x * 29.0) - (bend * 14.0)) - (t_2 * 0.5)), ((depth * 11.0) + (t_2 * 0.3))));
+    float rays = ((0.62 + (0.38 * _e54)) + (0.22 * _e74));
+    const float _e90 = noise_(float2(((p_3.x * 0.9) - (t_2 * 0.13)), ((depth * 9.0) + (t_2 * 0.07))));
+    float patch = smoothstep(-0.55, 0.65, (_e90 + 0.12));
+    float below = smoothstep(-0.07, 0.035, up);
+    float light_1 = (((below * (exp((-(max(up, 0.0)) * (2.9 - depth))) + (0.55 * exp((-(max(up, 0.0)) * 13.0))))) * rays) * patch);
+    return float2(max(light_1, 0.0), saturate((up * 1.7)));
+}
+
+float4 paint(Fill f_4)
+{
+    float3 color = (float3)0;
+    int k = int(0);
+
+    float t_3 = (f_4.moment.x * 0.9);
+    const float2 _e5 = middle(f_4);
+    float down = (f_4.at.y / f_4.box.y);
+    color = (f_4.color0_.xyz * (0.55 + (0.75 * down)));
+    float3 _e19 = color;
+    color = (_e19 + ((f_4.color1_.xyz * 0.1) * smoothstep(0.45, 1.05, down)));
+    float3 _e29 = color;
+    const float _e37 = stars(f_4.at, t_3, f_4.params.w);
+    color = (_e29 + ((float3(0.85, 0.92, 1.0) * _e37) * (1.0 - (0.6 * down))));
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e83 = k;
+            k = asint(asuint(_e83) + asuint(int(1)));
+        }
+        loop_init = false;
+        int _e47 = k;
+        if ((_e47 < int(3))) {
+        } else {
+            break;
+        }
+        {
+            int _e50 = k;
+            float depth_1 = (float(_e50) * 0.5);
+            const float2 _e54 = curtain(_e5, t_3, depth_1);
+            const float4 _e60 = blend(f_4.color1_, f_4.color2_, (_e54.y * 1.9));
+            const float4 _e67 = blend(_e60, f_4.color3_, ((_e54.y * 1.9) - 0.75));
+            float3 hue = _e67.xyz;
+            float3 _e69 = color;
+            const float3 _e82 = lit_(_e69, ((((hue * sqrt(hue)) * _e54.x) * (2.1 - (depth_1 * 0.8))) * f_4.params.y));
+            color = _e82;
+        }
+    }
+    float3 _e86 = color;
+    return float4(_e86, f_4.color0_.w);
+}
+
+float4 fill(FragmentInput_fill fragmentinput_fill) : SV_Target0
+{
+    Fill f = { fragmentinput_fill.pos, fragmentinput_fill.at_1, fragmentinput_fill.box, fragmentinput_fill.moment, fragmentinput_fill.params, fragmentinput_fill.color0_, fragmentinput_fill.color1_, fragmentinput_fill.color2_, fragmentinput_fill.color3_, fragmentinput_fill.cut, fragmentinput_fill.opacity };
+    const float _e1 = coverage(f);
+    float covered = (_e1 * f.opacity);
+    const float4 _e4 = paint(f);
+    const float2 _e8 = chances(floor(f.pos.xy));
+    float bright = dot(_e4.xyz, float3(0.3, 0.59, 0.11));
+    float grain = ((((_e8.x + _e8.y) - 1.0) * f.params.z) * (0.12 + (bright * (1.0 - bright))));
+    float3 rgb = saturate(((_e4.xyz + (grain).xxx) + (((_e8.x - 0.5) / 255.0)).xxx));
+    float alpha = (saturate(_e4.w) * covered);
+    return float4((rgb * alpha), alpha);
+}

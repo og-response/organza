@@ -196,6 +196,7 @@ dependencies = [
  "organza",
  "organza-linux",
  "organza-macos",
+ "organza-shaders",
  "organza-shell",
  "organza-web",
  "organza-widgets",
@@ -212,6 +213,7 @@ version = "0.1.0"
 dependencies = [
  "naga",
  "organza",
+ "organza-shaders",
  "organza-shell",
  "organza-widgets",
  "organza-windows",
@@ -223,6 +225,7 @@ version = "0.1.0"
 dependencies = [
  "organza",
  "organza-markdown",
+ "organza-shaders",
  "organza-shell",
  "organza-terminal",
  "organza-widgets",
@@ -254,6 +257,14 @@ dependencies = [
  "organza-desktop",
  "organza-shell",
  "organza-widgets",
+]
+
+[[package]]
+name = "organza-shaders"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "organza",
 ]
 
 [[package]]
@@ -294,6 +305,7 @@ name = "organza-windows"
 version = "0.1.0"
 dependencies = [
  "organza",
+ "organza-shaders",
  "organza-shell",
  "organza-widgets",
 ]

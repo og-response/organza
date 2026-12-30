@@ -2,7 +2,7 @@
 //
 //     node crates/organza-web/tests/browser.mjs <folder with the programs> <folder for the pictures> [chrome]
 //
-// The folder has `window.wasm`, `text.wasm` and `glass.wasm`, the examples of organza-desktop. Nothing but Node and
+// The folder has `window.wasm`, `text.wasm`, `glass.wasm` and `backgrounds.wasm`, the examples of organza-desktop. Nothing but Node and
 // Chrome is needed, and a graphics card: without one Chrome runs the page, but its pictures do not show the canvas.
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -84,8 +84,8 @@ class Tab {
     return result.value
   }
 
-  /** Opens a program in a page of this size, and waits until it stands still. */
-  async start(program, width, height, scale, dark = false) {
+  /** Opens a program in a page of this size, and waits until it stands still, if it ever does. */
+  async start(program, width, height, scale, dark = false, rests = true) {
     await this.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
     await this.ask('Emulation.setEmulatedMedia',
       { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
@@ -96,7 +96,7 @@ class Tab {
       if (text) throw Error([text, ...this.lines].join('\n'))
       return this.run('window.organza?.frames() > 0')
     })
-    await this.rest()
+    if (rests) await this.rest()
   }
 
   frames() { return this.run('organza.frames()') }
@@ -129,8 +129,8 @@ class Tab {
   }
 
   /** The pixels of the page. Saved as `name` for a look by eye. */
-  async look(name) {
-    await this.rest()
+  async look(name, rests = true) {
+    if (rests) await this.rest()
     const { data } = await this.ask('Page.captureScreenshot', { format: 'png' })
     const file = Buffer.from(data, 'base64')
     await writeFile(join(pictures, `${name}.png`), file)
@@ -340,9 +340,22 @@ try {
   check('what moves behind a blur shows in it', moved.at(...header).join() !== glass.at(...header).join(),
     `${glass.at(...header)} to ${moved.at(...header)}`)
 
+  // Twelve small pictures, each of a shader of its own, over a large one. The second of them is clicked.
+  await tab.start('backgrounds', 1000, 640, 1, false, false)
+  await wait(1500)
+  const silk = await tab.look('backgrounds', false)
+  const flat = [...Array(12).keys()].filter(index => silk.ink(50 + index * 77, 532, 50, 30) < 60)
+  check('each of the backgrounds is drawn', flat.length === 0 && silk.ink(400, 200, 500, 200) > 50_000, `flat: ${flat}`)
+  await wait(700)
+  check('and moves', differ(silk, await tab.look('backgrounds-later', false)) > 100_000)
+  for (const type of ['mousePressed', 'mouseReleased']) await tab.mouse(type, 155, 548, { button: 'left', clickCount: 1 })
+  await wait(1200)
+  const [r, g, b] = (await tab.look('backgrounds-aurora', false)).at(500, 500)
+  check('another one comes with a click', r < 0x40 && b < 0xa0, [r, g, b])
+
   check('the console is quiet', tab.lines.length === 0, tab.lines.join('\n') || 'nothing')
   const size = async name => `${name} ${((await stat(join(programs, `${name}.wasm`))).size / 1e6).toFixed(2)} MB`
-  console.log(await size('window'), await size('text'), await size('glass'))
+  console.log(await size('window'), await size('text'), await size('glass'), await size('backgrounds'))
 } catch (error) {
   failures.push(error.message)
   console.error(error, said.split('\n').slice(-20).join('\n'))
