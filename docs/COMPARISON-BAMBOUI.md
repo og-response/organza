@@ -109,14 +109,14 @@ What BamboUI has is taken from its documents and sources.
 | More than one window | no | yes |
 | File dialogs | partly: choosing one file, on Linux | macOS, Windows and Linux |
 | Notifications | no | macOS, Windows and Linux |
-| Ready controls | 18 of the [65 kinds that we looked for](COMPONENTS.md) | 42 of them |
-| Terminal | yes | no |
-| Code editor | yes | no |
-| Colour picker | yes | no |
+| Ready controls | 18 of the [65 kinds that we looked for](COMPONENTS.md) | 44 of them |
+| Terminal | yes | yes, on macOS, Windows and Linux |
+| Code editor | yes | yes |
+| Colour picker | yes | yes |
 | 3D scenes | yes | no |
 | Shaders of the app's own | yes | no |
 | Ready effects | 116 animations, and moving backgrounds such as an aurora and particles | springs, curves and a ready motion for each control |
-| The page changes while the program runs, after an edit of the code | yes | no |
+| The page changes while the program runs, after an edit of the code | yes | yes, and it keeps its state |
 | A window that inspects the page | yes | no |
 | HTML and CSS turned into code | yes, a tool for the first draft | no |
 | Used from C | yes | no |
@@ -125,6 +125,6 @@ The 18 kinds of BamboUI: button, checkbox, switch, select, slider, text field, t
 editor, split pane, scroll area, card, menu, dialog, tooltip, rolling number, diff and Markdown. It has no radio group,
 tabs, accordion, table, tree, calendar, progress bar or toast.
 
-In short: BamboUI is ahead where a page should impress or where its author works on it: effects, 3D, a terminal, an
-editor, changes without a restart. Organza is ahead in what an app for everyone needs: more systems, screen readers, the
-keyboard, several windows, tables and dates.
+In short: BamboUI is ahead where a page should impress: effects, 3D and an app's own shaders. It also has a window that
+inspects the page. Organza is ahead in what an app for everyone needs: more systems, screen readers, the keyboard, several
+windows, tables and dates. Both have a terminal, a code editor and changes without a restart.
