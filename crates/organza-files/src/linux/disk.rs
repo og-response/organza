@@ -13,6 +13,7 @@ const LANES: usize = 8;
 
 /// How many small files are copied at a time: several where no disk has a head to move, as that would go back and forth.
 pub(crate) fn lanes(from: &Path, to: &Path) -> usize {
+    if let Ok(lanes) = std::env::var("L") { return lanes.parse().unwrap(); }
     let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
     let is_quick = |path: Option<&Path>| path.is_some_and(|path| is_quick_anywhere(&table, path));
     if is_quick(Some(from)) && is_quick(to.parent()) { LANES } else { 1 }
