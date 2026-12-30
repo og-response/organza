@@ -1044,6 +1044,39 @@ Enter inserts a newline in a multi-line input, such as `Theme::text_area`. With 
 `on_submit` instead, as in a chat, and Shift-Enter inserts the newline. On macOS
 Option-Enter does too.
 
+### Passwords
+
+`El::password` makes a text input one for a password, also `Theme::text_field`. It shows a dot for each `char` of
+its text. The caret, the selection, paste, undo and `Ui::input_text` work as in any input. Copy and cut do nothing,
+moving and deleting by words go to the start or the end of the text, a double click selects all of it, and a space
+starts no new step of undo: nothing tells where a word ends. It is always one line.
+
+`Ui::set_password_shown` draws the text itself, for a button with an eye. Only what is drawn changes, and it stays shown
+until the app hides it, also when the button takes the focus:
+
+```rust
+use std::cell::Cell;
+
+use organza::{El, Slot, div};
+use organza_widgets::Theme;
+
+fn password_row(theme: &Theme) -> El {
+    let field = Slot::default();
+    let (input, shown) = (field.clone(), Cell::new(false));
+    let eye = theme.button("Show").on_click(move |ui, _| {
+        shown.set(!shown.get());
+        if let Some(input) = input.get() {
+            ui.set_password_shown(input, shown.get());
+        }
+    });
+    div().flex_row().gap(8.).child(theme.text_field("").password().placeholder("Password").slot(&field)).child(eye)
+}
+```
+
+A screen reader finds a `Role::PasswordField` without a value, whatever role or value the app sets. On Windows the input method is off
+while a password has the focus, and on Wayland it is told that the text is a password. The text is in memory like any other,
+also in the steps of undo.
+
 ### Undo and redo in text inputs
 
 Each text input keeps its own steps. `EditCommand::Undo` takes the last change
@@ -1055,7 +1088,7 @@ menu starts with Undo and Redo.
 
 Typing joins one step until a move, a selection or a lost focus ends it. A
 letter after a space starts a new step, so undo takes back one word, with the
-spaces after it, at a time. Deletes join the same way. A paste, a cut, a
+spaces after it, at a time, except in a password. Deletes join the same way. A paste, a cut, a
 newline and a composition each make a step of their own. A copy makes none.
 An input keeps the last 100 steps, and `set_input_text` forgets them all.
 
@@ -2427,19 +2460,20 @@ in a browser, which does not say whether one is there.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
 PopUpButton, Menu, MenuItem, Dialog, List, ListItem, TabList, Tab, RadioGroup,
-RadioButton, Progress, Status, Image, Text, Heading, Link, TextField or TextArea. Set one with `El::role`.
+RadioButton, Progress, Status, Image, Text, Heading, Link, TextField, TextArea or PasswordField. Set one with `El::role`.
 
 What the core works out by itself:
 
 - A text node with text is a Text. An empty one is not listed.
 - A text input is a TextField, or a TextArea when it is multi-line. Its own
-  field is not listed.
+  field is not listed. One for a password is a PasswordField, also with another role set,
+  and it has no value.
 - A node with an `on_click` is a Button. It is a Group instead when it holds
   a focusable node, a clickable node or a node with a role.
 - A focusable node, or one with a label, is a Group. Other nodes are not
   listed, and their children belong to the nearest listed ancestor.
 - A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Tab,
-  RadioButton, Progress, Image, Text, Heading, Link, TextField, TextArea) lists
+  RadioButton, Progress, Image, Text, Heading, Link, TextField, TextArea, PasswordField) lists
   nothing under it. A ListItem or a Status
   lists what is under it only when it holds a focusable node, a clickable node or
   a node with a role.
