@@ -108,6 +108,7 @@ pub mod scene;
 mod scroll_metrics;
 mod selection;
 mod shadow;
+mod shared;
 mod shelves;
 pub mod style;
 pub mod text;
@@ -205,6 +206,8 @@ mod scroll_metrics_tests;
 mod selection_tests;
 #[cfg(test)]
 mod shadow_tests;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod spare_tests;
 #[cfg(test)]

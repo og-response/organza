@@ -353,6 +353,10 @@ impl Contain {
     /// `LAYOUT` and `PAINT` together.
     pub const CONTENT: Self = Self(3);
 
+    pub(crate) fn bits(self) -> u8 {
+        self.0
+    }
+
     pub(crate) fn suppresses_baseline(self) -> bool {
         self.0 & Self::LAYOUT.0 != 0
     }

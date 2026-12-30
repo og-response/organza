@@ -17,6 +17,7 @@ use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent, PressEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
+use crate::shared::Shared;
 use crate::text::{Ellipsis, LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
@@ -270,9 +271,9 @@ pub struct El(pub(crate) Box<Parts>);
 /// What an [`El`] holds. It lives on the heap, so that a builder method moves a pointer and not all of this: the code
 /// of a page is then a fraction as large, and so is the stack it needs.
 pub(crate) struct Parts {
-    pub(crate) style: Style,
+    pub(crate) style: Shared<Style>,
     pub(crate) grid: Option<Box<Grid>>,
-    pub(crate) paint: Paint,
+    pub(crate) paint: Shared<Paint>,
     pub(crate) hover: Option<Box<Refine>>,
     pub(crate) active: Option<Box<Refine>>,
     pub(crate) transition: Option<Box<Timing>>,
@@ -311,9 +312,9 @@ impl El {
 #[inline(never)]
 pub fn div() -> El {
     El(Box::new(Parts {
-        style: Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        style: Shared::default(),
         grid: None,
-        paint: Paint::default(),
+        paint: Shared::default(),
         hover: None,
         active: None,
         transition: None,
