@@ -20,6 +20,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 **Show nothing on the screen.** Somebody works at this computer. Tests with a window open it wholly transparent, with
 `crates/organza-macos/tests/unseen/mod.rs`. Do not set `ORGANZA_SHOW_WINDOWS`, and do not start an app or `organza-perf`
 without `--headless`. To see what you changed, draw it with `Headless` and look at the picture.
+CI opens real windows: add a case to `.github/live/cases` for what is new to see or to use, and look at its pictures from
+macOS and Windows before you call it done. [CONTRIBUTING.md](CONTRIBUTING.md) says how.
 
 ## Where things are
 
