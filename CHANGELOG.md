@@ -21,7 +21,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.
 - A page takes less memory: nodes that look alike hold one style and one paint together, and what few
-  nodes have is in one box, so a node is 408 bytes, from 904.
+  nodes have is in one box, so a node is 368 bytes, from 904.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,
