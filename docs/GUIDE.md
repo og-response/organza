@@ -1718,7 +1718,8 @@ time outside of them gives way to the nearest one when the user leaves the field
 
 In the pattern of a code field `0` is a digit, `a` a letter or a digit, and `A` makes the letter a capital. Anything else
 stands between the cells, as the line in `"000-000"`. A code pasted into any cell fills them all. `on_change` gets the
-code without the line, at each change: it is whole when it is as long as there are cells.
+code without the line and without empty cells, at each change: it is whole when it is as long as there are cells. When
+the focus comes to a whole code, what is typed starts a new one, for a code that was wrong.
 
 A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
 you give others, the first and the last day that can be chosen, and today: the calendar

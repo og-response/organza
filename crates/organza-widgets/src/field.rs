@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use organza::{Color, El, FONT_MEDIUM, Lasting, Local, NodeId, PointerButton, Role, Slot, Ui, div, text};
 
-use crate::outline::focus_first;
+use crate::outline::{focus_first, move_focus};
 use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
@@ -27,6 +27,8 @@ pub struct Field {
 struct Note {
     error: Value<Option<String>>,
     hint: Given<String>,
+    /// The help that the control has of its own, for while there are no words.
+    help: Given<Option<String>>,
     /// The colours of the hint and of an error.
     inks: Given<[Color; 2]>,
     control: Slot,
@@ -47,7 +49,8 @@ impl Show<Option<String>> for Note {
         let (said, wrong) = words(&error, &hint);
         if let Some(control) = self.control.get() {
             ui.set_invalid(control, error.is_some());
-            ui.set_access(control, |a| a.help = (!said.is_empty()).then(|| said.to_string()));
+            let own = self.help.get();
+            ui.set_access(control, |a| a.help = if said.is_empty() { (*own).clone() } else { Some(said.to_string()) });
         }
         if let Some(note) = self.words.get() {
             ui.set_text(note, said);
@@ -68,7 +71,8 @@ impl Lasting for Note {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let hint = self.hint.go_on(&next.hint);
-        let anew = self.inks.go_on(&next.inks) || hint;
+        let help = self.help.go_on(&next.help);
+        let anew = self.inks.go_on(&next.inks) || hint || help;
         self.error.go_on(ui, self, &next.error, anew);
     }
 }
@@ -126,6 +130,7 @@ impl From<Field> for El {
         let note = Rc::new(Note {
             error,
             hint: Given::new(hint),
+            help: Given::new(control.access().and_then(|a| a.help.clone())),
             inks: Given::new([theme.muted, theme.danger]),
             control: Slot::default(),
             words: Slot::default(),
@@ -174,12 +179,26 @@ impl From<Field> for El {
     }
 }
 
-/// Gives the focus to `id`, or to the first in it that can take it.
+/// Gives the focus to `id`, or to the first in it that Tab stops at, or else to the first that can take it.
 fn focus_in(ui: &mut Ui, id: NodeId) {
     ui.focus(id);
-    if ui.focused() != Some(id) {
+    if ui.focused() != Some(id) && !focus_stop(ui, id) {
         focus_first(ui, id);
     }
+}
+
+/// Gives the focus to the first in `id` that Tab stops at, which is the chosen one of a group. Returns whether there
+/// was one.
+fn focus_stop(ui: &mut Ui, id: NodeId) -> bool {
+    ui.children(id).into_iter().any(|child| {
+        if ui.tab_index(child).is_some_and(|index| index >= 0) {
+            move_focus(ui, child);
+            if ui.focused() == Some(child) {
+                return true;
+            }
+        }
+        focus_stop(ui, child)
+    })
 }
 
 #[cfg(test)]
@@ -225,6 +244,49 @@ mod tests {
         let [label, control, _] = parts(&ui);
         click_on(&mut ui, label);
         assert_eq!(ui.focused(), Some(child(&ui, control, 0)));
+    }
+
+    #[test]
+    fn the_label_of_a_group_focuses_the_chosen_option() {
+        let theme = Theme::light();
+        let (names, none) = (["S", "M", "L"], |_: &mut Ui, _: usize| {});
+        for group in [theme.radio_group(&names, 2, none), theme.segmented(&names, 2, none)] {
+            let mut ui = ui_with(theme.field("Size", group).into());
+            let [label, ..] = parts(&ui);
+            click_on(&mut ui, label);
+            let focused = ui.access_tree().into_iter().find(|n| n.focused).map(|n| n.label);
+            assert_eq!(focused.as_deref(), Some("L"), "as Tab does");
+        }
+    }
+
+    #[test]
+    fn the_help_of_a_control_is_back_when_the_error_is_gone() {
+        let theme = Theme::light();
+        for first in [None, Some("bad".to_string())] {
+            let wrong = Value::new(first);
+            let mut ui = ui_with(theme.field("Name", theme.text_field("").access_help("own")).error(&wrong).into());
+            wrong.set(&mut ui, Some("worse".into()));
+            assert_eq!(heard(&ui)[0], said(Role::TextField, "Name", "worse"));
+            wrong.set(&mut ui, None);
+            assert_eq!(heard(&ui), [said(Role::TextField, "Name", "own")]);
+        }
+    }
+
+    #[test]
+    fn a_view_may_change_the_help_of_a_control_under_an_error() {
+        let wrong = Value::new(None);
+        let error = wrong.clone();
+        let view = View::new("First", move |help: &&'static str, _: &View<&'static str>| {
+            let theme = Theme::light();
+            div().child(theme.field("Name", theme.text_field("").access_help(*help)).error(&error))
+        });
+        let mut ui = ui_with(view.el());
+        wrong.set(&mut ui, Some("bad".into()));
+        view.update(&mut ui, |help| *help = "Second");
+        ui.prepare();
+        assert_eq!(heard(&ui)[0].2, "bad");
+        wrong.set(&mut ui, None);
+        assert_eq!(heard(&ui)[0].2, "Second");
     }
 
     #[test]

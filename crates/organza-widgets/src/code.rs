@@ -1,9 +1,10 @@
 //! A field for a one-time code, with a cell for each character of it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
-use organza::{Color, Cursor, El, Key, Lasting, Local, NodeId, PointerButton, Slot, Ui, div, text, text_input};
+use organza::{Cursor, El, Key, Lasting, Local, NodeId, PointerButton, Slot, Ui, div, text, text_input};
 
 use crate::callback::Callback;
 use crate::theme::DISABLED;
@@ -86,6 +87,12 @@ fn over(kinds: &[Kind], code: &str, at: usize, words: &str) -> (String, usize) {
     (cells.into_iter().collect(), at)
 }
 
+/// `code` without what is in the cells of `range`. An empty cell before a filled one is a space, which no cell takes.
+fn emptied(code: &str, range: Range<usize>) -> String {
+    let cells: String = code.char_indices().map(|(at, c)| if range.contains(&at) { ' ' } else { c }).collect();
+    cells.trim_end().to_string()
+}
+
 /// What the pattern and the theme make of the field.
 struct Cells {
     kinds: Vec<Kind>,
@@ -93,8 +100,6 @@ struct Cells {
     lefts: Vec<f32>,
     /// The characters in the cells.
     letters: Vec<Slot>,
-    /// The colours that the marked cell is drawn with.
-    inks: [Color; 2],
 }
 
 impl Cells {
@@ -110,12 +115,16 @@ impl Cells {
 
 struct Code {
     cells: Given<Cells>,
+    /// What is in the cells, with a space for an empty one before a filled one. The value has no such spaces.
+    code: RefCell<String>,
     value: Value<String>,
     /// The cell that the next character goes to. The caret of the input is before that character, so what is typed
     /// is an insertion there, also when it is the same character again.
     at: Cell<usize>,
     /// Whether it was told of the focus, which may come and go between two frames without a word.
     focused: Cell<bool>,
+    /// Whether the user has done nothing since the focus came. What is typed over a whole code is a new one then.
+    fresh: Cell<bool>,
     input: Slot,
     /// The border around the cell that is typed into, and the caret in it.
     mark: Slot,
@@ -124,9 +133,10 @@ struct Code {
 }
 
 impl Code {
-    /// Moves to the cell `at`, or to the first empty one.
+    /// Moves to the cell `at`, or to the one after the last that is filled, or to the last one of a whole code.
     fn go(&self, ui: &mut Ui, at: usize) {
-        self.at.set(at.min(self.value.get().len()));
+        self.fresh.set(false);
+        self.at.set(self.cells.get().marked(at.min(self.code.borrow().len())));
         self.place(ui);
         self.draw_mark(ui);
     }
@@ -138,13 +148,23 @@ impl Code {
         }
     }
 
+    /// The focus has left: the next one starts at the first empty cell.
+    fn leave(&self, ui: &mut Ui) {
+        let empty = self.code.borrow().find(' ');
+        self.go(ui, empty.unwrap_or(usize::MAX));
+        self.fresh.set(true);
+    }
+
     /// Takes `code` for the user and goes to the cell `at`.
     fn set(&self, ui: &mut Ui, code: String, at: usize) {
-        let other = self.value.put(code.clone());
-        self.at.set(at);
-        self.draw(ui, &code);
+        self.fresh.set(false);
+        self.at.set(at.min(code.len()));
+        let value = code.replace(' ', "");
+        let other = self.value.put(value.clone());
+        self.code.replace(code);
+        self.draw(ui);
         if other {
-            self.value.tell(ui, &self.on_change, code);
+            self.value.tell(ui, &self.on_change, value);
         }
     }
 
@@ -154,15 +174,22 @@ impl Code {
         if ui.input_marked(input).is_some() {
             return;
         }
-        let (code, at) = (self.value.get(), self.at.get().min(self.value.get().len()));
+        let code = self.code.borrow().clone();
+        let at = self.at.get().min(code.len());
         let Some(text) = ui.input_text(input) else { return };
         let caret = ui.input_selection(input).map_or(text.len(), |s| s.end);
         let kinds = &self.cells.get().kinds;
         let inserted = text.strip_prefix(&code[..at]).and_then(|rest| rest.strip_suffix(&code[at..]));
-        let (code, at) = match inserted {
-            Some(words) => over(kinds, &code, at, words),
-            // Something was deleted or selected first.
-            None => (fit(kinds, text), fit(kinds, &text[..caret]).len()),
+        let whole = code.len() == kinds.len() && !code.contains(' ');
+        let (code, at) = match (inserted, code.strip_suffix(&text[caret..])) {
+            (Some(words), _) if whole && self.fresh.get() && !fit(kinds, words).is_empty() => over(kinds, "", 0, words),
+            (Some(words), _) => over(kinds, &code, at, words),
+            // Something was deleted or selected first, and the words before the caret are in its place.
+            (None, Some(before)) => {
+                let same = before.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count().min(caret);
+                over(kinds, &emptied(&code, same..before.len()), same, &text[same..caret])
+            }
+            (None, None) => (fit(kinds, text), fit(kinds, &text[..caret]).len()),
         };
         self.set(ui, code, at);
     }
@@ -171,42 +198,45 @@ impl Code {
         if (Key { shift: false, ..key.clone() }).modifiers() != Default::default() {
             return false;
         }
-        let cells = self.cells.get();
-        let (mut code, at) = (self.value.get(), cells.marked(self.at.get()));
+        let code = self.code.borrow().clone();
+        let at = self.cells.get().marked(self.at.get());
         match key.name.as_str() {
             "left" => self.go(ui, at.saturating_sub(1)),
             "right" => self.go(ui, at + 1),
             "home" => self.go(ui, 0),
             "end" => self.go(ui, usize::MAX),
             "backspace" | "delete" if at < code.len() => {
-                code.remove(at);
-                self.set(ui, fit(&cells.kinds, &code), if key.name == "delete" { at } else { at.saturating_sub(1) });
+                // From an empty cell Backspace goes on to the one before.
+                let back = key.name == "backspace" && code[at..].starts_with(' ');
+                let at = if back { at.saturating_sub(1) } else { at };
+                self.set(ui, emptied(&code, at..at + 1), at);
             }
             _ => return false,
         }
         true
     }
 
-    /// Shows `code` in the cells and in the input.
-    fn draw(&self, ui: &mut Ui, code: &str) {
+    /// Shows the code in the cells and in the input.
+    fn draw(&self, ui: &mut Ui) {
+        let code = self.code.borrow().clone();
         if let Some(input) = self.input.get()
-            && ui.input_text(input) != Some(code)
+            && ui.input_text(input) != Some(&code)
         {
-            ui.set_input_text(input, code);
+            ui.set_input_text(input, &code);
         }
         self.place(ui);
         for (index, letter) in self.cells.get().letters.iter().enumerate() {
             if let Some(letter) = letter.get() {
-                ui.set_text(letter, code.get(index..index + 1).unwrap_or(""));
+                ui.set_text(letter, code.get(index..index + 1).unwrap_or("").trim());
             }
         }
         self.draw_mark(ui);
     }
 
     fn draw_mark(&self, ui: &mut Ui) {
-        let (cells, len) = (self.cells.get(), self.value.get().len());
-        let at = cells.marked(if self.focused.get() { self.at.get() } else { len });
-        let (left, empty) = (cells.left(at), at >= len);
+        let (cells, code) = (self.cells.get(), self.code.borrow());
+        let at = cells.marked(if self.focused.get() { self.at.get() } else { code.len() });
+        let (left, empty) = (cells.left(at), code.get(at..at + 1).is_none_or(|c| c == " "));
         if let Some(mark) = self.mark.get() {
             ui.set_paint(mark, |p| {
                 p.opacity = if self.focused.get() { 1. } else { 0. };
@@ -230,10 +260,12 @@ impl Lasting for Code {
         self.cells.take(&next.cells);
         if before.kinds != cells.kinds || before.lefts != cells.lefts {
             self.show(ui, self.value.get());
-        } else if before.inks != cells.inks {
-            self.draw_mark(ui);
         }
         self.value.go_on(ui, self, &next.value, false);
+        // The view has drawn the value alone, which says nothing of an empty cell before a filled one and of the
+        // cell that is typed into.
+        let drawn = |input| ui.input_marked(input).is_some() || ui.input_text(input) == Some(&*self.code.borrow());
+        if self.input.get().is_none_or(drawn) { self.draw_mark(ui) } else { self.draw(ui) }
     }
 }
 
@@ -242,7 +274,9 @@ impl Show<String> for Code {
         let code = fit(&self.cells.get().kinds, &code);
         self.value.put(code.clone());
         self.at.set(code.len());
-        self.draw(ui, &code);
+        self.fresh.set(true);
+        self.code.replace(code);
+        self.draw(ui);
     }
 }
 
@@ -256,9 +290,10 @@ impl Theme {
     /// Each character goes on to the next cell, and what a cell does not take
     /// is passed over. A code pasted into any cell fills all of them. A press,
     /// Left, Right, Home and End go to a cell, where the next character takes
-    /// the place of the old one, and Backspace and Delete empty it.
-    /// `on_change` gets the code at each change, without what is between the
-    /// cells: it is whole when it has as many characters as there are cells.
+    /// the place of the old one, and Backspace and Delete empty it. What is
+    /// typed over a whole code when the focus has just come starts a new one.
+    /// `on_change` gets the code at each change, without empty cells and what
+    /// is between them: it is whole when it has as many characters as there are cells.
     /// Give it a [`Value`] to read and set the code from outside, such as to
     /// empty it after a wrong one.
     ///
@@ -309,13 +344,15 @@ impl Theme {
             });
             left += wide + GAP;
         }
-        let cells = Cells { kinds, lefts, letters, inks: [self.focus, self.text] };
+        let cells = Cells { kinds, lefts, letters };
         let marked = cells.marked(first.len());
         let (left, empty) = (cells.left(marked), marked >= first.len());
         let code = Rc::new(Code {
             cells: Given::new(cells),
             at: Cell::new(first.len()),
+            code: RefCell::new(first.clone()),
             focused: Cell::new(false),
+            fresh: Cell::new(true),
             value,
             input: Slot::default(),
             mark: Slot::default(),
@@ -339,7 +376,7 @@ impl Theme {
             .on_focus_visible(move |ui, _, on| {
                 let code = seen.get();
                 code.focused.set(on);
-                if on { code.draw_mark(ui) } else { code.go(ui, usize::MAX) }
+                if on { code.draw_mark(ui) } else { code.leave(ui) }
             });
         let caret = div().slot(&code.caret).w(CARET.0).h(CARET.1).bg(self.text).opacity(if empty { 1. } else { 0. });
         let mark = div()
@@ -484,6 +521,92 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_that_is_emptied_leaves_the_other_ones_and_is_filled_again() {
+        let log = Log::default();
+        let mut ui = page("000AAA", "123ABC", &log);
+        tab(&mut ui);
+        settle(&mut ui);
+        key(&mut ui, "backspace");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("123AB_", Some((5. * 48., true))));
+        insert(&mut ui, "d");
+        assert_eq!(cells(&ui), "123ABD", "the cell before it stays");
+        key(&mut ui, "home");
+        key(&mut ui, "delete");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("_23ABD", Some((0., true))));
+        key(&mut ui, "right");
+        key(&mut ui, "right");
+        key(&mut ui, "backspace");
+        key(&mut ui, "backspace");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("___ABD", Some((48., true))));
+        // A platform that sends no key deletes what is before the caret.
+        key(&mut ui, "end");
+        ui.edit(EditCommand::Delete(organza::Motion::Left));
+        assert_eq!(cells(&ui), "___A_D");
+        assert_eq!(log.borrow().last().unwrap(), "AD", "the app gets what there is");
+        key(&mut ui, "home");
+        insert(&mut ui, "456");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("456A_D", Some((3. * 48., false))));
+        tab(&mut ui);
+        settle(&mut ui);
+        ui.focus_previous();
+        settle(&mut ui);
+        assert_eq!(mark(&ui), Some((4. * 48., true)), "the focus comes to the empty cell");
+        insert(&mut ui, "x");
+        assert_eq!((cells(&ui).as_str(), log.borrow().last().unwrap().as_str()), ("456AXD", "456AXD"));
+    }
+
+    #[test]
+    fn a_digit_starts_a_new_code_over_a_whole_one_when_the_focus_has_just_come() {
+        let log = Log::default();
+        let mut ui = page("0000", "1234", &log);
+        tab(&mut ui);
+        insert(&mut ui, "x");
+        assert_eq!((cells(&ui).as_str(), log.borrow().len()), ("1234", 0), "a letter starts none");
+        ui.blur();
+        settle(&mut ui);
+        for _ in 0..2 {
+            tab(&mut ui);
+            settle(&mut ui);
+            "5678".chars().for_each(|digit| insert(&mut ui, &digit.to_string()));
+            assert_eq!(cells(&ui), "5678");
+            insert(&mut ui, "9");
+            assert_eq!(cells(&ui), "5678", "one too many is dropped");
+            tab(&mut ui);
+            settle(&mut ui);
+        }
+        assert_eq!(log.borrow()[..4], ["5", "56", "567", "5678"]);
+        tab(&mut ui);
+        settle(&mut ui);
+        key(&mut ui, "home");
+        key(&mut ui, "end");
+        insert(&mut ui, "1");
+        assert_eq!(cells(&ui), "5671", "End goes to the last cell, where a digit takes the place of the old one");
+    }
+
+    #[test]
+    fn a_view_draws_the_mark_and_the_empty_cells_as_they_are() {
+        let view = View::new("1234".to_string(), |code: &String, view: &View<String>| {
+            let set = view.on_value(|code: &mut String, now: String| *code = now);
+            div().flex_col().items_start().child(Theme::light().code_field("0000", code, set))
+        });
+        let mut ui = ui_with(view.el());
+        tab(&mut ui);
+        settle(&mut ui);
+        key(&mut ui, "home");
+        key(&mut ui, "delete");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("_234", Some((0., true))));
+        key(&mut ui, "right");
+        key(&mut ui, "delete");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("__34", Some((48., true))));
+        assert_eq!(view.read(String::clone), "34");
+        insert(&mut ui, "9");
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("_934", Some((96., false))));
+        view.update(&mut ui, |code| *code = "56".into());
+        ui.prepare();
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("56__", Some((96., true))));
+    }
+
+    #[test]
     fn backspace_empties_the_marked_cell_and_goes_back() {
         let log = Log::default();
         let mut ui = page("0000", "123", &log);
@@ -500,7 +623,7 @@ mod tests {
         insert(&mut ui, "123");
         key(&mut ui, "home");
         key(&mut ui, "delete");
-        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("23__", Some((0., false))));
+        assert_eq!((cells(&ui).as_str(), mark(&ui)), ("_23_", Some((0., true))));
     }
 
     #[test]

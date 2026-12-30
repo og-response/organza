@@ -68,7 +68,7 @@ impl Multi {
         // The list must not keep the field, which keeps the list.
         let multi = Rc::downgrade(self);
         let names = (*self.options.get()).clone();
-        let list = Found::with_marks(&self.theme.get(), names, Some(self.chosen.get()), move |ui, index| {
+        let list = Found::with_marks(&self.theme.get(), names, Some(self.fit(&self.chosen.get())), move |ui, index| {
             if let Some(multi) = multi.upgrade() {
                 multi.turn(ui, index);
             }
@@ -119,7 +119,7 @@ impl Multi {
 
     /// Adds the option `index` for the user, or takes it away.
     fn turn(self: &Rc<Self>, ui: &mut Ui, index: usize) {
-        let mut chosen = self.chosen.get();
+        let mut chosen = self.fit(&self.chosen.get());
         match chosen.iter().position(|&at| at == index) {
             Some(at) => _ = chosen.remove(at),
             None => chosen.push(index),
@@ -158,7 +158,7 @@ impl Multi {
         match (self.list(ui), key.name.as_str()) {
             (Some(_), "escape") => self.close(ui),
             (_, "backspace") if empty => {
-                let mut chosen = self.chosen.get();
+                let mut chosen = self.fit(&self.chosen.get());
                 if chosen.pop().is_some() {
                     self.set(ui, chosen);
                     if let Some((_, list)) = self.list(ui) {
@@ -259,8 +259,8 @@ impl Lasting for Multi {
 
 impl Show<Vec<usize>> for Multi {
     fn show(&self, ui: &mut Ui, chosen: Vec<usize>) {
+        // The value keeps an index without an option, which may come later.
         let chosen = self.fit(&chosen);
-        self.chosen.put(chosen.clone());
         self.draw(ui, &chosen);
         if let Some((_, list)) = self.list(ui) {
             list.mark(ui, chosen, None);
@@ -308,7 +308,6 @@ impl Theme {
             on_change: Callback::new(on_change),
         });
         let first = multi.fit(&multi.chosen.get());
-        multi.chosen.put(first.clone());
         multi.chosen.shown_by(&multi);
         let tags = div()
             .slot(&multi.tags)
@@ -521,7 +520,7 @@ mod tests {
     fn a_choice_set_from_outside_has_each_option_once_and_calls_nothing() {
         let (log, chosen) = (Log::default(), Value::new(vec![1, 9, 1, 0]));
         let mut ui = page(&chosen, &log);
-        assert_eq!((tags(&ui), chosen.get()), (vec!["Inferno".to_string(), "Mirage".into()], vec![1, 0]));
+        assert_eq!((tags(&ui), chosen.get()), (vec!["Inferno".to_string(), "Mirage".into()], vec![1, 9, 1, 0]));
         chosen.set(&mut ui, vec![4]);
         assert_eq!(tags(&ui), ["Dust II"]);
         assert!(log.borrow().is_empty());
@@ -554,5 +553,26 @@ mod tests {
         assert_eq!(tags(&ui), ["Ancient"]);
         let tag = child(&ui, part(&ui, 0), 0);
         assert_eq!(ui.paint(tag).map(|p| p.bg), Some(Theme::dark().hover));
+    }
+
+    #[test]
+    fn a_choice_waits_for_options_that_come_later() {
+        let (log, chosen) = (Log::default(), Value::new(vec![2, 7]));
+        let (maps, on_change) = (chosen.clone(), log.clone());
+        let view = View::new(0, move |&count: &usize, _: &View<usize>| {
+            let field = Theme::light().multi_select(&MAPS[..count], &maps, logging(&on_change));
+            div().flex_col().items_start().child(field)
+        });
+        let mut ui = ui_with(view.el());
+        assert_eq!((tags(&ui).len(), chosen.get()), (0, vec![2, 7]));
+        view.update(&mut ui, |count| *count = 5);
+        ui.prepare();
+        assert_eq!((tags(&ui), chosen.get()), (vec!["Nuke".to_string()], vec![2, 7]));
+        let field = part(&ui, 1);
+        click_on(&mut ui, field);
+        assert_eq!(rows(&ui), ["Mirage", "Inferno", ">+Nuke", "Ancient", "Dust II"]);
+        key(&mut ui, "down");
+        key(&mut ui, "enter");
+        assert_eq!(*log.borrow(), [vec![2, 3]], "the user hears of options alone");
     }
 }

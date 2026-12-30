@@ -204,15 +204,25 @@ impl TimeOptions {
         };
         let number = |index: usize| groups.get(index).map_or(Some(0), |group| group.parse::<u8>().ok());
         let hour = groups.first().and_then(|group| group.parse::<u8>().ok())?;
-        let after = small.trim_start_matches(|c: char| !c.is_alphabetic());
-        let named = (0..2).find(|&half| !after.is_empty() && after == self.halves[half].to_lowercase());
-        let half = named.map(|half| half as u8).or_else(|| self.half(after.chars().next()?));
+        // The half has its name anywhere, or a letter after the digits. Other words may stand before them.
+        let named = (0..2).find(|&half| has_word(&small, &self.halves[half].to_lowercase()));
+        let after = small.rsplit(|c: char| c.is_ascii_digit()).next().unwrap_or_default();
+        let half = named.map(|half| half as u8).or_else(|| self.half(after.chars().find(|c| c.is_alphabetic())?));
         let hour = match half {
             Some(half) if (1..=12).contains(&hour) => hour % 12 + 12 * half,
             _ => hour,
         };
         Time::new(hour, number(1)?, if self.seconds { number(2)? } else { 0 })
     }
+}
+
+/// Whether `word` stands in `words` by itself, and not in a longer word.
+fn has_word(words: &str, word: &str) -> bool {
+    let alone = |at: usize| {
+        let beside = [words[..at].chars().next_back(), words[at + word.len()..].chars().next()];
+        !beside.into_iter().flatten().any(char::is_alphabetic)
+    };
+    !word.is_empty() && words.match_indices(word).any(|(at, _)| alone(at))
 }
 
 impl Draft {
@@ -290,10 +300,12 @@ impl Clock {
     }
 
     /// Takes the draft for the user, shows it, and calls `on_change` when it is another time. One that
-    /// is outside of what the field takes is still being typed, until the user is `done`.
+    /// is outside of what the field takes is still being typed, until the user is `done`. Going to another
+    /// part alone changes no time, which may have seconds that the field does not show.
     fn tell(&self, ui: &mut Ui, done: bool) {
         let options = self.options.get();
         let mut time = options.time(self.draft.get());
+        let touched = self.touched.get();
         if done && self.touched.take() {
             time = time.map(|time| options.fit(time));
             if time.is_some() {
@@ -302,7 +314,7 @@ impl Clock {
         }
         self.write(ui);
         let free = done || time.is_none_or(|time| options.fit(time) == time);
-        if !self.begun.get() && free && self.value.put(time) {
+        if touched && !self.begun.get() && free && self.value.put(time) {
             self.value.tell(ui, &self.on_change, time);
         }
     }
@@ -502,6 +514,14 @@ impl Lasting for Clock {
             self.show(ui, self.value.get());
         }
         self.value.go_on(ui, self, &next.value, false);
+        // The view has drawn the value, which says nothing of the parts of a time that is not whole.
+        let (words, _) = self.options.get().words(self.draft.get());
+        if let Some(field) = self.field.get()
+            && ui.input_marked(field).is_none()
+            && ui.input_text(field) != Some(&words)
+        {
+            self.write(ui);
+        }
     }
 }
 
@@ -686,9 +706,20 @@ mod tests {
             ("21:30:15", "21:30:15"),
             ("213015", "21:30:15"),
             ("T07:00", "07:00"),
+            ("at 9:30 pm", "21:30"),
+            ("at 12:30", "12:30"),
+            ("9h30 pm", "21:30"),
+            ("9:30p", "21:30"),
+            ("PM 9:30", "21:30"),
         ] {
             assert_eq!(read(words).as_deref(), Some(time), "{words}");
         }
+        // They start alike, so the letter alone tells nothing.
+        let halves = TimeOptions { halves: ["오전", "오후"].map(String::from), ..twelve() };
+        assert_eq!(
+            ["오전 9:30", "오후 9:30", "9:30 오후"].map(|w| halves.parse(w)),
+            [at(9, 30), at(21, 30), at(21, 30)]
+        );
         assert_eq!(["", "pm", "25:00", "9:61", "1234567"].map(read), [None, None, None, None, None]);
     }
 
@@ -794,6 +825,22 @@ mod tests {
     }
 
     #[test]
+    fn going_from_part_to_part_keeps_the_seconds_that_are_not_shown() {
+        let (log, time) = (Log::default(), Value::new(Time::new(9, 30, 15)));
+        let mut ui = page(&time, &TimeOptions::default(), &log);
+        let field = field(&ui);
+        click_on(&mut ui, field);
+        ["right", "left", "end"].into_iter().for_each(|name| _ = key(&mut ui, name));
+        tab(&mut ui);
+        settle(&mut ui);
+        assert_eq!((time.get(), log.borrow().len()), (Time::new(9, 30, 15), 0));
+        click_on(&mut ui, field);
+        key(&mut ui, "home");
+        key(&mut ui, "up");
+        assert_eq!(*log.borrow(), [at(10, 30)], "a change is one of the time that is shown");
+    }
+
+    #[test]
     fn a_pasted_time_fills_all_parts_and_other_words_change_nothing() {
         let log = Log::default();
         let mut ui = page(at(9, 30), &TimeOptions::default(), &log);
@@ -871,5 +918,24 @@ mod tests {
         view.update(&mut ui, |s| s.1 = true);
         ui.prepare();
         assert_eq!(shown(&ui), "09:45 PM");
+    }
+
+    #[test]
+    fn a_view_that_hears_of_an_empty_part_leaves_the_other_ones() {
+        let view = View::new(at(9, 30), |&time: &Option<Time>, view: &View<_>| {
+            let set = view.on_value(|s: &mut Option<Time>, time| *s = time);
+            div().flex_col().items_start().child(Theme::light().time_field(time, &TimeOptions::default(), set))
+        });
+        let mut ui = ui_with(view.el());
+        enter_field(&mut ui);
+        key(&mut ui, "end");
+        key(&mut ui, "backspace");
+        assert_eq!((shown(&ui).as_str(), view.read(|s| *s)), ("09:[--]", None));
+        insert(&mut ui, "1");
+        insert(&mut ui, "5");
+        assert_eq!((shown(&ui).as_str(), view.read(|s| *s)), ("09:[15]", at(9, 15)));
+        view.update(&mut ui, |s| *s = None);
+        ui.prepare();
+        assert_eq!(shown(&ui), "--:[--]", "the app empties all of it");
     }
 }

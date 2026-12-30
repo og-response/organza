@@ -206,6 +206,11 @@ fn a_page_drawn_again_from_its_state_is_the_page_made_anew() {
             view.update(&mut ui, |s| s.time = s.time.or(Time::new(12, 0, 0)));
             ui.prepare();
             let state = view.read(State::clone);
+            // Nor is an empty cell of a code before a filled one.
+            view.update(&mut ui, |s| s.code.clear());
+            ui.prepare();
+            view.update(&mut ui, |s| s.code.clone_from(&state.code));
+            ui.prepare();
             let mut anew = window(&View::new(state.clone(), draw));
             let when = format!("seed {seed}, step {step}, {state:?}");
             same(&told(&ui), &told(&anew), &when);
