@@ -157,6 +157,15 @@ The declarations of the system are Organza's own (`crates/organza-macos/src/sys`
 | SYS-7 | A window lives as long as something owns it: closing it does not release it. | `NSWindow::with_content` (`sys/appkit.rs`) | It turns off `releasedWhenClosed` before anyone has the window. | TESTED: the `menu_bar` test closes a window that it owns | no |
 | SYS-8 | The renderer's kept pass holds no target between frames, and the memory of the draw calls stays, also when Metal gives no command buffer. | `Renderer::encode`, `record` (`renderer.rs`) | The targets are set after the last early return, and `encode` puts the memory back for every answer of `record`. | TESTED: `a_frame_that_metal_gives_no_buffer_for_leaves_no_target_and_keeps_the_memory`. Not covered: an encoder that is nil, which is read. | no |
 
+`organza-terminal` starts programs through functions of the system that it declares itself (`crates/organza-terminal/src/process`).
+What that relies on:
+
+| Id | Statement | Relied on | Established | Status | Kani |
+|---|---|---|---|---|---|
+| PTY-1 | A signal goes to the program of this terminal and to no other. | `Console::signal` (`unix.rs`) | The end is waited for with `WNOWAIT`, so the number stays taken until the console has forgotten it, under one lock with the signal. | by construction; the end and the signal are TESTED (`tests.rs`), a number that is used again is not | no |
+| PTY-2 | What runs in the new process before the program takes no memory and no lock. | `pre_exec` (`unix.rs`) | It calls `signal`, `setsid` and `ioctl`, and makes an `io::Error` from a number. | by construction | no |
+| PTY-3 | Structs and numbers are those of the headers. | `openpty`, `ioctl`, `tcsetattr`, `waitid`, `CreateProcessW` | read from the headers of macOS, Linux and Windows | TESTED by use on the three systems: the size, Control-C, whole letters of UTF-8, and the end of a program (`tests.rs`) | no |
+
 `organza-reload` hands values of the running program to a library that was built from the changed code. It is in no release
 build. What it relies on:
 

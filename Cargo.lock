@@ -224,6 +224,7 @@ dependencies = [
  "organza",
  "organza-markdown",
  "organza-shell",
+ "organza-terminal",
  "organza-widgets",
 ]
 
@@ -261,6 +262,15 @@ version = "0.1.0"
 dependencies = [
  "organza",
  "unicode-bidi",
+]
+
+[[package]]
+name = "organza-terminal"
+version = "0.1.0"
+dependencies = [
+ "organza",
+ "organza-shell",
+ "organza-widgets",
 ]
 
 [[package]]

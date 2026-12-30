@@ -40,6 +40,7 @@ The core: nodes, styles, text, input. The same on every system.
 - `type menu::Action = Rc<dyn Fn(&mut Ui)>` The handler of a menu item.
 - `menu::shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action>` The handler of the enabled item that `key` runs: the first enabled item in menu order whose shortcut is `key`.
 - `menu::has_shortcut(menus: &[Menu], key: &Key) -> bool` Whether some item of `menus` has `key` as its shortcut, enabled or not.
+- `text::columns(c: char) -> usize` How many columns `c` takes in a font whose letters have one width: 2 for East Asian characters and emoji, 0 for a mark that stands on the character before it and for what is not seen, and 1 for the rest.
 - `text::SUBPIXEL_VARIANTS: f32` The number of horizontal phases a glyph is rasterised at within one device pixel.
 - `press(ui: &mut Ui, app: &mut dyn App, menus: &[Menu], key: &Key) -> bool` Gives `key` to the Ui, then to the app, and when neither uses it, runs the enabled menu item whose shortcut it is.
 - `hsla(h: f32, s: f32, l: f32, a: f32) -> Color` HSL with hue, saturation and lightness in 0..=1, as GPUI's `hsla`.
@@ -1497,6 +1498,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.radio_group(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A column of `options` with a circle before each, of which the `chosen` one is filled.
 - `.rolling_number(&self, value: impl Into<Value<f64>>, format: impl Fn(f64) -> String) -> El` A number whose digits roll to their next value, like those of a counter: up when it grows, and down when it falls.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
+- `.thumbed(&self, view: &Slot, viewport: El) -> El` Puts the thumb of a scroll area at the right of `viewport`, a box that scrolls down and whose `Slot` is `view`.
 - `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
 - `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
@@ -1723,3 +1725,54 @@ Markdown whose source changes.
 - `.build(&mut self, source: &str) -> El` The element that shows `source`.
 - `.set(&mut self, ui: &mut Ui, source: &str)` Shows `source`.
 - `.node(&self) -> Option<NodeId>` The node that holds the text, once it is in a page.
+
+## organza-terminal
+
+A terminal, with a program that runs in it or with what the app feeds it.
+
+- `shell() -> Command` The shell of the user, as a terminal of the system starts it: in the folder of the user, and on macOS as the first one of a login, which sets the variables that apps do not have there.
+
+### TerminalColors
+
+The colours of a `Terminal`.
+
+- `.text: Color` Text without a colour of its own.
+- `.background: Color` What is behind it.
+- `.caret: Color` The caret.
+- `.selection: Color` What is behind selected text.
+- `.named: [Color; 16]` The sixteen that programs ask for by number: black, red, green, yellow, blue, magenta, cyan and white, and then the brighter ones of the same names.
+- `TerminalColors::of(theme: &Theme) -> TerminalColors` The colours for a terminal on a page with `theme`: dark when its surface is dark.
+
+### Terminal
+
+A terminal.
+
+- `Terminal::new(theme: &Theme) -> Terminal` A terminal without a program.
+- `Terminal::run(theme: &Theme, command: Command) -> Terminal` A terminal in which `command` runs.
+- `.options(options: TerminalOptions) -> Terminal` Changes how the terminal looks and what it keeps.
+- `.on_title(f: impl FnMut(&mut Ui, String)) -> Terminal` Calls `f` when the program names what it does, such as a file or a folder.
+- `.on_bell(f: impl FnMut(&mut Ui, ())) -> Terminal` Calls `f` when the program rings the bell of the terminal, which makes no sound by itself.
+- `.on_exit(f: impl FnMut(&mut Ui, Result<ExitStatus>)) -> Terminal` Calls `f` when the program has ended, or with an error when it could not start.
+- `.on_input(f: impl FnMut(&mut Ui, Vec<u8>)) -> Terminal` Calls `f` with what is typed into a terminal without a program, as the bytes that a program would get.
+- `.on_resize(f: impl FnMut(&mut Ui, (usize, usize))) -> Terminal` Calls `f` with the number of columns and rows when the terminal gets another size.
+- `.el(&self) -> El` The terminal for the page.
+- `.feed(&self, ui: &mut Ui, bytes: impl AsRef<[u8]>)` Writes `bytes` on the terminal, as the output of a program.
+- `.send(&self, ui: &mut Ui, bytes: impl Into<Vec<u8>>)` Gives `bytes` to the program as if they were typed.
+- `.paste(&self, ui: &mut Ui, text: &str)` Pastes `text`, as the key for it does with the clipboard.
+- `.text(&self) -> String` All the text, with a newline between the lines.
+- `.selected_text(&self) -> String` The selected text.
+- `.clear(&self, ui: &mut Ui)` Forgets the rows that scrolled away.
+- `.title(&self) -> String` What the program last named itself.
+- `.size(&self) -> (usize, usize)` The number of columns and rows.
+- `.is_running(&self) -> bool` Whether the program runs, or will once the terminal is on the page.
+- `.focus(&self, ui: &mut Ui)` Gives the terminal the keyboard.
+
+### TerminalOptions
+
+How a terminal looks and what it keeps. Has `Default`.
+
+- `.scrollback: usize` How many rows are kept that scrolled away.
+- `.text_size: f32` The size of the letters, in logical pixels.
+- `.font: Rc<str>` The font.
+- `.colors: Option<TerminalColors>` The colours.
+- `.option_is_alt: bool` Whether Option on macOS works as the Alt key of programs, and types no letters such as `ø`.

@@ -1,0 +1,16 @@
+[package]
+name = "organza-terminal"
+description = "A terminal for Organza: a screen that programs write to, and a shell that runs in it"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories = ["gui", "command-line-interface"]
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+organza-shell.workspace = true
+organza-widgets.workspace = true

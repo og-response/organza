@@ -16,6 +16,7 @@ organza-shell.workspace = true
 
 [dev-dependencies]
 organza-markdown.workspace = true
+organza-terminal.workspace = true
 organza-widgets.workspace = true
 
 [[example]]
