@@ -1,0 +1,122 @@
+# BamboUI against Organza: `bench/bamboo/pages.py` on Linux and Windows.
+#
+# BamboUI is built from its own sources, as its CI does it, and nothing in them is changed. Hosted runners share their
+# machines and have no GPU, so both programs run on the same runner in turn, and the numbers are to be compared within
+# one job only. It runs when something of the comparison changes on its branch, or by hand.
+name: bamboo
+
+on:
+  push:
+    branches: [bench-bamboo]
+    paths: ["bench/bamboo/**", ".github/workflows/bamboo.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bamboo-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BAMBOO: ed4e36505c735b7d640155195ebb3940209cd64a
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Scrakk-Team/bamboui
+          ref: ${{ env.BAMBOO }}
+          path: bamboo
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: What both need
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential cmake ninja-build pkg-config \
+            libglfw3-dev libharfbuzz-dev libfreetype-dev libicu-dev libwebp-dev libtiff-dev libglib2.0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxxf86vm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libvulkan1 mesa-vulkan-drivers vulkan-tools xvfb xauth x11-utils imagemagick \
+            libfontconfig1 fontconfig fonts-inter libxkbcommon0 libxkbcommon-x11-0 libxcb1 xkb-data
+      - uses: actions/cache@v4
+        with:
+          path: |
+            bamboo/third_party/dawn
+            bamboo/build
+          key: bamboo-linux-${{ env.BAMBOO }}
+      - name: Organza
+        run: cargo build --profile ship --locked -p bench-bamboo
+      - name: BamboUI
+        working-directory: bamboo
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBAMBOO_DAWN_MODE=download
+          cmake --build build --parallel "$(nproc)" --target bamboo_random_bench_example bamboo_deep_tree_bench_example
+      - name: Compare
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          vulkaninfo --summary | grep deviceName || true
+          xvfb-run -a -s "-screen 0 1920x1080x24" python3 bench/bamboo/pages.py --bamboo bamboo/build \
+            --organza target/ship/bench-bamboo --out "$RUNNER_TEMP/out" --about "BamboUI at ${BAMBOO:0:7}, $(rustc --version)"
+      - if: always()
+        run: cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Scrakk-Team/bamboui
+          ref: ${{ env.BAMBOO }}
+          path: bamboo
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            vcpkg-cache
+            bamboo/third_party/dawn-win
+          key: bamboo-windows-${{ env.BAMBOO }}
+      - name: Organza
+        run: cargo build --profile ship --locked -p bench-bamboo
+      - name: What BamboUI needs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$PWD\vcpkg-cache,readwrite"
+          "BAMBOO_VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install --triplet x64-windows-static-md icu glfw3 freetype "harfbuzz[freetype]" libwebp tiff
+      - name: BamboUI
+        shell: pwsh
+        working-directory: bamboo
+        run: ./build-windows.ps1 -BuildDir build -Target bamboo_random_bench_example, bamboo_deep_tree_bench_example
+      - name: Compare
+        shell: bash
+        run: |
+          python bench/bamboo/pages.py --bamboo bamboo/build --organza target/ship/bench-bamboo.exe \
+            --out "$RUNNER_TEMP/out" --about "BamboUI at ${BAMBOO:0:7}, $(rustc --version)"
+      - if: always()
+        shell: bash
+        run: cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out
