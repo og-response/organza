@@ -12,3 +12,4 @@ home: 7
 - The first widget in it that can take the keyboard gets the focus. The focus goes back to its place when the dialog closes.
 - Content that is taller than the window scrolls inside the panel.
 - A button in it does not close it by itself: call `Ui::close_overlay` in its `on_click`.
+- `open_confirm` is a ready one that asks a question. It has two buttons, and both close it.

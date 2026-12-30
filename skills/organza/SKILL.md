@@ -14,7 +14,7 @@ In this folder, or under the same address if you read this on the web:
 
 - `references/api.md`: every public name with its signature and one sentence. **If it is not there, it does not exist.**
   Search it, do not read it whole: `grep -n "scroll" references/api.md`.
-- `references/recipes.md`: 27 whole pieces that compile: a page from its state, panes, form, dialog, menu, list with search, long list, table, tree,
+- `references/recipes.md`: 29 whole pieces that compile: a page from its state, panes, form, errors in a form, dialog, menu, list with search, long list, table, tree,
   number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a card
   with people and what to show when there is none.
 - `assets/starter/`: a small finished app with a model, a page, tests and `--shot`. Copy it to begin a new one. Its `Cargo.toml`
@@ -95,7 +95,7 @@ fn main() {
 | A text field stays narrow | widgets have a width of their own | `.w_full()` or `.flex_1()` after it |
 | `.text_color(…)` on a button does nothing | its label has a colour of its own | `Theme { text: t.danger, ..t.clone() }.button(…)` |
 | The chosen row loses its colour under the pointer | `hover_bg` covers it | no `hover_bg` on the chosen row |
-| A disabled button looks as before | `disabled` changes what it does, not its look | `.disabled(true).opacity(0.5)` |
+| An element of your own looks as before when it is `disabled` | only the widgets are dimmed by themselves | `.disabled_opacity(0.5)` on it |
 | The keyboard focus is lost, or stays on the wrong row, when a list changes | rows are matched in their order | `.key(item.id)` on each row |
 | A new `Theme` changes nothing | a widget keeps the colours it was made with | keep the theme in the state |
 | Size or colour on `view.el()` does nothing | it stands for what `draw` returns | style the element in `draw` |
@@ -119,11 +119,13 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 ## Widgets
 
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
-`button` `primary_button` `icon_button` `text_field` `text_area` `number_field` `checkbox` `switch` `radio_group` `segmented`
-`slider` `select` `combobox` `date_picker` `calendar` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
+`button` `primary_button` `danger_button` `icon_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
+`switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `tooltip` `scroll_area`.
+`field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
+control of a form, in place of a text and a border of your own.
 `table` and `tree` give a handle: put its `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`.
-These open over the page, from a handler: `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
+These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
 Those that hold a state (a checkbox, a slider, tabs, a progress bar) take a plain value, or a `Value` that the app reads and
@@ -131,7 +133,7 @@ sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:
 that tells only of what the user did.
 
-Not there: time fields, a colour picker, cells of a table that are widgets or that are edited, selecting several rows, dragging
+Not there: a colour picker, cells of a table that are widgets or that are edited, selecting several rows, dragging
 the items of a tree, charts, a code editor and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
@@ -142,7 +144,7 @@ the items of a tree, charts, a code editor and submenus. Nor does the system say
 - One `primary_button` in a view. Space in steps of 4: 8 between things that belong together, 16 to 24 between groups and at the
   edge.
 - Give `min_size` in `WindowOptions`, and look at a picture of that size too.
-- An empty list says what to do: `empty_state`. `.disabled(true).opacity(0.5)` for what cannot be pressed now.
+- An empty list says what to do: `empty_state`. `.disabled(true)` for what cannot be pressed now.
 - What looks like a button and is a `div` needs `.role(Role::Button)`, `.access_label(…)`, `.focusable()` and
   `.focus_ring(t.focus, 2., 0.)`. The widgets have them.
 

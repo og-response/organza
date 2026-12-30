@@ -52,9 +52,10 @@ app. Speed claims are measured.
   X11 (tested headless, not yet with a real drag; no file events on Wayland).
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
-- Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
-  switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
-  picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
+- Ready-made widgets: button, primary button, danger button, icon button, text field, text area, checkbox,
+  switch, radio group, segmented control, slider, select, combobox, multi select, number field, time field,
+  one-time code field, calendar, date picker, field with a label, a hint and an error, a question before
+  something is done, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
   avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
   context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)

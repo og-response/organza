@@ -6,7 +6,9 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A page that follows from its state](#a-page-that-follows-from-its-state)
 - [Two panes](#two-panes)
 - [A form with Reset](#a-form-with-reset)
+- [A form that says what is wrong](#a-form-that-says-what-is-wrong)
 - [A dialog that asks first](#a-dialog-that-asks-first)
+- [A dialog with a field in it](#a-dialog-with-a-field-in-it)
 - [A context menu](#a-context-menu)
 - [A list with a search field](#a-list-with-a-search-field)
 - [A button that takes something away](#a-button-that-takes-something-away)
@@ -148,7 +150,77 @@ fn settings(t: &Theme) -> El {
 }
 ```
 
+## A form that says what is wrong
+
+`field` puts the label over a control and the hint or the error under it, and the error follows from the state. Nothing is wrong
+before the first try. `multi_select` takes several of many options, `time_field` a time of the day, and `code_field` a one-time code.
+
+```rust
+use organza::{El, View, div};
+use organza_widgets::{Theme, Time, TimeOptions};
+
+#[derive(Default)]
+struct Booking {
+    name: String,
+    rooms: Vec<usize>,
+    from: Option<Time>,
+    code: String,
+    tried: bool,
+}
+
+impl Booking {
+    /// What is wrong with the name, the rooms, the time and the code.
+    fn wrong(&self) -> [Option<&'static str>; 4] {
+        [
+            self.name.trim().is_empty().then_some("Write your name"),
+            self.rooms.is_empty().then_some("Choose one room at least"),
+            self.from.is_none().then_some("Say when you come"),
+            (self.code.len() < 6).then_some("The code has six digits"),
+        ]
+    }
+}
+
+fn draw(form: &Booking, view: &View<Booking>) -> El {
+    let t = Theme::light();
+    let [name, rooms, from, code] = form.wrong().map(|wrong| wrong.filter(|_| form.tried));
+    let name_field = t.text_field(&form.name).w_full().on_change(view.on_text(|s: &mut Booking, name| s.name = name.into()));
+    let set_rooms = view.on_value(|s: &mut Booking, rooms| s.rooms = rooms);
+    let set_from = view.on_value(|s: &mut Booking, from| s.from = from);
+    let set_code = view.on_value(|s: &mut Booking, code| s.code = code);
+    let hours = TimeOptions { first: Time::new(8, 0, 0), last: Time::new(18, 0, 0), ..Default::default() };
+    let book = view.on(|s: &mut Booking| {
+        s.tried = true;
+        if s.wrong().iter().all(Option::is_none) {
+            println!("booked for {}", s.name);
+        }
+    });
+    div()
+        .w(340.)
+        .flex_col()
+        .gap(16.)
+        .child(t.field("Name", name_field).hint("As in your passport").error(name))
+        .child(t.field("Rooms", t.multi_select(&["Blue", "Green", "Red"], &form.rooms, set_rooms).w_full()).error(rooms))
+        .child(t.field("From", t.time_field(form.from, &hours, set_from)).hint("From 08:00 to 18:00").error(from))
+        .child(t.field("Code", t.code_field("000-000", &form.code, set_code)).hint("We sent it to your phone").error(code))
+        .child(div().flex_row().justify_end().child(t.primary_button("Book").on_click(book)))
+}
+```
+
 ## A dialog that asks first
+
+The words on the button say what will be done. Without `danger` the button has the accent colour and the focus.
+
+```rust
+use organza::Ui;
+use organza_widgets::{Confirm, Theme};
+
+fn ask_to_delete(ui: &mut Ui, t: &Theme, name: &str, delete: impl FnOnce(&mut Ui) + 'static) {
+    let question = Confirm::new(&format!("Delete “{name}”?"), "Delete", delete);
+    t.open_confirm(ui, question.words("This cannot be undone.").danger());
+}
+```
+
+## A dialog with a field in it
 
 `open_dialog` gives the id that `close_overlay` takes. The buttons are made before the dialog, so they find the id in a cell.
 Escape and a press beside the panel close it too. The first widget in it gets the focus, and afterwards the focus goes back.
@@ -157,11 +229,11 @@ Escape and a press beside the panel close it too. The first widget in it gets th
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::{FONT_SEMIBOLD, NodeId, Ui, div, text};
+use organza::{FONT_SEMIBOLD, NodeId, Slot, Ui, div, text};
 use organza_widgets::Theme;
 
-fn ask_to_delete(ui: &mut Ui, t: &Theme, name: &str, delete: impl Fn(&mut Ui) + 'static) {
-    let dialog: Rc<Cell<Option<NodeId>>> = Rc::default();
+fn ask_for_name(ui: &mut Ui, t: &Theme, name: &str, rename: impl Fn(&mut Ui, String) + 'static) {
+    let (dialog, field) = (Rc::new(Cell::new(None::<NodeId>)), Slot::default());
     let close = {
         let dialog = dialog.clone();
         move |ui: &mut Ui| {
@@ -171,22 +243,27 @@ fn ask_to_delete(ui: &mut Ui, t: &Theme, name: &str, delete: impl Fn(&mut Ui) + 
         }
     };
     let cancel = close.clone();
+    let done = {
+        let field = field.clone();
+        move |ui: &mut Ui, _| {
+            let name = field.get().and_then(|id| ui.input_text(id)).unwrap_or_default().to_string();
+            close(ui);
+            rename(ui, name);
+        }
+    };
     let content = div()
         .w(320.)
         .flex_col()
-        .gap(12.)
-        .child(text(format!("Delete “{name}”?")).text_size(17.).font_weight(FONT_SEMIBOLD).text_color(t.text))
-        .child(text("This cannot be undone.").text_size(t.text_size).text_color(t.muted))
+        .gap(16.)
+        .child(text("Rename").text_size(17.).font_weight(FONT_SEMIBOLD).text_color(t.text))
+        .child(t.field("Name", t.text_field(name).w_full().slot(&field)))
         .child(
             div()
                 .flex_row()
                 .justify_end()
                 .gap(8.)
                 .child(t.button("Cancel").on_click(move |ui, _| cancel(ui)))
-                .child(t.primary_button("Delete").on_click(move |ui, _| {
-                    close(ui);
-                    delete(ui);
-                })),
+                .child(t.primary_button("Rename").on_click(done)),
         );
     dialog.set(Some(t.open_dialog(ui, content)));
 }
@@ -293,11 +370,11 @@ impl Cities {
 
 ## A button that takes something away
 
-The label of a button has its own colour, so `.text_color` on the button changes nothing. A copy of the theme with other
-colours does it, for any widget.
+`danger_button` is red all over, for the button that does it. The label of a button has its own colour, so `.text_color` on it
+changes nothing. A copy of the theme with other colours does it, for any widget.
 
 ```rust
-use organza::{Color, El};
+use organza::{El, div};
 use organza_widgets::Theme;
 
 /// A quiet one for the page: red words.
@@ -305,9 +382,9 @@ fn delete_button(t: &Theme) -> El {
     Theme { text: t.danger, ..t.clone() }.button("Delete")
 }
 
-/// The main one of a dialog: red all over.
+/// The two at the foot of a page that says what is lost.
 fn delete_for_good(t: &Theme) -> El {
-    Theme { accent: t.danger, on_accent: Color::WHITE, ..t.clone() }.primary_button("Delete for good")
+    div().flex_row().gap(8.).child(t.button("Keep it")).child(t.danger_button("Delete for good"))
 }
 ```
 

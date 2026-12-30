@@ -594,6 +594,9 @@ pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
 `focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
 
+Two more say how a node looks while it cannot be used, `disabled_opacity`, and while what is in it is wrong,
+`invalid_border_color`. See [Controls that are off](#controls-that-are-off) and [Forms](#forms).
+
 ### Text colour of a state
 
 `hover_text_color`, `active_text_color` and `focus_text_color` are set on an
@@ -861,18 +864,25 @@ A window that loses the keyboard lets go of them all. A test sets them with
 `El::disabled(true)` turns a node and all it holds off, and `Ui::set_disabled` changes it
 later: Back with nowhere to go, or Save with nothing to save. The pointer finds the node above
 it in its place, so it takes no click, hover or press, Tab passes it by, and a screen reader
-says that it is disabled. The look stays as it is: change it at the same time.
+says that it is disabled. A widget is dimmed by half while it is off. An element of your own
+says how it looks then with `disabled_opacity`:
 
 ```rust
-use organza::{NodeId, Ui};
+use organza::{El, NodeId, Role, Ui, div, text};
+
+fn save_button(can: bool) -> El {
+    let button = div().role(Role::Button).focusable().p(8.).child(text("Save"));
+    button.disabled(!can).disabled_opacity(0.5).on_click(|_, _| println!("saved"))
+}
 
 fn show_can_save(ui: &mut Ui, save: NodeId, can: bool) {
     ui.set_disabled(save, !can);
-    ui.set_opacity(save, if can { 1. } else { 0.4 });
 }
 ```
 
-Changing it lays nothing out. A tooltip that says why goes on a node around the control.
+`disabled_opacity` counts for the node that is itself turned off, so that nothing is dimmed twice: a box
+that you turn off with all it holds needs one of its own. Changing it lays nothing out. A tooltip that
+says why goes on a node around the control.
 
 ### Buttons, double presses and context menus
 
@@ -1506,6 +1516,26 @@ shows it when a key opened the dialog, not after a click. The same holds for the
 options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
 to those of the element it wraps, so both run.
 
+`Theme::open_confirm` is a ready dialog with a question and two buttons. The words on the button say what
+will be done, and only that button runs the closure:
+
+```rust
+use organza::El;
+use organza_widgets::{Confirm, Theme};
+
+fn delete_button(theme: &Theme, count: usize) -> El {
+    let ask = theme.clone();
+    theme.danger_button("Delete").on_click(move |ui, _| {
+        let question = Confirm::new(&format!("Delete {count} files?"), "Delete", |_| println!("deleted"));
+        ask.open_confirm(ui, question.words("They cannot be brought back.").danger());
+    })
+}
+```
+
+Escape cancels, and a press beside the panel does nothing. After `danger` the button has the danger colour,
+and Cancel has the focus, so that Enter loses nothing. `cancel` gives that button other words, for an app in
+another language.
+
 ### Choices and pages
 
 A radio group, a segmented control and tabs show which one of a few is chosen. All
@@ -1669,6 +1699,9 @@ fn tools(theme: &Theme) -> El {
 | --- | --- |
 | `theme.number_field(value, range, step, on_change)` | a field for a number with two arrows, which step it for as long as they are held |
 | `theme.combobox(options, chosen, on_change)` | a field that finds one of many options as the user types |
+| `theme.multi_select(options, chosen, on_change)` | the same for several of them, each shown as a tag with a cross |
+| `theme.time_field(time, options, on_change)` | a field for a time of the day, with arrows that step the hour or the minute |
+| `theme.code_field(pattern, code, on_change)` | a cell for each character of a one-time code |
 | `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
 | `theme.calendar(date, options, on_change)` | that calendar on the page |
 
@@ -1676,7 +1709,16 @@ A number field takes what was typed at Enter and when the user leaves it, brings
 range and shows as many digits after the point as the step has. Words that are no number give
 way to the last one. The combobox finds the options with every word that was typed, and puts the
 chosen option back when the user leaves without choosing. Only the options in view are nodes, so it
-serves thousands of them; for a few, use a select.
+serves thousands of them; for a few, use a select. The list of a multi select stays open while the user
+chooses, and `on_change` gets the indices of all that are chosen, in the order they were chosen in.
+
+A time field shows `--:--` while it has no time. Digits fill the hour and go on to the minute. `TimeOptions` has the first and
+the last time that can be given, and says whether the hours go to twelve and whether the seconds have a place. A
+time outside of them gives way to the nearest one when the user leaves the field.
+
+In the pattern of a code field `0` is a digit, `a` a letter or a digit, and `A` makes the letter a capital. Anything else
+stands between the cells, as the line in `"000-000"`. A code pasted into any cell fills them all. `on_change` gets the
+code without the line, at each change: it is whole when it is as long as there are cells.
 
 A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
 you give others, the first and the last day that can be chosen, and today: the calendar
@@ -1699,6 +1741,66 @@ fn trip(theme: &Theme, now: i64) -> El {
         .child(theme.number_field(2., 1. ..=9., 1., |_, people| println!("{people} people")).access_label("People"))
 }
 ```
+
+### Forms
+
+`Theme::field(label, control)` puts a label over a control, and a `hint` or an `error` under it. The app says when
+something is wrong. This form says nothing before the first try, and from then on looks again at each change:
+
+```rust
+use organza::{El, View, div};
+use organza_widgets::Theme;
+
+#[derive(Default)]
+struct SignUp {
+    name: String,
+    days: Vec<usize>,
+    tried: bool,
+}
+
+impl SignUp {
+    fn wrong_name(&self) -> Option<&'static str> {
+        self.name.trim().is_empty().then_some("Write your name")
+    }
+
+    fn wrong_days(&self) -> Option<&'static str> {
+        self.days.is_empty().then_some("Choose one day at least")
+    }
+}
+
+fn draw(form: &SignUp, view: &View<SignUp>) -> El {
+    let theme = Theme::light();
+    let name = view.on_text(|s: &mut SignUp, name| s.name = name.into());
+    let days = view.on_value(|s: &mut SignUp, days| s.days = days);
+    let send = view.on(|s: &mut SignUp| {
+        s.tried = true;
+        if s.wrong_name().or(s.wrong_days()).is_none() {
+            println!("{} comes on {} days", s.name, s.days.len());
+        }
+    });
+    let said = |wrong: Option<&'static str>| wrong.filter(|_| form.tried);
+    let name = theme.text_field(&form.name).w_full().on_change(name);
+    let days = theme.multi_select(&["Monday", "Tuesday", "Friday"], &form.days, days).w_full();
+    div()
+        .w(320.)
+        .flex_col()
+        .gap(16.)
+        .child(theme.field("Name", name).hint("As in your passport").error(said(form.wrong_name())))
+        .child(theme.field("Days", days).error(said(form.wrong_days())))
+        .child(theme.primary_button("Send").on_click(send))
+}
+```
+
+While there is an error the control has a border in the `danger` colour, and the words of the error stand in the place of the
+hint. Without a view give `error` a `Value`, and set that. Empty words mark the control and leave the hint, for two
+controls that are wrong together, such as a name and a password.
+
+A press on the label focuses the control, and a screen reader names the control by it. The control keeps its width: give it
+`w_full` to fill the form. An empty label takes no room, for a checkbox, which has words of its own. `child` takes a field
+as it is. For more builders on it, make an element of it first: `El::from(field).flex_1()`.
+
+A control of your own is marked in the same way when it has an `invalid_border_color`. `El::invalid` marks an element and all
+that is in it, and `Ui::set_invalid` changes it later. It changes only the look, so say in words what is wrong.
 
 ### Tables and trees
 
@@ -2508,8 +2610,10 @@ panel is a Dialog, and so is that of a popover and a drawer. Tabs are a TabList 
 Tabs, and a radio group and a segmented control are a RadioGroup of RadioButtons,
 where the chosen one is `Toggled(true)`. A bar is a Progress with a `Number` from 0
 to 1, and a spinner a Progress without a value. The title of a section is a Button
-that says whether it is expanded, and a toast is a Status. A combobox and a number field are
-a TextField, and the first says whether its list is open. The rows of a table and a tree are
+that says whether it is expanded, and a toast is a Status. A combobox, a multi select, a number field, a time field and a
+code field are a TextField, and the first two say whether their list is open. The tags of a multi select are the ListItems of a
+List. `Theme::field` names its control by the label, and gives it the hint or the error as its help. The
+error is a Status too, so it is said when it comes. The systems are not told in another way that a value is wrong. The rows of a table and a tree are
 the ListItems of a List, with their place and the number of all, and an item of a tree with others under it says whether it is
 expanded. A day is a Button with its whole date, a date picker a PopUpButton, the line of
 a split pane a Slider, and a command palette a Dialog. An icon button is a Button with the name that it was
