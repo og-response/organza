@@ -18,6 +18,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -28,6 +29,10 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 KERNELS = {"nbody": "20000000", "spectral-norm": "5500", "fannkuch-redux": "11", "mandelbrot": "8000", "binary-trees": "19"}
 SMALL = ["sieve", "mandelbrot", "nbody", "heapsort"]
+# What a real edit changes in both sources of a small program: a text or a number, a new one each time.
+EDITS = {"hello": (r'"hello', lambda n: f'"hello {n}'), "sieve": (r"\b10_?000_?000\b", lambda n: str(9_999_990 - n)),
+         "mandelbrot": (r"\b2000\b", lambda n: str(1990 - n)), "nbody": (r"\b5_?000_?000\b", lambda n: str(4_999_990 - n)),
+         "heapsort": (r"\b500_?000\b", lambda n: str(499_990 - n))}
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 X86 = platform.machine().lower() in ("x86_64", "amd64")
@@ -79,6 +84,17 @@ def run(command):
     if program.returncode:
         raise RuntimeError(f"{command} ended with {program.returncode}")
     return {"wall": wall, "cpu": cpu, "peak": peak, "answer": digest.hexdigest()}
+
+
+def peak_memory(command):
+    """The peak memory of one more run, in MB. Linux gives a program that Python starts at least the
+    memory of Python, so there GNU time starts it. None where that is missing."""
+    if sys.platform != "linux":
+        return run(command)["peak"]
+    if not os.path.exists("/usr/bin/time"):
+        return None
+    done = subprocess.run(["/usr/bin/time", "-q", "-f", "%M", *map(str, command)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    return int(done.stderr.strip().split("\n")[-1]) / 1024
 
 
 def windows_usage(program):
@@ -137,13 +153,16 @@ def speed(args, programs):
                 if result.pop("answer") != answers[variant]:
                     raise RuntimeError(f"{name}, {variant}: another answer")
                 runs[name][variant].append(result)
+        for variant, command in found.items():
+            runs[name][variant][0]["memory"] = peak_memory(command)
         print(f"{name}: " + ", ".join(f"{v} {middle(r, 'wall'):.0f} ms" for v, r in runs[name].items()), file=sys.stderr)
     return runs
 
 
 def build_times(args, work, env):
-    """How long both take to build one small program, from nothing and after a change of one line."""
-    small, found = args.benchmarks / "benches/compile-time/langs", {}
+    """How long both take to build one small program: from nothing, after a comment was added, and after
+    a number or a text of it changed. A compiler that sees that a comment changes nothing may skip the rest."""
+    small, found, edits = args.benchmarks / "benches/compile-time/langs", {}, 0
     for name in ["hello", *SMALL]:
         stage = work / "build" / name
         shutil.copytree(small / "blood" / name, stage / "blood")
@@ -162,9 +181,19 @@ def build_times(args, work, env):
                         shutil.rmtree(work / cache, ignore_errors=True)
                     key = (name, language, what)
                     found.setdefault((*key, "new"), []).append(call(step, stage / language, env) * 1000)
-                    # A line of a comment at the end changes the file and nothing that is built.
                     source.write_text(f"{text}\n// change {round_} {what}\n", encoding="utf-8")
+                    found.setdefault((*key, "comment"), []).append(call(step, stage / language, env) * 1000)
+                    edits += 1
+                    pattern, to = EDITS[name]
+                    changed, times = re.subn(pattern, lambda _: to(edits), text, count=1)
+                    if not times:
+                        raise RuntimeError(f"nothing to change in {source}")
+                    source.write_text(changed, encoding="utf-8")
                     found.setdefault((*key, "changed"), []).append(call(step, stage / language, env) * 1000)
+                    if name == "hello" and what != "check":
+                        built = stage / "blood" / f"{what}{EXE}" if language == "blood" else work / "target" / {"dev": "debug"}.get(what, what) / f"hello{EXE}"
+                        if str(edits) not in first([str(built)]):
+                            raise RuntimeError(f"{built} was not built again")
                     source.write_text(text, encoding="utf-8")
                 for what in ("dev", "release"):
                     file = stage / f"blood/{what}{EXE}" if language == "blood" else None
@@ -183,6 +212,11 @@ def build_times(args, work, env):
 def first(command):
     """The first line that a program prints."""
     return subprocess.run(command, capture_output=True, text=True).stdout.strip().split("\n")[0]
+
+
+def memory_cell(runs):
+    memory = runs[0].get("memory") if runs else None
+    return f"{memory:.1f}" if memory else "-"
 
 
 def middle(runs, key):
@@ -225,18 +259,18 @@ def speed_report(args, runs):
     lines += ["", f"Geometric mean of rust ÷ blood: {mean(plain):.2f}, and {mean(checked):.2f} with overflow checks in Rust. "
               "Above 1 Blood is faster.", "", "## Peak memory, MB", "", "| Program | " + " | ".join(variants) + " |", "| --- " * 5 + "|"]
     for name, found in runs.items():
-        lines.append(f"| {name} | " + " | ".join(f"{middle(found[v], 'peak'):.1f}" if found.get(v) else "-" for v in variants) + " |")
+        lines.append(f"| {name} | " + " | ".join(memory_cell(found.get(v)) for v in variants) + " |")
     return [*lines, ""]
 
 
 def build_report(args, builds):
+    columns = [("new", "from nothing"), ("comment", "a comment added"), ("changed", "a number or text changed"), ("size", "file, MB")]
     lines = [f"## Building a program of one file: ms, the median of {args.builds}", "",
-             "| Program | Step | Blood, from nothing | Rust, from nothing | Blood, one line changed | Rust, one line changed | Blood, MB | Rust, MB |",
-             "| --- " * 8 + "|"]
+             "| Program | Step | " + " | ".join(f"{who}, {what}" for _, what in columns for who in ("Blood", "Rust")) + " |", "| --- " * 10 + "|"]
     for name in ["hello", *SMALL]:
         for what in ("check", "dev", "release"):
             cells = []
-            for how in ("new", "changed", "size"):
+            for how, _ in columns:
                 for language in ("blood", "rust"):
                     values = builds.get((name, language, what, how))
                     cells.append(f"{statistics.median(values):.{2 if how == 'size' else 0}f}" if values else "-")

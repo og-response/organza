@@ -5,7 +5,7 @@
 
 `--source` is a checkout of https://github.com/anomalyco/blood at the version of the compiler, as the
 libraries are packages of it. The programs, their arguments and their inputs are those of
-blood-benchmarks; only the runs are ours. Both programs do the same work with the same input, one at a
+blood-benchmarks, with ten times as many turns for the expressions; only the runs are ours. Both programs do the same work with the same input, one at a
 time and in turn. The crates are built as `cargo build --release` does, at the versions pinned there.
 """
 
@@ -34,12 +34,18 @@ def fetch(url, to):
     return to
 
 
-def blood_program(args, work, env, folder, name, packages):
-    """The Blood program of a suite, in a workspace with the packages it uses."""
+def blood_program(args, work, env, folder, name, packages, renamed=()):
+    """The Blood program of a suite, in a workspace with the packages it uses. `renamed` has the names
+    that a package changed since the program was written."""
     space = work / f"space-{name}"
     for package in packages:
         shutil.copytree(args.source / package, space / package)
     shutil.copytree(folder, space / name)
+    main = space / name / "main.blood"
+    text = main.read_text(encoding="utf-8")
+    for old, new in renamed:
+        text = text.replace(old, new)
+    main.write_text(text, encoding="utf-8")
     members = ", ".join(f'"{m}"' for m in [*packages, name])
     (space / "workspace.blood").write_text(f"Workspace {{\n    members: [{members}]\n}}\n", encoding="utf-8")
     found = {}
@@ -70,10 +76,10 @@ def regex(args, work, env):
     code = fetch(f"{root}/rust-src-tools-3b0d4813.txt", work / "data/code.txt")
     programs = blood_program(args, work, env, suite / "blood", "regex_bench", ["std", "pkg/regex", "pkg/verify"])
     programs["rust: regex"] = rust_program(suite / "rust", "regex-bench-rust", work, env)
-    jobs = [("a word", "Sherlock", english, 1000), ("seven names", NAMES, english, 300), ("a word in any case", "(?i)sherlock", english, 200),
-            ("words that end in -ing", r"\w+ing\b", english, 40), ("mail addresses in code", r"[\w.+-]+@[\w-]+\.[\w.-]+", code, 10),
-            ("dates in code", "[0-9]{4}-[0-9]{2}-[0-9]{2}", code, 25), ("two words close together", "Sherlock.{0,20}Holmes", english, 250),
-            ("short quoted texts in code", '"[^"]{0,30}"', code, 15)]
+    jobs = [("a word", "Sherlock", english, 10000), ("seven names", NAMES, english, 3000), ("a word in any case", "(?i)sherlock", english, 2000),
+            ("words that end in -ing", r"\w+ing\b", english, 400), ("mail addresses in code", r"[\w.+-]+@[\w-]+\.[\w.-]+", code, 100),
+            ("dates in code", "[0-9]{4}-[0-9]{2}-[0-9]{2}", code, 250), ("two words close together", "Sherlock.{0,20}Holmes", english, 2500),
+            ("short quoted texts in code", '"[^"]{0,30}"', code, 150)]
     return {f"regex: {what}": {v: [p, "find_all", pattern, file, str(n)] for v, p in programs.items()} for what, pattern, file, n in jobs}
 
 
@@ -87,7 +93,7 @@ def toml(args, work, env):
     for kind, end in (("locks", "Cargo.lock"), ("manifests", "Cargo.toml")):
         lists[kind] = data / f"{kind}.list"
         lists[kind].write_text("".join(f"{f.as_posix()}\n" for f in sorted((data / kind).glob(f"*{end}"))), encoding="utf-8")
-    programs = blood_program(args, work, env, suite / "blood", "tomlbench", ["pkg/toml"])
+    programs = blood_program(args, work, env, suite / "blood", "tomlbench", ["pkg/toml"], [("toml.TomlValue", "toml.Value"), ("toml.TomlError", "toml.Error")])
     for name, package in (("rust: toml", "rtoml12"), ("rust: toml, borrowed", "rtoml12-detable"), ("rust: toml_edit", "rtoml-edit")):
         programs[name] = rust_program(suite / "rust", package, work, env)
     jobs = [("a lock file, 10 times", ["parse", data / "locks/zed.Cargo.lock", "10"]), ("ten lock files, 5 times", ["parse-batch", lists["locks"], "5"]),
@@ -103,7 +109,7 @@ def markdown(args, work, env):
     documents = b"\n".join(found[n].read_bytes().rstrip(b"\n") + b"\n" for n in order)
     (data / "documents.md").write_bytes(documents * 4)
     (data / "spec.md").write_bytes(b"\n".join([found["cm_spec_0.31.2.txt"].read_bytes()] * 80))
-    programs = blood_program(args, work, env, suite / "blood", "md_bench", ["std", "pkg/ansi", "pkg/md"])
+    programs = blood_program(args, work, env, suite / "blood", "md_bench", ["std", "pkg/ansi", "pkg/html", "pkg/md"])
     programs["rust: pulldown-cmark"] = rust_program(suite / "rust-pulldown", "md_pulldown", work, env)
     programs["rust: comrak"] = rust_program(suite / "rust-comrak", "md_comrak", work, env)
     jobs = [("fifteen real documents", "documents.md"), ("the text of the specification", "spec.md")]
