@@ -217,6 +217,24 @@ fn selection(text: &str, clauses: &[u8], caret: Option<usize>) -> Option<(usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{on_the_users_desktop, plain_window};
+
+    /// On the desktop where the thread began: its default input method belongs there, and no other desktop gives it back.
+    /// The window is never shown.
+    #[test]
+    fn an_input_method_that_was_turned_off_comes_back() {
+        on_the_users_desktop(|| {
+            let (method, window) = (InputMethod::default(), plain_window(RECT::default()));
+            let first = Context::of(window).context;
+            assert!(!first.is_null());
+            for _ in 0..2 {
+                method.turn_off(window, true);
+                assert!(Context::of(window).context.is_null());
+                method.turn_off(window, false);
+                assert_eq!(Context::of(window).context, first);
+            }
+        });
+    }
 
     /// A composition as an input method would have it.
     #[derive(Default)]

@@ -10,7 +10,9 @@ mod drawn;
 mod services;
 
 use super::*;
-use crate::testing::{Place, in_own_program, on_hidden_desktop, passes_in_own_program, plain_window};
+use crate::testing::{
+    Place, in_own_program, on_hidden_desktop, on_the_users_desktop, passes_in_own_program, plain_window,
+};
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
@@ -914,8 +916,9 @@ fn an_input_takes_the_place_of_the_candidates_with_it() {
 }
 
 #[test]
+#[ignore = "shows a window on the user's desktop"]
 fn a_password_has_no_input_method_and_the_next_input_has_one_again() {
-    on_hidden_desktop(|| {
+    on_the_users_desktop(|| {
         let stage = Stage::new(options());
         let has_one = || {
             let context = ImmGetContext(stage.handle());
