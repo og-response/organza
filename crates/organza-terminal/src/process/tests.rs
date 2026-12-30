@@ -69,15 +69,16 @@ fn a_program_that_is_not_there_is_an_error() {
 
 #[test]
 fn the_folder_and_the_variables_of_the_command_are_those_of_the_program() {
-    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = std::env::temp_dir().join("organza-terminal-folder");
+    std::fs::create_dir_all(&folder).unwrap();
     let print = if cfg!(windows) { "echo %ORGANZA_TEST%& cd" } else { "echo $ORGANZA_TEST; pwd -P" };
     let mut command = shell(print);
     command.env("ORGANZA_TEST", "a b").current_dir(&folder);
     let run = run(command);
     run.end();
-    let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+    let _ = std::fs::remove_dir(&folder);
     let text = run.text().replace('\n', "");
-    assert!(text.starts_with("a b") && text.to_lowercase().contains(&name.to_lowercase()), "{text:?}");
+    assert!(text.starts_with("a b") && text.contains("organza-terminal-folder"), "{text:?}");
 }
 
 #[cfg(windows)]
