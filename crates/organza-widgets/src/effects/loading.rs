@@ -70,7 +70,7 @@ impl Loading {
             let level = (index + index / TILES).is_multiple_of(2);
             ui.set_paint(tile, |p| {
                 let (turn_x, turn_y) = if level { (turn, 0.) } else { (0., turn) };
-                p.pose = if turn == 180. { Pose::FLAT } else { Pose { turn_x, turn_y, z: 0., eye: 160. } };
+                p.pose = if turn % 180. == 0. { Pose::FLAT } else { Pose { turn_x, turn_y, z: 0., eye: 160. } };
                 p.opacity = 0.35 + 0.65 * turn.to_radians().sin();
             });
         }
@@ -121,6 +121,7 @@ impl Loading {
                 // As it was made, for the next time.
                 loading.at(ui, 0.);
                 loading.sign.get().into_iter().for_each(|sign| ui.stop_animation(sign));
+                Loading::wave(&loading.tiles, ui, 0.);
                 ui.set_style(root, |s| s.display = Display::None);
                 loading.on_open.call(ui, ());
             }
@@ -224,8 +225,11 @@ impl Theme {
             .slot(&loading.sign)
             .flex_col()
             .gap(7.)
-            .children(loading.tiles.chunks(TILES).map(row).collect::<Vec<_>>())
-            .animate_loop(Timing::ease(WAVE, Curve::Linear), move |ui, _, t| Loading::wave(&tiles, ui, t));
+            .children(loading.tiles.chunks(TILES).map(row).collect::<Vec<_>>());
+        // One that is open from the start asks for no frames. It starts when it covers the page.
+        let open = share >= 1.;
+        let wave = Timing::ease(WAVE, Curve::Linear);
+        let sign = if open { sign } else { sign.animate_loop(wave, move |ui, _, t| Loading::wave(&tiles, ui, t)) };
         let fill = div()
             .slot(&loading.bar)
             .h_full()
@@ -248,7 +252,6 @@ impl Theme {
                     .tabular_numbers()
                     .text_color(self.muted),
             );
-        let open = share >= 1.;
         div()
             .local(&shared)
             .slot(&loading.root)
@@ -315,6 +318,21 @@ mod tests {
         share.set(&mut ui, 1.);
         run_on(&mut ui, now);
         assert_eq!((covers(&ui), log.borrow().len()), (false, 2));
+    }
+
+    #[test]
+    fn one_that_is_open_from_the_start_rests_until_it_covers_the_page() {
+        let now = &mut Instant::now();
+        let (log, share) = (Log::default(), Value::new(1.));
+        let mut ui = cover(&log, &share);
+        run_on(&mut ui, now);
+        assert_eq!((covers(&ui), ui.wants_frame()), (false, false));
+        share.set(&mut ui, 0.5);
+        run_on(&mut ui, now);
+        assert_eq!((covers(&ui), ui.wants_frame()), (true, true));
+        share.set(&mut ui, 1.);
+        run_on(&mut ui, now);
+        assert_eq!((covers(&ui), ui.wants_frame(), log.borrow().len()), (false, false, 1));
     }
 
     #[test]
