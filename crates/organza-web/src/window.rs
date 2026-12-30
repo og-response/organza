@@ -10,8 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use organza::{
-    App, Clipboard, Cursor, Image, NotificationId, Point, PointerButton, Size, Ui, WindowCommand, WindowId,
-    WindowOptions, div,
+    App, Clipboard, Cursor, Image, NotificationId, Point, PointerButton, Size, Ui, WindowId, WindowOptions, div,
 };
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
@@ -152,10 +151,6 @@ impl Live {
 
     /// Runs the app when something is due, and draws. Returns the milliseconds until the next call, below 0 for none.
     fn step(&mut self) -> f64 {
-        let window = self.shell.page().window_id();
-        for job in queue::take(window) {
-            self.shell.run_job(job);
-        }
         self.obey();
         let now = Instant::now();
         let turn = self.shell.turn(now);
@@ -165,7 +160,7 @@ impl Live {
         } else if let Some(how) = self.shell.trim(now) {
             self.renderer.trim(how);
         }
-        if queue::pending(window) {
+        if queue::pending(self.shell.page().window_id()) {
             return 0.;
         }
         let due = match turn {
@@ -179,30 +174,9 @@ impl Live {
 
     /// Does what the page asked of its window.
     fn obey(&mut self) {
-        for command in self.shell.take_commands() {
-            if command == WindowCommand::Close {
-                // The tab is the user's. The page stays as it is, and hears nothing any more.
-                self.shell.close();
-                queue::close(self.shell.page().window_id());
-            }
-        }
-        if let Some((id, _)) = self.shell.take_file_dialog() {
-            self.shell.ui().answer_file_dialog(id, Vec::new());
-        }
-        while let Some((id, notification)) = self.shell.ui().take_notification() {
+        for (id, notification) in self.shell.serve_alone() {
             sys::notify(self.notices.len() as u32, &notification.title, &notification.text);
             self.notices.push(id);
-        }
-        let ui = self.shell.ui();
-        for window in ui.take_new_windows() {
-            eprintln!("organza: {} cannot open: a browser has one window", window.options.title);
-            queue::close(window.id);
-        }
-        let own = ui.window_id();
-        for (id, task) in ui.take_window_tasks() {
-            if id == own {
-                self.shell.run_job(task);
-            }
         }
     }
 

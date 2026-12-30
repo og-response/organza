@@ -11,6 +11,7 @@
 #![warn(missing_docs)]
 
 pub mod access;
+mod alone;
 mod around;
 pub mod atlas;
 pub mod batch;
