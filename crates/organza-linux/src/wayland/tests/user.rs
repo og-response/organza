@@ -110,6 +110,8 @@ pub struct User {
 pub struct Method {
     proxy: Proxy,
     pub is_active: bool,
+    /// The hints for the text and its purpose.
+    pub content: (u32, u32),
     told: u32,
 }
 
@@ -188,7 +190,7 @@ impl User {
         let manager = self.globals.one(&METHOD_MANAGER).expect("a compositor with input methods");
         let proxy = manager.make(0, &[Arg::Object(&self.seat), Arg::New]);
         self.done();
-        Method { proxy, is_active: false, told: 0 }
+        Method { proxy, is_active: false, content: (0, 0), told: 0 }
     }
 
     /// Lets the input method hear what the compositor said.
@@ -199,6 +201,7 @@ impl User {
                 match said.code {
                     0 => method.is_active = true,
                     1 => method.is_active = false,
+                    4 => method.content = (said.uint(0), said.uint(1)),
                     5 => method.told += 1,
                     _ => {}
                 }

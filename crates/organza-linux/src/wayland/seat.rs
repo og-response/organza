@@ -11,7 +11,7 @@ use super::protocol::{self as p, Kind};
 use super::{Arg, Globals, Id, Proxy, Said, State};
 use crate::keyboard::{FIRST_CODE, Keyboard};
 use crate::sys::xkb::Held;
-use crate::window::{Event, Shape};
+use crate::window::{Caret, Event, Shape};
 
 /// The main button and the one for menus, as the kernel counts them.
 const MAIN_BUTTON: u32 = 0x110;
@@ -97,7 +97,9 @@ struct Writer {
     /// Whether it is for this window now, and whether it was told of a place to write.
     is_here: bool,
     is_on: bool,
-    caret: Option<Rect>,
+    /// Whether it was told that a password is written.
+    hides: bool,
+    caret: Option<Caret>,
     /// What it said since the last event ended.
     text: Option<String>,
     composed: Option<(String, Option<(usize, usize)>)>,
@@ -109,7 +111,16 @@ impl Seat {
     pub fn new(seat: Proxy, globals: &Globals) -> Seat {
         let writer = globals.one(&p::TEXT_INPUT_MANAGER).map(|manager| {
             let proxy = manager.make(p::text_input_manager::GET_TEXT_INPUT, &[Arg::New, Arg::Object(&seat)]);
-            Writer { proxy, is_here: false, is_on: false, caret: None, text: None, composed: None, shows: false }
+            Writer {
+                proxy,
+                is_here: false,
+                is_on: false,
+                hides: false,
+                caret: None,
+                text: None,
+                composed: None,
+                shows: false,
+            }
         });
         Seat { seat, pointer: None, keys: None, writer, last: 0, pressed: 0 }
     }
@@ -160,7 +171,7 @@ impl Seat {
     }
 
     /// Tells the input method where the caret is. `None`: nothing takes text.
-    pub fn show_caret(&mut self, caret: Option<Rect>) {
+    pub fn show_caret(&mut self, caret: Option<Caret>) {
         if let Some(writer) = &mut self.writer {
             writer.caret = caret;
             writer.update();
@@ -185,9 +196,16 @@ impl Writer {
             return;
         }
         match self.caret {
-            Some(Rect { x, y, w, h }) => {
-                if !std::mem::replace(&mut self.is_on, true) {
+            Some(Caret { rect: Rect { x, y, w, h }, is_password }) => {
+                let was_on = std::mem::replace(&mut self.is_on, true);
+                // Another kind of text is another input, which starts anew.
+                if std::mem::replace(&mut self.hides, is_password) != is_password || !was_on {
                     self.proxy.send(text_input::ENABLE, &[]);
+                    let (hints, purpose) = match is_password {
+                        true => (text_input::HIDDEN_TEXT | text_input::SENSITIVE_DATA, text_input::PASSWORD),
+                        false => (0, text_input::NORMAL),
+                    };
+                    self.proxy.send(text_input::SET_CONTENT_TYPE, &[Arg::Uint(hints), Arg::Uint(purpose)]);
                 }
                 let [x, y, w, h] = [x, y, w.max(1.), h].map(|side| Arg::Int(side.round() as i32));
                 self.proxy.send(text_input::SET_CURSOR_RECTANGLE, &[x, y, w, h]);

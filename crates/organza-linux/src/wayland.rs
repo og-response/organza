@@ -22,7 +22,7 @@ use std::os::fd::RawFd;
 use std::rc::Rc;
 use std::time::Instant;
 
-use organza::{Clipboard, Cursor, Rect, WindowOptions};
+use organza::{Clipboard, Cursor, WindowOptions};
 use organza_shell::Edge;
 
 use self::data::Data;
@@ -37,7 +37,7 @@ use crate::sys::poll::Wait;
 use crate::sys::vulkan;
 pub use crate::sys::wayland::Connection;
 use crate::sys::wayland::{Arg, Event as Said, Id, Interface, Proxy};
-use crate::window::{Event, Host, Page, Shape, has_room, program};
+use crate::window::{Caret, Event, Host, Page, Shape, has_room, program};
 
 /// The states of a window that `xdg_toplevel` tells apart.
 const MAXIMIZED: u32 = 1;
@@ -643,7 +643,7 @@ impl Host for Window {
         state.show_shape();
     }
 
-    fn show_caret(&self, caret: Option<Rect>) {
+    fn show_caret(&self, caret: Option<Caret>) {
         if let Some(seat) = &mut self.state.borrow_mut().seat {
             seat.show_caret(caret);
         }

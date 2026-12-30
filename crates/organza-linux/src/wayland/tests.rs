@@ -176,6 +176,27 @@ fn an_input_method_composes_and_types() {
 
 #[test]
 #[ignore = "needs Sway"]
+fn an_input_method_is_told_of_a_password() {
+    let user = User::new();
+    let mut method = user.method();
+    let (mut stage, _window) = stage(options());
+    let ui = stage.ui();
+    let [password, open] = [true, false].map(|is| {
+        let input = organza::text_input("").w(100.);
+        ui.append(ui.root(), if is { input.password() } else { input }).unwrap()
+    });
+    // The hints are for a hidden text and for one that is not kept.
+    for (input, content) in [(password, (0xc0, 8)), (open, (0, 0)), (password, (0xc0, 8))] {
+        stage.ui().focus(input);
+        stage.run_until("the kind of the text", |_| {
+            user.hear(&mut method);
+            method.is_active && method.content == content
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Sway"]
 fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
     let (mut stage, _window) = stage(options());
     sway("resize set 500 350");
