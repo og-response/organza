@@ -1,10 +1,13 @@
-//! Code: its colours, and an editor for it.
+//! Code: its colours, an editor for it, and what changed in it.
 
 pub(crate) mod buffer;
+mod compare;
+mod diff;
 mod editor;
 pub(crate) mod highlight;
 
 pub use buffer::CodePlace;
+pub use diff::{Diff, DiffOptions};
 pub use editor::{CodeEditor, CodeOptions};
 
 /// A font of one width that the system comes with.

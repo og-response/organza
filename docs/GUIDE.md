@@ -152,7 +152,7 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_press`, `on_any_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
+`on_click`, `on_press`, `on_any_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_move`, `on_focus_visible`, `on_drag`,
 `on_key` or `on_wheel` again adds a handler, and all of them run in the order they were added.
 For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
@@ -978,6 +978,8 @@ letting go elsewhere, and Enter and Space click too. A screen reader clicks, and
 list item that has only an `on_press` gets a single press of the primary button in its middle.
 `on_any_press` hears of a press before that, also of one that an `on_press` below uses. It takes nothing, and a
 screen reader does not offer it: it is for what any press puts away, as a tooltip is.
+`on_move` gets the place of the pointer in the window with each move over the node, for what follows the pointer, such as the
+values of a chart. `on_hover` tells when the pointer has left.
 A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
@@ -1718,6 +1720,74 @@ In a stepper the steps before `at` have a check mark, and `at` past the end says
 back to a step that is done. To go on is for a button of the page, which knows whether the step is filled in and sets the `Value`.
 For a screen reader it is a list, in which the step `at` is the chosen one.
 
+`theme.carousel(pages, page, on_change)` shows one of several pages that lie side by side, such as a tour of the app. A finger or
+a sideways wheel turns them, and they stop at a whole page. Dots and arrows under them do the same, and the keyboard too.
+Pages never turn by themselves, so nobody has to read faster.
+
+### A settings page
+
+`Theme::settings` puts the settings of an app on pages with a list of these at the left and a search over all of them. Each
+`Setting` is a title with a control, which may have a `hint` under the title, `keywords` that the search finds it by, and a control
+under the words with `wide`:
+
+```rust
+use organza::El;
+use organza_widgets::{Setting, SettingsOptions, SettingsPage, Theme};
+
+fn settings(theme: &Theme) -> El {
+    let start = Setting::new("Open at login", theme.switch(true, |_, on| println!("login: {on}")));
+    let size = Setting::new("Text size", theme.segmented(&["Small", "Large"], 0, |_, _| {})).keywords("font zoom");
+    let export = Setting::new("Your data", theme.button("Export")).hint("All notes in one file");
+    let pages = [
+        SettingsPage::new("General").group("Startup", [start]).group("Data", [export]),
+        SettingsPage::new("Appearance").group("Text", [size]),
+    ];
+    theme.settings(pages, 0, &SettingsOptions::default(), |_, page| println!("page {page}")).size_full()
+}
+```
+
+A search shows the settings of every page that have each of the words, and Escape ends it. A control keeps its state while it is
+hidden. In a window narrower than 560 px a menu at the top stands for the list. The title and the hint of a setting name
+its control for a screen reader.
+
+### A dock with panels to move
+
+`Theme::dock` is the page of an editor: panels in places side by side, which the user moves. A drag of a tab puts its panel
+between other tabs, into another place, or into a place of its own at a side of one or of the whole dock, and the part that it
+will get is shown on the way. The lines between the places move too.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{DockLayout, DockOptions, DockPanel, Theme, Value};
+
+fn editor(theme: &Theme, saved: &str) -> El {
+    let panels = [
+        DockPanel::new("files", "Files", div().flex_1()),
+        DockPanel::new("code", "main.rs", div().flex_1()),
+        DockPanel::new("terminal", "Terminal", div().flex_1()).closable(),
+    ];
+    let first = DockLayout::row([
+        (0.25, DockLayout::tabs(["files"])),
+        (0.75, DockLayout::column([(0.7, DockLayout::tabs(["code"])), (0.3, DockLayout::tabs(["terminal"]))])),
+    ]);
+    let layout = Value::new(saved.parse().unwrap_or(first));
+    let dock = theme.dock(panels, &layout, &DockOptions::default(), |_, layout| println!("save {layout}"));
+    let open = theme.button("Terminal").on_click(move |ui, _| {
+        let mut next = layout.get();
+        next.open("terminal");
+        layout.set(ui, next);
+    });
+    div().size_full().flex_col().child(theme.toolbar().child(open)).child(dock.flex_1())
+}
+```
+
+A `DockLayout` is plain data: tabs, or a row or a column of parts with their shares. It writes itself as a text and reads that
+again, so an app saves it in a line. A panel that is not in the layout is closed, and one that the app no longer has is
+left out. A panel is one node all the time, so a field in it keeps its text and a list its place wherever the panel goes.
+
+Tab stops once in each place, and Left and Right show another panel there. Shift with an arrow key moves the panel: out of a
+place that it shares, or into the next one. A press with the second button on a tab opens a menu that does the same.
+
 ### Progress
 
 `Theme::progress(value)` is a bar filled from 0 to 1. Give it a `Value` and set that as
@@ -2179,6 +2249,84 @@ fn project(theme: &Theme) -> El {
 `Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data.
 The rows scroll by themselves, so give the element a height, or `flex_1` in a column that has one.
 
+### Charts
+
+`Theme::chart(names, series)` draws `Series::bars`, `Series::line` and `Series::area` over one axis, which ends at round
+numbers. Several series get a legend. The pointer over a place, the arrow keys, or a tap show all values there.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Series, Theme};
+
+fn sales(theme: &Theme) -> El {
+    let months = ["Jan", "Feb", "Mar", "Apr"];
+    let series = [Series::bars("Sold", [12., 18., 9., 24.]), Series::line("Planned", [10., 14., 18., 22.])];
+    let chart = theme.chart(months, series).format(|v| format!("{v} k")).el().access_label("Sales by month");
+    let disk = theme.pie_chart([("Photos", 120.), ("Apps", 64.), ("Free", 72.)], |gb| format!("{gb} GB"));
+    div().flex_col().gap(24.).child(chart).child(disk)
+}
+```
+
+`stacked` puts bars and areas on each other, `range` sets the ends of the axis, and a value that is no number leaves a gap. A chart
+is a handle: `set` shows other values, and only what differs is changed, so a chart of what a server does now can change each
+second. The colours of the series are told apart by people who see fewer colours, in both themes. There is one axis and no
+zoom, and a chart draws all of its points: give it as many as it is wide, not a million.
+
+### Two texts compared
+
+`Theme::diff(lang, before, after)` shows what changed between two texts, with the colours of the language, a sign for each line
+that went or came, and the words that differ in a line that was changed. Lines far from any change are folded.
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::{DiffOptions, Theme};
+
+fn review(theme: &Theme, before: &str, after: &str) -> El {
+    let options = DiffOptions { side_by_side: true, ..Default::default() };
+    let diff = theme.diff("rust", before, after).options(options);
+    let (removed, added) = diff.changed_lines();
+    let next = diff.clone();
+    let button = theme.button("Next change").on_click(move |ui, _| _ = next.next_change(ui));
+    let lines = text(format!("{removed} lines out, {added} in")).text_color(theme.muted);
+    let bar = theme.toolbar().child(button).child(lines);
+    div().size_full().flex_col().child(bar).child(diff.el().flex_1())
+}
+```
+
+Only the lines in view are nodes, as in the code editor. `context` says how many lines around a change stay, and `set` compares
+other texts. It compares two texts that the app has: it reads no repository and no patch file, and lines do not wrap.
+
+### A chat
+
+`Theme::chat(messages)` shows messages with the newest at the end. It stays there while more come, and once the user
+scrolls up it stays where they read: a button counts what came since, and goes to the end.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Chat, ChatMessage, Theme};
+
+/// The chat goes into the state of the app, and the element on its page.
+fn talk(theme: &Theme) -> (Chat, El) {
+    let chat = theme.chat([
+        ChatMessage::by("Ada", "Did the build work?").time("10:32"),
+        ChatMessage::own("It did, thank you.").time("10:33"),
+    ]);
+    let sent = chat.clone();
+    let field = theme.text_field("").placeholder("Message").w_full().on_submit(move |ui, field| {
+        let words = ui.input_text(field).unwrap_or_default().to_string();
+        sent.push(ui, ChatMessage::own(words));
+        ui.set_input_text(field, "");
+    });
+    let page = div().size_full().flex_col().gap(8.).child(chat.el().flex_1()).child(field);
+    (chat, page)
+}
+```
+
+`ChatMessage::child` puts any element under the words, such as a picture or a [Markdown](#markdown) document that streams in, and
+`picture` shows a face in place of the first letters of the name. `set_typing` says that someone writes. `on_top` asks for older
+messages when the user comes near the first one, and `add_older` puts them over it without a jump. The text can be selected across
+messages, and a screen reader says each new one. Every message is a node, so load a long chat in parts.
+
 ### Split panes
 
 `Theme::split_row(first, second, width, range, on_change)` puts two parts side by side with a line between them to drag,
@@ -2432,7 +2580,7 @@ fn badges(ui: &mut Ui) {
 
 ## Canvas
 
-`canvas` draws with a `Canvas` painter in the node's box: rectangles, lines,
+`canvas` draws with a `Canvas` painter in the node's box: rectangles, also with round corners, lines,
 polylines, polygons and arcs. The painter runs when the layer of the node is
 encoded. Call `Ui::repaint` on the node when the data the painter reads changed.
 
