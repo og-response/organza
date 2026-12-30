@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::app::{App, WindowOptions};
 use crate::tree::Ui;
 
+/// The name of the next window.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
 /// Names a window of the program for as long as the program runs. No other window has it later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(u64);
@@ -14,8 +17,14 @@ pub struct WindowId(u64);
 impl WindowId {
     /// One that no window had yet.
     pub(crate) fn unused() -> WindowId {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         WindowId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Has the names after this start at `first`, if they are not past it. `organza-reload` calls it in a second copy of
+    /// this code in the same program, whose windows must not have the names of the first.
+    #[doc(hidden)]
+    pub fn start_at(first: u64) {
+        NEXT.fetch_max(first, Ordering::Relaxed);
     }
 }
 

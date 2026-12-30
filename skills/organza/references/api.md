@@ -1357,6 +1357,7 @@ What a widget remembers by itself, such as which month a calendar shows.
 A part of a page that follows from a state.
 
 - `View::new(state: S, draw: impl Fn(&S, &View<S>) -> El) -> View<S>` A view of `state`, described by `draw`.
+- `.set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El)` Has `draw` describe the view from now on, and draws it again at the next frame.
 - `.el(&self) -> El` The element that puts the view into a page.
 - `.read<R>(&self, f: impl FnOnce(&S) -> R) -> R` Reads the state.
 - `.update<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut S) -> R) -> R` Changes the state, and has the view drawn again at the next frame.

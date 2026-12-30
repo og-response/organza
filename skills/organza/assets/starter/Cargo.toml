@@ -7,6 +7,7 @@ rust-version = "1.90"
 [dependencies]
 organza = { git = "https://github.com/og-response/organza" }
 organza-desktop = { git = "https://github.com/og-response/organza" }
+organza-reload = { git = "https://github.com/og-response/organza" }
 organza-widgets = { git = "https://github.com/og-response/organza" }
 
 # Organza draws a first frame in a debug build too, but text and layout are much faster like this.

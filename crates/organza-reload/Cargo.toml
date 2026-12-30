@@ -1,0 +1,19 @@
+[package]
+name = "organza-reload"
+description = "Shows a change of an Organza app's code in the running app, with its state"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories = ["gui", "development-tools"]
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+organza-shell.workspace = true
+
+[dev-dependencies]
+organza-desktop.workspace = true
+organza-widgets.workspace = true

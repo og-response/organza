@@ -1,0 +1,38 @@
+use organza::{El, Local, Ui, View, WindowOptions, div, text};
+use organza_shell::queue;
+
+const STEP: i32 = 1;
+const CELLS: usize = 2;
+
+pub struct State {
+    count: i32,
+    cells: [u8; CELLS],
+}
+
+struct Nothing;
+
+impl organza::App for Nothing {}
+
+pub fn open(ui: &mut Ui) {
+    let page = organza_reload::view!(ui, State { count: 0, cells: [7; CELLS] }, draw);
+    ui.append(ui.root(), page.el());
+}
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let is_open = Local::new(false);
+    div()
+        .flex_col()
+        .local(&is_open)
+        .child(text(format!("Count: {}", state.count)))
+        .child(text(format!("cells {:?}", state.cells)))
+        .child(text("add").on_click(view.on(|state| state.count += STEP)))
+        .child(text("toggle").on_click(move |ui, _| {
+            is_open.set(!is_open.get());
+            let says = format!("open: {}", is_open.get());
+            std::thread::spawn(|| queue::push(Box::new(move |_: &mut Ui| println!("{says}")))).join().unwrap();
+            ui.request_frame();
+        }))
+        .child(text("window").on_click(|ui, _| {
+            ui.open_window(WindowOptions::default(), |_| Box::new(Nothing));
+        }))
+}

@@ -52,6 +52,7 @@ app. Speed claims are measured.
   X11 (tested headless, not yet with a real drag; no file events on Wayland).
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
+- A change of the code on the page of the running app, with its state (`organza-reload`)
 - Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
   picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
