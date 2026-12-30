@@ -14,7 +14,7 @@ use organza_shell::queue;
 use organza_widgets::Theme;
 
 use crate::drive::{Driven, Driver};
-use crate::inspector::Inspector;
+use crate::inspector::{Inspector, is_key};
 use crate::json::{Json, object};
 use crate::wire;
 
@@ -141,9 +141,8 @@ impl App for Tools {
         if self.app.key(ui, key) {
             return true;
         }
-        let opens = key.name == "f12" || key.name.eq_ignore_ascii_case("i") && key.command && key.shift;
         match &mut self.inspector {
-            Some(inspector) if opens && !menu::has_shortcut(&self.menus, key) => {
+            Some(inspector) if is_key(key) && !menu::has_shortcut(&self.menus, key) => {
                 inspector.toggle(ui, if dark_appearance() { Theme::dark() } else { Theme::light() });
                 true
             }

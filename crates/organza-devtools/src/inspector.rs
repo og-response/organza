@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use organza::style::{Display, FlexDirection};
 use organza::{
-    App, Cursor, FrameInfo, NodeId, Overlay, Point, Rect, Slot, Ui, WindowId, WindowOptions, div, rgba, text,
+    App, Cursor, FrameInfo, Key, NodeId, Overlay, Point, Rect, Slot, Ui, WindowId, WindowOptions, div, rgba, text,
 };
 use organza_widgets::{Theme, Tree, TreeItem, Value};
 
@@ -292,6 +292,11 @@ fn items(lines: &[Line]) -> Vec<TreeItem> {
     out
 }
 
+/// Whether the key opens and closes the inspector.
+pub fn is_key(key: &Key) -> bool {
+    key.name == "f12" || key.name.eq_ignore_ascii_case("i") && key.command && key.shift
+}
+
 /// The app of the inspector's window.
 struct Window(Rc<Shared>);
 
@@ -302,6 +307,15 @@ impl App for Window {
         } else {
             ui.close_window();
         }
+    }
+
+    /// The keys that open the inspector close it here too, as this window is in front after a node was chosen.
+    fn key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+        let closes = is_key(key);
+        if closes {
+            ui.close_window();
+        }
+        closes
     }
 
     fn closing(&mut self, ui: &mut Ui) {
@@ -504,5 +518,19 @@ mod tests {
         windows.run();
         let (ui, _) = windows.window.as_mut().expect("a window");
         assert_eq!(ui.take_window_commands().first(), Some(&organza::WindowCommand::Close));
+    }
+
+    #[test]
+    fn the_key_that_opens_the_window_closes_it_when_it_is_in_front() {
+        let mut windows = windows(small_page());
+        windows.inspector.toggle(&mut windows.page, Theme::light());
+        windows.run();
+        let (ui, app) = windows.window.as_mut().expect("a window");
+        assert!(!app.key(ui, &"f11".parse().expect("a key")));
+        assert_eq!(ui.take_window_commands(), []);
+        for key in ["f12", "cmd-shift-i"] {
+            assert!(app.key(ui, &key.parse().expect("a key")));
+            assert_eq!(ui.take_window_commands(), [organza::WindowCommand::Close], "{key}");
+        }
     }
 }
