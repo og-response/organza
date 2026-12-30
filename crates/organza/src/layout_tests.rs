@@ -274,14 +274,20 @@ fn a_question_comes_back_exactly_as_it_was_asked() {
 }
 
 #[test]
-fn a_node_keeps_at_most_200_bytes_itself_and_408_for_three_questions() {
-    assert!(size_of::<LayoutCache>() <= 200, "{} bytes in the node", size_of::<LayoutCache>());
+fn a_node_keeps_128_bytes_itself_and_at_most_408_for_three_questions() {
+    assert_eq!(size_of::<LayoutCache>(), 128);
     let mut cache = LayoutCache::new();
     cache.keep(&final_in(1.), plain(1., 10.));
     cache.keep(&measure_in(Some(2.), RequestedAxis::Both), plain(2., 2.));
     cache.keep(&measure_in(Some(3.), RequestedAxis::Both), plain(3., 3.));
     let bytes = size_of::<LayoutCache>() + cache.heap_bytes();
     assert!(bytes <= 408, "{bytes} bytes for three questions");
+
+    // The box for older final layouts is made with the first of them.
+    let mut same = LayoutCache::new();
+    same.keep(&final_in(1.), plain(1., 10.));
+    same.keep(&final_in(1.), plain(1., 20.));
+    assert_eq!(same.heap_bytes(), 0);
 
     let mut finals = LayoutCache::new();
     finals.keep(&final_in(1.), plain(1., 10.));
