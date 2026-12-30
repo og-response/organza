@@ -15,6 +15,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
 - A change of an app's code is on its page while it runs, and the state stays: `organza_reload::view!` in place of `View::new`,
   in the new crate `organza-reload`. When a type changed, the app starts again by itself. New for that: `View::set_draw`.
+- An app can take the edits and the keys of a text input itself, as a code editor and a terminal do: `El::on_edit`,
+  `El::keys_first`, `El::caret_color`, `Ui::copied_text`, `Ui::set_input_steps` and `Ui::text_offset_at`.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.

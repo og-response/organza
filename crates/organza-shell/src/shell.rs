@@ -315,11 +315,14 @@ impl Shell {
     }
 
     /// A key was pressed. With a text input focused, the key edits it or types
-    /// into it. Without one, copy and select all act on the text selected on the
+    /// into it, unless it has [`organza::El::keys_first`] and its handler uses the key. Without one, copy and select all act on the text selected on the
     /// page. Otherwise, or when the input does not use the key, it goes to
     /// [`Ui::key`], then [`App::key`], then the menu item with its shortcut.
     /// Returns whether one of them used it.
     pub fn key(&mut self, press: &KeyPress) -> bool {
+        if self.ui.key_first(&keys::organza_key(press, self.modifiers)) {
+            return true;
+        }
         if self.ui.focused_input().is_some() {
             if let Some(command) = keys::edit_command(press, self.modifiers) {
                 self.ui.edit(command);
@@ -630,6 +633,27 @@ mod tests {
 
     fn named(name: &'static str) -> KeyPress {
         KeyPress { key: KeyName::Named(name), text: None }
+    }
+
+    #[test]
+    fn an_input_that_wants_its_keys_first_gets_them_before_they_type_or_edit() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let s = seen.clone();
+        let mut shell = empty();
+        let el = text_input("").w(200.).h(40.).keys_first().on_key(move |_, _, key| {
+            s.borrow_mut().push((key.name.clone(), key.command));
+            key.command || key.name == "up"
+        });
+        let root = shell.ui().root();
+        let input = shell.ui().append(root, el).expect("appended");
+        shell.ui().focus(input);
+        shell.ui().prepare();
+        assert!(shell.key(&character("a")));
+        assert!(shell.key(&named("up")));
+        shell.modifiers(control());
+        assert!(shell.key(&character("v")), "Control-V does not paste");
+        assert_eq!(text_of(&mut shell, input), "a");
+        assert_eq!(*seen.borrow(), [("a".into(), false), ("up".into(), false), ("v".into(), true)]);
     }
 
     fn control() -> Modifiers {
