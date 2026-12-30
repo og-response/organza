@@ -8,10 +8,15 @@ use std::ops::Range;
 use organza::Ui;
 use organza::scene::{Instance, KIND_INSET_SHADOW, buffer_room};
 
-use super::gpu::{Buffer, Gpu};
-use super::ranges::Ranges;
-use crate::sys::vulkan::Failed;
+use crate::ranges::Ranges;
 
+/// Memory of the GPU that holds instances.
+pub trait Buffer {
+    /// Writes `instances` in the place of those from number `first` on. There is room for them.
+    fn write(&self, first: usize, instances: &[Instance]);
+}
+
+/// The bytes of an instance.
 pub const INSTANCE_SIZE: usize = size_of::<Instance>();
 /// The fewest instances that the buffer has room for.
 const SMALLEST: u64 = 1024;
@@ -21,8 +26,9 @@ const FEWEST: usize = 4;
 /// The part of the buffer that one layer has, and the version of the layer that it holds.
 #[derive(Clone, Copy, Default)]
 pub struct Layer {
-    /// The first instance and how many there is room for. No room: the layer has no part.
+    /// The first instance.
     pub start: u32,
+    /// How many there is room for. None: the layer has no part.
     pub room: u32,
     version: u64,
     /// The kinds of the instances that the part has held since it was last written whole.
@@ -30,16 +36,21 @@ pub struct Layer {
 }
 
 /// The buffer with the instances of every layer of a [`Ui`].
-#[derive(Default)]
-pub struct Layers {
-    buffer: Option<(Buffer, Ranges)>,
+pub struct Layers<B> {
+    buffer: Option<(B, Ranges)>,
     slots: Vec<Layer>,
     /// The ranges that a layer changed in, kept for their memory.
     ranges: Vec<Range<u32>>,
-    #[cfg(test)]
+    /// How many times a layer was written, for tests.
     pub uploads: usize,
-    #[cfg(test)]
+    /// How many instances were written, for tests.
     pub written: usize,
+}
+
+impl<B> Default for Layers<B> {
+    fn default() -> Layers<B> {
+        Layers { buffer: None, slots: Vec::new(), ranges: Vec::new(), uploads: 0, written: 0 }
+    }
 }
 
 /// The bit of a kind, or every bit for one that this crate does not know.
@@ -52,13 +63,14 @@ pub fn room_for(count: usize) -> u32 {
     (buffer_room(count.max(FEWEST) * INSTANCE_SIZE) / INSTANCE_SIZE) as u32
 }
 
-impl Layers {
+impl<B: Buffer> Layers<B> {
     /// The layer in `slot`, which [`Layers::upload`] has given its part.
     pub fn get(&self, slot: u32) -> Layer {
         self.slots[slot as usize]
     }
 
-    pub fn buffer(&self) -> Option<&Buffer> {
+    /// The buffer, once there is something to draw.
+    pub fn buffer(&self) -> Option<&B> {
         self.buffer.as_ref().map(|(buffer, _)| buffer)
     }
 
@@ -67,8 +79,9 @@ impl Layers {
         (self.buffer, self.slots) = (None, Vec::new());
     }
 
-    /// Writes what the plan of `ui` draws, unless the buffer holds it already.
-    pub fn upload(&mut self, gpu: &Gpu, ui: &Ui) -> Result<(), Failed> {
+    /// Writes what the plan of `ui` draws, unless the buffer holds it already. `make` makes a buffer with room for so
+    /// many instances.
+    pub fn upload<E>(&mut self, ui: &Ui, make: impl FnOnce(usize) -> Result<B, E>) -> Result<(), E> {
         self.sweep(ui);
         if ui.plan().iter().all(|item| self.write(ui, item.layer)) {
             return Ok(());
@@ -87,7 +100,7 @@ impl Layers {
         let size = (2 * needed).next_power_of_two().max(SMALLEST);
         // The old buffer goes first, so that there are never two.
         self.buffer = None;
-        self.buffer = Some((gpu.instances(size as usize * INSTANCE_SIZE)?, Ranges::new(size)));
+        self.buffer = Some((make(size as usize)?, Ranges::new(size)));
         let all = ui.plan().iter().all(|item| self.write(ui, item.layer));
         assert!(all, "a new buffer has room for every layer");
         Ok(())
@@ -132,22 +145,15 @@ impl Layers {
         for range in &self.ranges {
             let part = &instances[range.start as usize..range.end as usize];
             slot.kinds |= part.iter().fold(0, |kinds, i| kinds | kind_bit(i.kind));
-            buffer.write((slot.start + range.start) as usize * INSTANCE_SIZE, part);
-            #[cfg(test)]
-            {
-                self.written += part.len();
-            }
+            buffer.write((slot.start + range.start) as usize, part);
+            self.written += part.len();
         }
         slot.version = version;
-        #[cfg(test)]
-        {
-            self.uploads += 1;
-        }
+        self.uploads += 1;
         true
     }
 
     /// How many layers have a part, and how many instances they have room for.
-    #[cfg(test)]
     pub fn held(&self) -> (usize, usize) {
         let parts = || self.slots.iter().filter(|layer| layer.room > 0);
         (parts().count(), parts().map(|layer| layer.room as usize).sum())

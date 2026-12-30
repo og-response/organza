@@ -2,19 +2,18 @@
 
 use std::io;
 
-use organza::scene::{DrawItem, NO_CLIP};
 use organza::{Color, Ui};
-use organza_shell::calls::{clamp_range, device_clip, meet};
+use organza_shell::atlas::{Atlas, SharedAtlas};
+use organza_shell::calls::{CallNumbers, below, clamp_range, device_clip, meet, numbers};
 use organza_shell::damage::Px;
+use organza_shell::layers::{INSTANCE_SIZE, Layers};
 use organza_shell::partial::Damage;
 
-use super::gpu::{Commands, Format, Gpu, Order, Owned, Texture, Use};
-use super::layers::Layers;
+use super::gpu::{Buffer, Commands, Format, Gpu, Order, Owned, Texture, Use};
 use super::pictures::Pictures;
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
 use super::pipeline::{CALL_NUMBERS, FRAME_NUMBERS, IMAGES, Numbers, Passes, Pipelines, TURNED, shader_for};
-use crate::atlas::{Atlas, SharedAtlas};
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
 /// A texture that pages are drawn into.
@@ -60,7 +59,7 @@ impl Picture<'_> {
 
 /// What draws on one device. It is made anew when the device is lost.
 pub struct Painter {
-    pub layers: Layers,
+    pub layers: Layers<Buffer>,
     pub pictures: Pictures,
     pipelines: Pipelines,
     /// The format of what is drawn into.
@@ -80,7 +79,7 @@ struct Bound {
     pipeline: Option<usize>,
     image: Option<vk::DescriptorSet>,
     scissor: Option<Px>,
-    numbers: Option<Numbers<CALL_NUMBERS>>,
+    numbers: Option<CallNumbers>,
 }
 
 impl Painter {
@@ -120,7 +119,7 @@ impl Painter {
             return Ok(());
         }
         self.gpu.finish()?;
-        self.layers.upload(&self.gpu, ui)?;
+        self.layers.upload(ui, |count| self.gpu.instances(count * INSTANCE_SIZE))?;
         let [mut mask, mut colour] = atlases.map(|atlas| atlas.borrow_mut());
         self.pictures.prepare(&self.gpu, &mut self.pipelines, ui, [&mask, &colour])?;
         let gpu = self.gpu.clone();
@@ -280,24 +279,6 @@ fn clear(commands: &Commands<'_>, rect: Px, colour: [f32; 4]) {
     let (table, raw) = commands.raw();
     // SAFETY: a pass is under way, and one colour and one rectangle inside of it are given.
     unsafe { (table.clear_attachments)(raw, 1, &what, 1, &place) };
-}
-
-/// The colour below the page: that of `backdrop`, or the target's.
-fn below(clear: Color, backdrop: Option<u32>) -> [f32; 4] {
-    backdrop.map_or([clear.r, clear.g, clear.b, clear.a], |c| {
-        let channel = |shift: u32| ((c >> shift) & 0xff) as f32 / 255.;
-        [channel(0), channel(8), channel(16), 1.]
-    })
-}
-
-/// The numbers of one call. A turned call is cut by the scissor, not by its bounds.
-fn numbers(item: &DrawItem, (x, y, w, h): Px) -> Numbers<CALL_NUMBERS> {
-    [
-        [item.offset.x, item.offset.y, item.zoom, item.opacity],
-        [x as f32, y as f32, (x + w) as f32, (y + h) as f32],
-        item.cut.map_or(NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
-        [item.turn[0], item.turn[1], 0., 0.],
-    ]
 }
 
 fn to_rect((x, y, width, height): Px) -> vk::Rect {

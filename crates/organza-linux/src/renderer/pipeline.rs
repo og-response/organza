@@ -3,9 +3,9 @@
 use std::ptr;
 
 use organza::scene::{KIND_ARC, KIND_GLYPH, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
+use organza_shell::layers::INSTANCE_SIZE;
 
 use super::gpu::{Format, Gpu, Owned, Texture};
-use super::layers::INSTANCE_SIZE;
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
 /// The bit of a kind of instance in a set of kinds.

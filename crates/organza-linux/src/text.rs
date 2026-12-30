@@ -18,10 +18,9 @@ use std::borrow::Cow;
 #[cfg(any(target_os = "linux", test))]
 use std::{cell::RefCell, rc::Rc};
 
-use organza::Room;
 use organza::text::{AtlasGlyph, FontId, FontSpec, GlyphKey, ShapedRun, TextBackend};
+use organza_shell::atlas::Atlas;
 
-use crate::atlas::Atlas;
 use crate::renderer::Renderer;
 use fonts::Fonts;
 use shape::Libraries;
@@ -110,28 +109,6 @@ impl TextBackend for Text {
 
     fn release(&mut self) {
         self.0.release();
-    }
-}
-
-impl organza_shell::text::Atlas for Atlas {
-    fn allocate(&mut self, width: usize, height: usize) -> Room {
-        Atlas::allocate(self, width, height)
-    }
-
-    fn write(&mut self, x: usize, y: usize, width: usize, height: usize, pixels: &[u8]) {
-        Atlas::write(self, x, y, width, height, pixels);
-    }
-
-    fn release(&mut self) {
-        Atlas::release(self);
-    }
-
-    fn start_over_if_full(&mut self) -> bool {
-        Atlas::start_over_if_full(self)
-    }
-
-    fn take_lost(&mut self) -> bool {
-        Atlas::take_lost(self)
     }
 }
 

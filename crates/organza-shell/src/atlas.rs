@@ -13,7 +13,9 @@ use organza::{Room, Shelves};
 /// The colour one holds emoji, four bytes a pixel: RGBA, premultiplied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    /// Letters and icons.
     Mask,
+    /// Emoji.
     Colour,
 }
 
@@ -38,14 +40,18 @@ impl Kind {
 /// Rows written to a rectangle [x, y, w, h], packed, from `at` on in [`Writes::bytes`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Write {
+    /// Where it goes: x, y, width and height.
     pub rect: [usize; 4],
+    /// Where its first byte is.
     pub at: usize,
 }
 
 /// What was written since the last frame, in order.
 #[derive(Default)]
 pub struct Writes {
+    /// The rectangles.
     pub list: Vec<Write>,
+    /// The pixels of all of them.
     pub bytes: Vec<u8>,
 }
 
@@ -97,6 +103,7 @@ impl Atlas {
         Rc::new(RefCell::new(Atlas::new(kind)))
     }
 
+    /// What it holds.
     pub fn kind(&self) -> Kind {
         self.kind
     }
@@ -217,6 +224,28 @@ impl Atlas {
         self.full = false;
         self.emptied = true;
         self.generation += 1;
+    }
+}
+
+impl crate::text::Atlas for Atlas {
+    fn allocate(&mut self, width: usize, height: usize) -> Room {
+        Atlas::allocate(self, width, height)
+    }
+
+    fn write(&mut self, x: usize, y: usize, width: usize, height: usize, pixels: &[u8]) {
+        Atlas::write(self, x, y, width, height, pixels);
+    }
+
+    fn release(&mut self) {
+        Atlas::release(self);
+    }
+
+    fn start_over_if_full(&mut self) -> bool {
+        Atlas::start_over_if_full(self)
+    }
+
+    fn take_lost(&mut self) -> bool {
+        Atlas::take_lost(self)
     }
 }
 

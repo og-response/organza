@@ -12,14 +12,17 @@
 
 pub mod access;
 mod around;
+pub mod atlas;
 pub mod batch;
 pub mod calls;
 pub mod covering;
 pub mod damage;
 mod keys;
+pub mod layers;
 pub mod partial;
 pub mod parts;
 pub mod queue;
+pub mod ranges;
 pub mod scroll;
 mod shell;
 pub mod text;

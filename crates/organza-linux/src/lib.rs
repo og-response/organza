@@ -6,8 +6,6 @@
 
 #[cfg(any(target_os = "linux", all(windows, test)))]
 mod access;
-#[cfg(any(target_os = "linux", windows))]
-mod atlas;
 #[cfg(target_os = "linux")]
 mod copied;
 #[cfg(target_os = "linux")]

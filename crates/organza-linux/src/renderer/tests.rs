@@ -10,9 +10,9 @@ use std::collections::HashMap;
 
 use organza::text::{AtlasGlyph, FakeText, FontId, FontSpec, GlyphKey, ShapedRun, TextBackend};
 use organza::{El, Icon, Image, Room, Slot, div, icon, img, point, rgb, size, text};
+use organza_shell::layers::room_for;
 use organza_shell::partial::How;
 
-use super::layers::room_for;
 use super::painter::Shortcuts;
 use super::*;
 

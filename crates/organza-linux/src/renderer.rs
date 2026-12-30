@@ -31,22 +31,20 @@
 //! It is compiled on Windows too, where the tests compare it with the renderer of `organza-windows`.
 
 mod gpu;
-mod layers;
 mod painter;
 mod pictures;
 mod pipeline;
-mod ranges;
 mod screen;
 
 use std::io;
 
 use organza::{Color, Trim, Ui};
+use organza_shell::atlas::{Atlas, Kind, SharedAtlas};
 use organza_shell::partial::{How, Partial, Redraw};
 
 use self::gpu::{Format, Gpu, Order};
 use self::painter::{Painter, Picture, Sheet, Target};
 use self::screen::Screen;
-use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::vulkan::Window;
 
 /// Draws a [`Ui`] on the GPU.

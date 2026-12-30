@@ -1,4 +1,4 @@
-//! Which parts of one piece of memory are free.
+//! Which parts of one piece of memory are free. A renderer that makes few pieces and shares each out needs it.
 
 use std::iter;
 use std::ops::Range;

@@ -2,10 +2,10 @@
 
 use organza::hash::FastMap;
 use organza::{ImageId, Ui};
+use organza_shell::atlas::{Atlas, Kind};
 
 use super::gpu::{Buffer, Commands, Format, Gpu, State, Texture, Use};
 use super::pipeline::Pipelines;
-use crate::atlas::{Atlas, Kind};
 use crate::sys::vulkan::{DescriptorSet, Failed};
 
 /// A staging buffer larger than this is given back by the next frame.
