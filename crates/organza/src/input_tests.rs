@@ -2438,3 +2438,14 @@ fn a_point_of_the_window_gives_the_byte_of_a_text() {
     let root = ui.root();
     assert_eq!(ui.text_offset_at(root, point(0., 0.)), None);
 }
+
+#[test]
+fn a_text_is_as_wide_without_a_node_as_with_one() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().flex_row().child(text("some words").text_size(20.).slot(&slot)));
+    let node = slot.get().unwrap();
+    let style = crate::text::TextStyle { size: 20., ..Default::default() };
+    let nodes = ui.node_count();
+    assert_eq!(ui.text_width("some words", &style), ui.bounds(node).unwrap().w);
+    assert_eq!((ui.text_width("", &style), ui.node_count()), (0., nodes));
+}

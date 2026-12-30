@@ -442,6 +442,30 @@ mod pictures {
     }
     // end
 
+    // sample: code-editor
+    const GREETING: &str = r#"use std::collections::BTreeMap;
+
+/// How often each word is in `text`.
+fn words(text: &str) -> BTreeMap<&str, usize> {
+    let mut count = BTreeMap::new();
+    for word in text.split_whitespace() {
+        *count.entry(word).or_default() += 1;
+    }
+    count
+}
+
+fn main() {
+    let found = words("warp and weft and warp");
+    println!("{} words", found.len()); // 3
+}
+"#;
+
+    fn source(theme: &Theme) -> El {
+        let editor = theme.code_editor("rust", GREETING);
+        editor.on_change(|_, editor| println!("{} lines", editor.line_count())).el().w(480.).h(300.)
+    }
+    // end
+
     // sample: table
     fn files(theme: &Theme) -> Table {
         let mut files = vec![
@@ -849,7 +873,7 @@ mod pictures {
                 Box::new(())
             });
             type Make = fn(&Theme) -> El;
-            let plain: [(&str, (f64, f64), Make); 38] = [
+            let plain: [(&str, (f64, f64), Make); 39] = [
                 ("theme", (400., 200.), palette),
                 ("button", (400., 140.), buttons),
                 ("text-field", (400., 180.), name_field),
@@ -885,6 +909,7 @@ mod pictures {
                 ("date-picker", (400., 400.), departure),
                 ("calendar", (400., 320.), month),
                 ("color-picker", (400., 410.), ribbon),
+                ("code-editor", (520., 340.), source),
                 ("table", (460., 260.), |t| {
                     let table = files(t);
                     table.el().w(420.).h(210.)
@@ -923,6 +948,15 @@ mod pictures {
                             let pos = point(row.x + 90., row.y + 10.);
                             ui.dispatch(Event::MouseDown { pos });
                             ui.dispatch(Event::MouseUp { pos });
+                        }
+                        "code-editor" => {
+                            let editor = ui.bounds(find.get().expect("mounted")).expect("laid out");
+                            // From the word `count` to a letter two lines below it.
+                            let (from, to) =
+                                (point(editor.x + 108., editor.y + 98.), point(editor.x + 190., editor.y + 138.));
+                            ui.dispatch(Event::MouseDown { pos: from });
+                            ui.dispatch(Event::MouseMove { pos: to });
+                            ui.dispatch(Event::MouseUp { pos: to });
                         }
                         "select" | "popover" | "toast" | "combobox" | "date-picker" | "color-picker" => {
                             // What comes is in its place in the next frame.
