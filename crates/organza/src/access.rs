@@ -6,8 +6,9 @@ use crate::el::El;
 use crate::focus::Key;
 use crate::geom::{Point, Rect};
 use crate::input::KeyModifiers;
+use crate::scroll_metrics::ScrollMetrics;
 use crate::style;
-use crate::tree::{NodeId, Ui};
+use crate::tree::{NONE, NodeId, Ui};
 
 /// What a node is, to a screen reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +276,25 @@ impl Ui {
         let Some(n) = self.listed_with(id, |_| true) else { return false };
         self.scroll_into_view(n);
         true
+    }
+
+    /// Scrolls the nearest scroll container that holds the node, or is it, and
+    /// can go that way: by `pages` times nine tenths of what it shows, x to the
+    /// right and y down. Returns whether one moved.
+    pub fn access_scroll(&mut self, id: NodeId, pages: Point) -> bool {
+        let Some(mut n) = self.listed_with(id, |_| true) else { return false };
+        while n != NONE {
+            if let Some(metrics) = self.metrics_of(n) {
+                let ScrollMetrics { offset, view, .. } = metrics;
+                let to = Point { x: offset.x + pages.x * view.w * 0.9, y: offset.y + pages.y * view.h * 0.9 };
+                self.set_scroll(self.id(n), to);
+                if self.metrics_of(n) != Some(metrics) {
+                    return true;
+                }
+            }
+            n = self.nodes[n as usize].parent;
+        }
+        false
     }
 
     /// Replaces the whole text of a text input in the access tree, as typing

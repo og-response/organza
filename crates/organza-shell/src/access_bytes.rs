@@ -5,27 +5,7 @@
 
 use organza::{AccessNode, AccessValue, NodeId, Rect, Role, Ui};
 
-use crate::access::step_to;
-
-/// What a screen reader wants of a node.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Wish {
-    /// Click it, or press it.
-    Press,
-    /// Set a slider a step higher, or lower.
-    Step {
-        /// Whether it goes up.
-        up: bool,
-    },
-    /// Set a slider to the number that it has nearest to this.
-    Number(f64),
-    /// Give it the keyboard.
-    Focus,
-    /// Scroll to it: the reader has come to it.
-    Show,
-    /// Write this into a field, instead of what is there.
-    Text(String),
-}
+use crate::access::{Wish, grant};
 
 /// What the other side knows of the page.
 #[derive(Default)]
@@ -63,25 +43,8 @@ impl AccessBytes {
 
     /// Does what a screen reader wants of the node with this number. Returns whether the page did.
     pub fn grant(&self, ui: &mut Ui, id: u64, wish: Wish) -> bool {
-        let Some(&id) = self.ids.iter().find(|known| known.to_bits() == id) else { return false };
-        match wish {
-            Wish::Press => {
-                // A click on a field gives it the keyboard, and it has no other handler for that.
-                let is_field = ui.input_text(id).is_some();
-                if is_field { focus(ui, id) } else { ui.access_press(id) }
-            }
-            Wish::Step { up } => ui.access_adjust(id, up),
-            Wish::Number(number) => step_to(ui, id, number),
-            Wish::Focus => focus(ui, id),
-            Wish::Show => ui.access_show(id),
-            Wish::Text(text) => ui.access_set_text(id, &text),
-        }
+        self.ids.iter().find(|known| known.to_bits() == id).is_some_and(|&id| grant(ui, id, wish))
     }
-}
-
-fn focus(ui: &mut Ui, id: NodeId) -> bool {
-    ui.focus_visible(id);
-    ui.focused() == Some(id)
 }
 
 /// What is so of a node, each a bit of one number.
@@ -212,7 +175,7 @@ fn to_bytes(nodes: &[AccessNode], seen: impl Fn(NodeId) -> Option<Rect>) -> Vec<
 #[cfg(test)]
 mod tests {
     use organza::text::FakeText;
-    use organza::{Slot, div, size, text, text_input};
+    use organza::{Slot, div, size, text};
 
     use super::*;
 
@@ -270,35 +233,14 @@ mod tests {
 
     #[test]
     fn a_wish_is_granted_to_a_node_that_was_told_of() {
-        let (field, area, last) = (Slot::default(), Slot::default(), Slot::default());
-        let mut ui = page(|| {
-            let rows = (0..10).map(|i| div().h(20.).flex_shrink_0().child(text(format!("Row {i}"))));
-            div()
-                .flex_col()
-                .child(text_input("").w(100.).h(20.).slot(&field))
-                .child(div().role(Role::Button).on_click(|ui, id| ui.set_access(id, |a| a.label = Some("hit".into()))))
-                .child(
-                    div()
-                        .h(40.)
-                        .flex_shrink_0()
-                        .overflow_y_scroll()
-                        .slot(&area)
-                        .child(div().flex_col().children(rows).child(text("Last").slot(&last))),
-                )
-        });
-        let button = ui.access_tree().into_iter().find(|n| n.role == Role::Button).unwrap().id;
+        let mut ui =
+            page(|| div().role(Role::Button).on_click(|ui, id| ui.set_access(id, |a| a.label = Some("hit".into()))));
+        let button = ui.access_tree()[0].id;
         let mut told = AccessBytes::default();
-        assert!(!told.grant(&mut ui, button.to_bits(), Wish::Press), "it was not told of");
+        assert!(!told.grant(&mut ui, button.to_bits(), Wish::Press));
         told.changed(&ui);
         assert!(told.grant(&mut ui, button.to_bits(), Wish::Press));
         assert_eq!(ui.access(button).unwrap().label.as_deref(), Some("hit"));
-        let input = field.get().unwrap();
-        assert!(told.grant(&mut ui, input.to_bits(), Wish::Press));
-        assert_eq!(ui.focused(), Some(input));
-        assert!(told.grant(&mut ui, input.to_bits(), Wish::Text("Ada".into())));
-        assert_eq!(ui.input_text(input), Some("Ada"));
-        assert!(told.grant(&mut ui, last.get().unwrap().to_bits(), Wish::Show));
-        assert!(ui.scroll_y(area.get().unwrap()).unwrap() > 0.);
-        assert!(!told.grant(&mut ui, u64::MAX, Wish::Focus));
+        assert!(!told.grant(&mut ui, u64::MAX, Wish::Press));
     }
 }

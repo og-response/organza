@@ -615,8 +615,9 @@ function readNodes(bytes) {
   const text = size => decoder.decode(bytes.slice(end, end += size))
   return Array.from({ length: count }, (_, i) => {
     const whole = Array.from({ length: 16 }, (_, n) => numbers.getInt32(4 + 64 * i + 4 * n, true))
+    // As the program would write them: 0.4, and not 0.4000000059604645.
     const [x, y, width, height, now, min, max] =
-      Array.from({ length: 7 }, (_, n) => numbers.getFloat32(4 + 64 * i + 4 * (n + 6), true))
+      Array.from({ length: 7 }, (_, n) => Number(numbers.getFloat32(4 + 64 * i + 4 * (n + 6), true).toPrecision(7)))
     const [low, high, parent, role, flags, index] = whole
     const [label, value, help] = whole.slice(13).map(text)
     return { id: `organza-${low}-${high}`, low, high, parent, role, flags, index, x, y, width, height, now, min, max, label,

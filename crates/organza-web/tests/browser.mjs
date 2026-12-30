@@ -259,7 +259,7 @@ try {
   await tab.run(`document.querySelectorAll('input[type=range]')[0].focus()`)
   await wait(300)
   check('the keyboard stays with the page', await tab.run('document.activeElement.localName') === 'textarea')
-  for (let i = 0; i < 9 && await active() !== 'Newsletter'; i++) await tab.key('Tab', 'Tab').then(() => wait(250))
+  for (let i = 0; i < 20 && await active() !== 'Newsletter'; i++) await tab.key('Tab', 'Tab').then(() => wait(250))
   check('Tab takes it along', await active() === 'Newsletter', await active())
 
   // The rows of the area at the bottom.

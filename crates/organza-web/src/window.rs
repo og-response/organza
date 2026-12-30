@@ -12,7 +12,8 @@ use std::time::Instant;
 use organza::{
     App, Clipboard, Cursor, Image, NotificationId, Point, PointerButton, Size, Ui, WindowId, WindowOptions, div,
 };
-use organza_shell::access_bytes::{AccessBytes, Wish};
+use organza_shell::access::Wish;
+use organza_shell::access_bytes::AccessBytes;
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
 use organza_shell::text::drawn::Drawn;

@@ -2,7 +2,7 @@
 //! access tree, and the changes between two snapshots.
 
 use organza::hash::FastMap;
-use organza::{AccessNode, AccessValue, NodeId, Role, Ui};
+use organza::{AccessNode, AccessValue, NodeId, Point, Role, Ui};
 
 /// One thing that changed between two snapshots, for the system to hear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,11 +156,52 @@ pub fn step_to(ui: &mut Ui, id: NodeId, target: f64) -> bool {
     false
 }
 
+/// What a screen reader wants of a node.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wish {
+    /// Click it, or press it.
+    Press,
+    /// Set a slider a step higher, or lower.
+    Step {
+        /// Whether it goes up.
+        up: bool,
+    },
+    /// Set a slider to the number that it has nearest to this.
+    Number(f64),
+    /// Give it the keyboard.
+    Focus,
+    /// Scroll to it: the reader has come to it.
+    Show,
+    /// Scroll what is around it by so many pages: x to the right, y down.
+    Page(Point),
+    /// Write this into a field, instead of what is there.
+    Text(String),
+}
+
+/// Does what a screen reader wants of a node. Returns whether the page did.
+pub fn grant(ui: &mut Ui, id: NodeId, wish: Wish) -> bool {
+    let focus = |ui: &mut Ui| {
+        ui.focus_visible(id);
+        ui.focused() == Some(id)
+    };
+    match wish {
+        // What a click does to a field.
+        Wish::Press if ui.input_text(id).is_some() => focus(ui),
+        Wish::Press => ui.access_press(id),
+        Wish::Step { up } => ui.access_adjust(id, up),
+        Wish::Number(number) => step_to(ui, id, number),
+        Wish::Focus => focus(ui),
+        Wish::Show => ui.access_show(id),
+        Wish::Page(way) => ui.access_scroll(id, way),
+        Wish::Text(text) => ui.access_set_text(id, &text),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use organza::text::FakeText;
-    use organza::{Rect, div, size};
+    use organza::{Rect, Slot, div, size, text, text_input};
 
     /// Five real node ids, from a page with five children.
     fn ids() -> Vec<NodeId> {
@@ -429,5 +470,32 @@ mod tests {
             changes(&old, &new),
             vec![Change::Gone(d), Change::Layout, Change::Label(a), Change::Value(b), Change::Focus(c)]
         );
+    }
+
+    #[test]
+    fn what_a_screen_reader_wants_is_done() {
+        let (field, area, last) = (Slot::default(), Slot::default(), Slot::default());
+        let rows = (0..10).map(|i| div().h(20.).flex_shrink_0().child(text(format!("Row {i}"))));
+        let rows = div().flex_col().children(rows).child(text("Last").slot(&last));
+        let page = div()
+            .flex_col()
+            .child(text_input("").w(100.).h(20.).slot(&field))
+            .child(div().h(40.).flex_shrink_0().overflow_y_scroll().slot(&area).child(rows));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 100.), 1., page);
+        ui.prepare();
+        let (field, area, last) = (field.get().unwrap(), area.get().unwrap(), last.get().unwrap());
+        assert!(grant(&mut ui, field, Wish::Press));
+        assert_eq!(ui.focused(), Some(field));
+        assert!(grant(&mut ui, field, Wish::Text("Ada".into())));
+        assert_eq!(ui.input_text(field), Some("Ada"));
+        assert!(!grant(&mut ui, last, Wish::Press), "it is no button");
+        assert!(grant(&mut ui, last, Wish::Show));
+        let end = ui.scroll_y(area).unwrap();
+        assert!(end > 0.);
+        let page = |y| Wish::Page(Point { x: 0., y });
+        assert!(!grant(&mut ui, last, page(1.)), "there is nothing further down");
+        assert!(grant(&mut ui, last, page(-1.)));
+        assert!(ui.scroll_y(area).unwrap() < end);
+        assert!(!grant(&mut ui, field, page(1.)), "nothing around it scrolls");
     }
 }
