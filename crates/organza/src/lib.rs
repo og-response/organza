@@ -95,6 +95,7 @@ mod layout_types;
 mod leaf_layout;
 mod list;
 pub mod menu;
+mod notification;
 mod overlay;
 mod path;
 mod raster;
@@ -135,6 +136,7 @@ pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers, PointerButton
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};
+pub use notification::{Notification, NotificationId};
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;

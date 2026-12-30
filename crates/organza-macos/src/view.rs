@@ -3,6 +3,7 @@
 //! the drain of the main-thread queue, which runs in the view's Ui.
 
 use std::cell::{Cell, RefCell};
+use std::iter;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -21,6 +22,7 @@ use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::menu;
+use crate::notifications;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
     self, NSApplication, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSImage, NSMenu,
@@ -968,6 +970,7 @@ impl OrganzaView {
         self.sync_access();
         self.obey();
         self.show_file_dialog();
+        self.show_notifications();
     }
 
     /// Does what the page asked of its window. The system calls the view back from here, so no borrow of the state
@@ -984,6 +987,7 @@ impl OrganzaView {
                 }
                 WindowCommand::ToggleMaximize => window.zoom(None),
                 WindowCommand::Close => window.close(),
+                WindowCommand::ToFront => _ = crate::bring_to_front(),
                 WindowCommand::Move => {
                     // The system keeps the release of the button for itself.
                     if let Some(press) = self.state().pressed.take() {
@@ -1002,6 +1006,15 @@ impl OrganzaView {
         self.with_state(|st| next = st.ui.take_file_dialog());
         if let Some((id, dialog)) = next {
             file_dialog::show(mtm, &window, id, &dialog);
+        }
+    }
+
+    /// Hands the notifications of the page to the system.
+    fn show_notifications(&self) {
+        let mut asked = Vec::new();
+        self.with_state(|st| asked.extend(iter::from_fn(|| st.ui.take_notification())));
+        for (id, notification) in asked {
+            notifications::show(id, notification);
         }
     }
 

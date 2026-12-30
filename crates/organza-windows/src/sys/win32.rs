@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 
-use super::com::{HResult, IUnknown, interface};
+use super::com::{Guid, HResult, IUnknown, interface};
 pub(crate) use super::library::wide;
 use super::{Handle, Hwnd};
 
@@ -159,6 +159,46 @@ pub(crate) struct APPBARDATA {
     pub edge: u32,
     pub rect: RECT,
     pub argument: isize,
+}
+
+/// What the taskbar shows for an icon beside the clock.
+#[repr(C)]
+pub(crate) struct NOTIFYICONDATAW {
+    pub size: u32,
+    pub window: Hwnd,
+    pub number: u32,
+    pub flags: u32,
+    pub message: u32,
+    pub icon: Handle,
+    pub tip: [u16; 128],
+    pub state: u32,
+    pub state_mask: u32,
+    pub text: [u16; 256],
+    pub version: u32,
+    pub title: [u16; 64],
+    pub kind: u32,
+    pub item: Guid,
+    pub balloon_icon: Handle,
+}
+
+impl NOTIFYICONDATAW {
+    pub const EMPTY: NOTIFYICONDATAW = NOTIFYICONDATAW {
+        size: 0,
+        window: std::ptr::null_mut(),
+        number: 0,
+        flags: 0,
+        message: 0,
+        icon: std::ptr::null_mut(),
+        tip: [0; 128],
+        state: 0,
+        state_mask: 0,
+        text: [0; 256],
+        version: 0,
+        title: [0; 64],
+        kind: 0,
+        item: Guid::new(0),
+        balloon_icon: std::ptr::null_mut(),
+    };
 }
 
 #[repr(C)]
@@ -325,6 +365,21 @@ pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
 /// The first message that a window class has for itself.
 pub(crate) const WM_APP: u32 = 0x8000;
 
+pub(crate) const WM_GETICON: u32 = 0x007f;
+pub(crate) const NIN_BALLOONHIDE: u32 = 0x0403;
+pub(crate) const NIN_BALLOONTIMEOUT: u32 = 0x0404;
+pub(crate) const NIN_BALLOONUSERCLICK: u32 = 0x0405;
+pub(crate) const NIM_ADD: u32 = 0;
+pub(crate) const NIM_MODIFY: u32 = 1;
+pub(crate) const NIM_DELETE: u32 = 2;
+pub(crate) const NIF_MESSAGE: u32 = 0x01;
+pub(crate) const NIF_ICON: u32 = 0x02;
+pub(crate) const NIF_TIP: u32 = 0x04;
+pub(crate) const NIF_INFO: u32 = 0x10;
+pub(crate) const NIIF_USER: u32 = 0x04;
+pub(crate) const NIIF_LARGE_ICON: u32 = 0x20;
+pub(crate) const NIIF_RESPECT_QUIET_TIME: u32 = 0x80;
+pub(crate) const IDI_APPLICATION: usize = 32512;
 pub(crate) const ICON_SMALL: usize = 0;
 pub(crate) const ICON_BIG: usize = 1;
 pub(crate) const MNC_CLOSE: isize = 1;
@@ -475,6 +530,8 @@ unsafe extern "system" {
 
     pub(crate) safe fn ShowWindow(window: Hwnd, how: i32) -> i32;
     pub(crate) safe fn IsIconic(window: Hwnd) -> i32;
+    pub(crate) safe fn SetForegroundWindow(window: Hwnd) -> i32;
+    pub(crate) fn LoadIconW(instance: Handle, name: *const u16) -> Handle;
     pub(crate) safe fn IsZoomed(window: Hwnd) -> i32;
     pub(crate) safe fn IsWindowVisible(window: Hwnd) -> i32;
     pub(crate) safe fn SetWindowPos(window: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
@@ -602,6 +659,15 @@ unsafe extern "system" {
 #[link(name = "shell32", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) safe fn SHAppBarMessage(message: u32, data: &mut APPBARDATA) -> usize;
+    #[cfg_attr(test, allow(dead_code, reason = "the tests show the user nothing"))]
+    pub(crate) fn Shell_NotifyIconW(message: u32, data: *const NOTIFYICONDATAW) -> i32;
+    pub(crate) fn ExtractIconExW(
+        file: *const u16,
+        index: i32,
+        large: *mut Handle,
+        small: *mut Handle,
+        count: u32,
+    ) -> u32;
     pub(crate) fn DragQueryFileW(drop: Handle, index: u32, path: *mut u16, length: u32) -> u32;
 }
 

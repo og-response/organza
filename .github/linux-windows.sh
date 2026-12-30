@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the tests that need a window: those of X11 on a server without a screen,
-# those of Wayland in Sway without one, and what a screen reader finds in a window.
+# those of Wayland in Sway without one, what a screen reader finds in a window,
+# and a click on a notification of one.
 set -eu
 if [ "${1-}" = each ]; then
     # Each test has a process of its own: one that crashes does not hide the others.
@@ -14,7 +15,7 @@ if [ "${1-}" = each ]; then
     exit "$answer"
 fi
 cargo test -p organza-linux --lib --locked --no-run
-cargo build -p organza-desktop --example window --locked
+cargo build -p organza-desktop --example window --example notify --locked
 # The pointers that the tests look at.
 export XCURSOR_THEME=DMZ-White
 answer=0
@@ -24,6 +25,10 @@ echo '::endgroup::'
 echo '::group::A screen reader'
 xvfb-run -a -s '-screen 0 1280x800x24' \
     dbus-run-session -- python3 .github/screen-reader.py target/debug/examples/window || answer=$?
+echo '::endgroup::'
+echo '::group::Notifications'
+xvfb-run -a -s '-screen 0 1280x800x24' \
+    dbus-run-session -- python3 .github/notifications.py target/debug/examples/notify || answer=$?
 echo '::endgroup::'
 echo '::group::Wayland'
 XDG_RUNTIME_DIR=$(mktemp -d)

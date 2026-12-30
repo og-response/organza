@@ -19,6 +19,7 @@ mod keys;
 mod line_text;
 mod main_queue;
 mod menu;
+mod notifications;
 mod png;
 #[doc(hidden)]
 pub mod reference;
@@ -171,6 +172,13 @@ pub fn bring_to_front() -> bool {
 #[doc(hidden)]
 pub fn is_steady() -> bool {
     view::is_steady()
+}
+
+/// Has the notifications of this program go to the system's list without a banner, for which macOS does not ask the
+/// user. For tests.
+#[doc(hidden)]
+pub fn quiet_notifications() {
+    notifications::be_quiet();
 }
 
 /// The points that a window leaves free on a screen that has room for it.

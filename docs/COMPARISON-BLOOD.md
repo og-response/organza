@@ -109,7 +109,7 @@ What to keep in mind:
 | Linux | yes, through `wgpu-native`, installed separately | yes, Vulkan, not yet tried on a desktop with a real GPU |
 | Web, iOS, Android | yes | no |
 | More than one window | yes | no |
-| Notifications | macOS | no |
+| Notifications | macOS | macOS, Windows and Linux |
 | File dialogs | macOS and Windows | macOS, Windows and Linux |
 | Screen readers on Linux | no | yes |
 | Input methods under Wayland | no | yes |

@@ -68,6 +68,7 @@ app. Speed claims are measured.
   renderer, text with DirectWrite, pictures with WIC, UI Automation for screen readers
   and the system's file dialogs. `organza-desktop` is this crate on Windows
 - The system's dialogs that choose files, on macOS, Windows and Linux (`Ui::choose_files`)
+- Notifications of the system, with clicks that come back to the page, on macOS, Windows and Linux (`Ui::notify_with`)
 - `organza-linux`: Linux without another crate. A window of Wayland or X11, a Vulkan renderer,
   text with HarfBuzz, FreeType and fontconfig, and the desktop's settings, file dialogs and
   screen readers over D-Bus. `organza-desktop` is this crate on Linux. It runs in CI with a software GPU; not yet

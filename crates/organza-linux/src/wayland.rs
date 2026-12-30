@@ -37,7 +37,7 @@ use crate::sys::poll::Wait;
 use crate::sys::vulkan;
 pub use crate::sys::wayland::Connection;
 use crate::sys::wayland::{Arg, Event as Said, Id, Interface, Proxy};
-use crate::window::{Event, Host, Page, Shape, has_room};
+use crate::window::{Event, Host, Page, Shape, has_room, program};
 
 /// The states of a window that `xdg_toplevel` tells apart.
 const MAXIMIZED: u32 = 1;
@@ -299,11 +299,7 @@ impl State {
         use p::toplevel;
         let window = &self.toplevel;
         window.send(toplevel::SET_TITLE, &[Arg::Text(&options.title)]);
-        // The name of the program, by which a desktop finds its icon.
-        let program = std::env::current_exe().ok();
-        if let Some(name) = program.as_deref().and_then(|path| path.file_stem()).and_then(|name| name.to_str()) {
-            window.send(toplevel::SET_APP_ID, &[Arg::Text(name)]);
-        }
+        window.send(toplevel::SET_APP_ID, &[Arg::Text(&program())]);
         if let Some((width, height)) = options.min_size {
             let height = points(height) + self.bar_height();
             window.send(toplevel::SET_MIN_SIZE, &[Arg::Int(points(width)), Arg::Int(height)]);
@@ -318,11 +314,17 @@ impl State {
         // Whoever started the program may let its window have the keyboard.
         if options.activate
             && let Ok(token) = std::env::var("XDG_ACTIVATION_TOKEN")
-            && let Some(activation) = self.globals.one(&p::ACTIVATION)
         {
-            activation.send(p::activation::ACTIVATE, &[Arg::Text(&token), Arg::Object(&self.surface)]);
+            self.activate(&token);
         }
         self.rescale();
+    }
+
+    /// Brings the window to the front, as the user did something for which the compositor gave `token`.
+    fn activate(&self, token: &str) {
+        if let Some(activation) = self.globals.one(&p::ACTIVATION) {
+            activation.send(p::activation::ACTIVATE, &[Arg::Text(token), Arg::Object(&self.surface)]);
+        }
     }
 
     /// Takes in all that the compositor said.
@@ -596,6 +598,13 @@ impl Host for Window {
 
     fn toggle_maximize(&self) {
         self.state.borrow().toggle_maximize();
+    }
+
+    /// Without a token the compositor lets no window come to the front, and none can ask to be shown again.
+    fn to_front(&self, token: Option<String>) {
+        if let Some(token) = token {
+            self.state.borrow().activate(&token);
+        }
     }
 
     fn show_shape(&self, shape: Shape) {

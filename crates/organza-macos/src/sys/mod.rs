@@ -43,6 +43,7 @@ pub mod geometry;
 pub mod image_io;
 pub mod metal;
 pub mod quartz;
+pub mod user_notifications;
 
 #[cfg(test)]
 pub(crate) mod tests;

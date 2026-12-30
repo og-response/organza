@@ -7,8 +7,8 @@ use std::ffi::{CStr, CString, c_char};
 use std::mem::{align_of, offset_of, size_of};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::appkit::NSTextInputClient;
 use super::block::Block;
@@ -16,7 +16,7 @@ use super::core_foundation::{self, CFRange, CFString};
 use super::dispatch::Semaphore;
 use super::foundation::{self, NSArray, NSNumber, NSObject, NSString};
 use super::geometry::*;
-use super::message::{Sent, To, arguments, gives_ownership};
+use super::message::{Argument, Sent, To, arguments, gives_ownership};
 use super::metal::{
     MTLDepthStencilDescriptor, MTLPixelFormat, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
     MTLTextureDescriptor,
@@ -24,7 +24,7 @@ use super::metal::{
 use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, allocate, object_types};
 use super::subclass::{Defined, Protocol, Subclass, objc_getProtocol};
 use super::{MainThreadMarker, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass};
-use crate::{access_element, line_text, menu, view};
+use crate::{access_element, line_text, menu, notifications, view};
 
 /// `struct objc_method`, which only the runtime looks into.
 #[repr(C)]
@@ -184,10 +184,12 @@ fn types_of(sent: &Sent) -> Option<String> {
     })
 }
 
-/// Makes the two classes of the crate, which the runtime knows from then on.
+/// Makes the classes of the crate that nothing else makes here, which the runtime knows from then on.
 fn define_classes() {
+    assert!(super::user_notifications::load());
     view::OrganzaView::class();
     access_element::OrganzaAccessElement::class();
+    notifications::OrganzaNotices::class();
 }
 
 #[test]
@@ -201,6 +203,8 @@ fn every_message_has_the_types_that_the_system_has_for_it() {
         view::VIEW_SENT,
         line_text::LINE_TEXT_SENT,
         access_element::ELEMENT_SENT,
+        super::user_notifications::USER_NOTIFICATIONS,
+        notifications::NOTICES_SENT,
     ];
     let mut wrong = Vec::new();
     for sent in lists.into_iter().flatten() {
@@ -250,6 +254,9 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
     check_methods::<view::OrganzaView>(view::VIEW_METHODS, &protocols);
     check_methods::<access_element::OrganzaAccessElement>(access_element::ELEMENT_METHODS, &[]);
     check_methods::<line_text::OrganzaLineText>(line_text::LINE_TEXT_METHODS, &[]);
+    define_classes();
+    let protocols = ["UNUserNotificationCenterDelegate"];
+    check_methods::<notifications::OrganzaNotices>(notifications::NOTICES_METHODS, &protocols);
 }
 
 /// The menu names these actions as text, and AppKit looks for who has them.
@@ -769,7 +776,31 @@ messages! {
     impl NSArray {
         /// Runs a block on each object, from more than one thread.
         call each_at_once(options: usize, block: &Block<*const Object>) = "enumerateObjectsWithOptions:usingBlock:";
+        /// Runs a block on each object and its place, in order.
+        call each_in_order(block: &Block<(*const Object, usize)>) = "enumerateObjectsUsingBlock:";
     }
+}
+
+#[test]
+fn a_block_of_the_system_runs_with_what_it_takes() {
+    static SUM: AtomicUsize = AtomicUsize::new(0);
+    let block = Block::new(|number: usize| _ = SUM.fetch_add(number, Ordering::Relaxed));
+    // SAFETY: the block is live, and gets the argument that it takes.
+    unsafe { Argument::raw(&*block).run_with(7_usize) };
+    assert_eq!(SUM.load(Ordering::Relaxed), 7);
+}
+
+#[test]
+fn a_block_of_two_arguments_gets_both() {
+    let seen: Arc<Mutex<Vec<(String, usize)>>> = Arc::default();
+    let (kept, words) = (seen.clone(), ["one", "two"].map(NSString::from_text));
+    let block = Block::new_pair(move |object: *const Object, at: usize| {
+        // SAFETY: the array passes its own strings.
+        let word = unsafe { &*object.cast::<NSString>() }.to_string();
+        kept.lock().unwrap().push((word, at));
+    });
+    NSArray::from_retained(&words).each_in_order(&block);
+    assert_eq!(*seen.lock().unwrap(), [("one".into(), 0), ("two".into(), 1)]);
 }
 
 #[test]
@@ -784,7 +815,9 @@ fn a_block_runs_its_closure_on_any_thread_and_drops_it_with_the_last_reference()
     // NSEnumerationConcurrent. The block takes the first argument and leaves the two others.
     array.each_at_once(1, &block);
     assert_eq!(count.load(Ordering::SeqCst), 100);
-    assert!(types_of(&BLOCK_SENT[0]).is_some_and(|types| split(&types) == declared("v", BLOCK_SENT[0].arguments)));
+    for sent in BLOCK_SENT {
+        assert!(types_of(sent).is_some_and(|types| split(&types) == declared("v", sent.arguments)));
+    }
     let again = block.clone();
     drop(block);
     assert_eq!(Arc::strong_count(&count), 2);

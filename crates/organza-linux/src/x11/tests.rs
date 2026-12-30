@@ -430,6 +430,11 @@ fn the_manager_of_windows_is_asked_and_heard() {
     manager.wire.flush().unwrap();
     stage.run_until("a maximized window", is_maximized);
 
+    window.to_front(Some("mail-1_TIME4711".into()));
+    assert_eq!(manager.message(&mut stage, atoms.active_window), [1, 4711, 0, 0, 0], "the time of the click");
+    stage.ui().bring_window_to_front();
+    assert_eq!(manager.message(&mut stage, atoms.active_window)[0], 1);
+
     let root = manager.wire.setup.root;
     manager.send(number, message(number, atoms.wm_protocols, [atoms.ping, 77, number, 0, 0]));
     assert_eq!(manager.message(&mut stage, atoms.wm_protocols), [atoms.ping, 77, number, 0, 0], "{root}");

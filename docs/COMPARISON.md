@@ -150,7 +150,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `organza/src/menu.rs:17`, `organza-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
 | Context menu | yes: a widget, `Theme::open_menu`. No submenus | not found in the sources | W: `organza-widgets/src/menu.rs:99` |
-| System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
+| System notifications | yes: `Ui::notify_with`, on macOS, Windows and Linux. A click comes back to the page | yes (macOS code found) | W: `organza/src/notification.rs`, `organza-macos/src/notifications.rs`, `organza-windows/src/notifications.rs`, `organza-linux/src/notifications.rs`. G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
 | File open and save dialogs | yes: `Ui::choose_files`, with types of files and a folder to start in. Tested with a real dialog on Windows; on macOS and Linux not yet tried by hand | yes | W: `organza/src/file_dialog.rs`, `organza-windows/src/file_dialog.rs`, `organza-macos/src/file_dialog.rs`, `organza-linux/src/file_dialog.rs`. G: `gpui/src/platform.rs:485`, `:489` |
 | Embedding a native view | not found in the sources | yes (Fast) | G: `README.md:7` of `gpui-fast`, `gpui/src/fast/composition.rs` |
 
@@ -204,7 +204,7 @@ Each point is in the tables above.
 - Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard images, and files on Windows and Linux.
-- A dock menu and system notifications.
+- A dock menu.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.
 - Embedding a native view.

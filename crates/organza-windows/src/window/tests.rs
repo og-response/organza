@@ -49,7 +49,6 @@ unsafe extern "system" {
 }
 
 const WM_XBUTTONUP: u32 = 0x020c;
-const WM_GETICON: u32 = 0x007f;
 const VK_F4: u16 = 0x73;
 const SWP_NOSIZE: u32 = 0x0001;
 const VK_LBUTTON: u16 = 0x01;

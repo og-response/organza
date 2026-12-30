@@ -47,6 +47,8 @@ object_types! {
     class NSNumber: NSObject = "OBJC_CLASS_$_NSNumber";
     /// Why something failed.
     class NSError: NSObject = "OBJC_CLASS_$_NSError";
+    /// A folder of the program's files, such as an app.
+    class NSBundle: NSObject = "OBJC_CLASS_$_NSBundle";
     /// The address of a file or a page.
     class NSURL: NSObject = "OBJC_CLASS_$_NSURL";
     /// What AppKit posts to those who asked.
@@ -144,6 +146,17 @@ messages! {
     impl NSError {
         /// The reason, in the user's language.
         call localized_description() -> Retained<NSString> = "localizedDescription";
+        /// Its number among the errors of its kind.
+        call code() -> isize = "code";
+    }
+
+    impl NSBundle {
+        /// The bundle of this program, or the folder that it is in when it has none.
+        class_call main() -> Retained<NSBundle> = "mainBundle";
+        /// Where it is.
+        call path() -> Retained<NSString> = "bundlePath";
+        /// Its name for the system, such as `org.example.mail`.
+        call identifier() -> Option<Retained<NSString>> = "bundleIdentifier";
     }
 
     impl NSURL {

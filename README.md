@@ -91,6 +91,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   an event loop and a menu bar already, whatever draws its other windows.
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
   folder, with `Ui::choose_files`, on macOS, Windows and Linux.
+- **Notifications**: `Ui::notify` has the system show a message outside of the window, and a click on
+  it comes back to the page.
 - **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
   edit its controls. They walk the text of an input by letters, words and lines, and select
   in it. Tested against the system's own interfaces. Not yet tried by hand with VoiceOver,

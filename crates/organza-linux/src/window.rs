@@ -19,18 +19,19 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
 use organza::{
-    App, Clipboard, Cursor, FileDialog, FileDialogId, Point, PointerButton, Rect, Size, Ui, WindowCommand,
-    WindowOptions, div,
+    App, Clipboard, Cursor, FileDialog, FileDialogId, Notification, NotificationId, Point, PointerButton, Rect, Size,
+    Ui, WindowCommand, WindowOptions, div,
 };
 use organza_shell::{Edge, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
 
 use crate::access::{self, Place, link::Link};
+use crate::notifications::{Center, Told};
 use crate::renderer::Renderer;
 use crate::sys::poll::Wait;
 use crate::text::Text;
@@ -183,6 +184,9 @@ pub trait Host {
     fn minimize(&self);
     fn toggle_maximize(&self);
 
+    /// Shows the window before all others. `token` is what the desktop gave for a click outside of the window.
+    fn to_front(&self, token: Option<String>);
+
     fn show_shape(&self, shape: Shape);
 
     /// The input method types at this place of the window, in points. `None`: nothing takes text.
@@ -255,6 +259,7 @@ pub struct Live {
     shape: Shape,
     caret: Option<Rect>,
     readers: Readers,
+    notices: Notices,
 }
 
 /// What screen readers are told of the window.
@@ -306,6 +311,7 @@ impl Live {
             shape: Shape::Of(Cursor::Default),
             caret: None,
             readers: Readers { link: None, title, has_keyboard: false, shown_at: None, is_new: false },
+            notices: Notices::default(),
         })
     }
 
@@ -465,10 +471,14 @@ impl Live {
                 WindowCommand::ToggleMaximize => self.host.toggle_maximize(),
                 WindowCommand::Close => self.close(),
                 WindowCommand::Move => self.host.move_by_pointer(),
+                WindowCommand::ToFront => self.host.to_front(self.notices.token()),
             }
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
             show_file_dialog(self.host.name(), id, dialog);
+        }
+        while let Some((id, notification)) = self.shell.ui().take_notification() {
+            self.notices.show(id, notification);
         }
         if self.closed { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
@@ -527,6 +537,50 @@ impl Live {
         self.retry = (self.retry * 2).min(LONGEST_RETRY);
         Ok(rest)
     }
+}
+
+/// The notifications of the window.
+#[derive(Default)]
+struct Notices {
+    /// The thread that shows them, from the first one on.
+    center: Option<Center>,
+    /// What came with the last click on one. With it the desktop lets the window come to the front.
+    token: Arc<Mutex<Option<String>>>,
+}
+
+impl Notices {
+    fn show(&mut self, id: NotificationId, notification: Notification) {
+        // The bus may have gone since the last one, and be there again.
+        if self.center.as_ref().is_none_or(|center| center.show(id, notification.clone()).is_err()) {
+            let started = self.start().and_then(|center| center.show(id, notification).map(|()| center));
+            self.center = started.map_err(|err| eprintln!("organza: notifications: {err}")).ok();
+        }
+    }
+
+    fn start(&self) -> io::Result<Center> {
+        let kept = self.token.clone();
+        Center::start(program(), move |told| {
+            let kept = kept.clone();
+            queue::push(Box::new(move |ui: &mut Ui| match told {
+                Told::Clicked(id, token) => {
+                    *kept.lock().unwrap_or_else(PoisonError::into_inner) = token;
+                    ui.bring_window_to_front();
+                    ui.click_notification(id);
+                }
+                Told::Gone(id) => ui.end_notification(id),
+            }));
+        })
+    }
+
+    fn token(&self) -> Option<String> {
+        self.token.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// The name of the program, by which a desktop finds its icon.
+pub fn program() -> String {
+    let path = std::env::current_exe().unwrap_or_default();
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Shows `dialog` over the window that portals call `parent`, on a thread of its own, so the page

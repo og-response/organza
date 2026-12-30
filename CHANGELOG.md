@@ -21,6 +21,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- On macOS 14 and later a long animation wakes the program about once a frame, and not twice: Metal's own display link
+  paces it.
+- Notifications of the system on macOS, Windows and Linux: `Ui::notify`, `Ui::notify_with`, whose closure runs on a
+  click, and `Notification`. `Ui::bring_window_to_front` shows the window before all others.
 - `Theme::rolling_number`: a number whose digits roll to their next value.
 - `El::line_height_times`: the distance between lines as a share of the size of the text.
 - `Theme` has two more colours, `warning` and `success`: code that writes a `Theme` out field by field names them.

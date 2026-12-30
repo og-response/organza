@@ -46,6 +46,7 @@ use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
 use crate::messages::{self, Event};
+use crate::notifications::{Heard, Notices};
 use crate::pointer;
 use crate::renderer::Renderer;
 use crate::sys::win32::*;
@@ -404,6 +405,7 @@ struct Live {
     look_at: Option<Instant>,
     /// The display that said how often it shows a frame.
     display: Handle,
+    notices: Notices,
 }
 
 impl Live {
@@ -455,6 +457,17 @@ impl Live {
                 return self.shell.request_frame();
             }
             Event::Close => return self.close(window),
+            Event::Notice(number, what) => {
+                match self.notices.hear(window.handle(), number, what) {
+                    Some(Heard::Clicked(id)) => {
+                        self.shell.ui().bring_window_to_front();
+                        self.shell.ui().click_notification(id);
+                    }
+                    Some(Heard::Gone(id)) => self.shell.ui().end_notification(id),
+                    None => {}
+                }
+                return;
+            }
             Event::Moved(at) => return self.shell.pointer_moved(at),
             Event::Left => return self.shell.pointer_left(),
             Event::Wheel(wheel) => return self.shell.wheel(wheel),
@@ -507,6 +520,7 @@ impl Live {
     /// Runs the app's closing callback and ends the loop.
     fn close(&mut self, window: &Window) {
         self.shell.close();
+        self.notices.end(window.handle());
         window.closed.set(true);
         window.end_systems_loop();
     }
@@ -524,10 +538,21 @@ impl Live {
                 }
                 WindowCommand::Close => self.close(window),
                 WindowCommand::Move => window.hand_over(HTCAPTION),
+                WindowCommand::ToFront => {
+                    if IsIconic(handle) != 0 {
+                        ShowWindow(handle, SW_RESTORE);
+                    }
+                    SetForegroundWindow(handle);
+                }
             }
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
             file_dialog::show(handle, id, dialog);
+        }
+        while let Some((id, notification)) = self.shell.ui().take_notification() {
+            for ended in report(self.notices.show(handle, id, &notification)).unwrap_or_else(|| vec![id]) {
+                self.shell.ui().end_notification(ended);
+            }
         }
         if window.closed.get() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
@@ -714,7 +739,9 @@ impl Opened {
         window.events.take();
         let (now, retry) = (Instant::now(), RETRY);
         let display = ptr::null_mut();
-        let mut live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display };
+        let notices = Notices::default();
+        let mut live =
+            Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display, notices };
         live.follow_display(window);
         window.live.replace(Some(live));
         queue::attach(wake(window));

@@ -1244,6 +1244,36 @@ desktop without a portal shows none, and the closure gets no files. In a headles
 `Ui::take_file_dialog` gives the dialog that was asked for, and `Ui::answer_file_dialog`
 answers it.
 
+## Notifications
+
+`Ui::notify` has the system show a message outside of the window, and keep it in its list.
+`Ui::notify_with` also runs a closure when the user clicks on it. The window is in front by then,
+also when it was minimized.
+
+```rust
+use organza::{Notification, Ui};
+
+fn copied(ui: &mut Ui, done: usize, all: usize) {
+    let news = Notification::new(format!("{done} of {all} files copied")).tag("copy");
+    ui.notify_with(news, |_| println!("the user wants to see the files"));
+}
+```
+
+A new notification takes the place of the last one with the same `tag`, so news about one thing
+stays one line in the list. `text` is a line or two under the title.
+
+The user decides whether the system shows any, so say nothing in a notification alone.
+
+| System | What it takes |
+| --- | --- |
+| macOS | A program in an app bundle, with a `CFBundleIdentifier` and a signature. The system asks the user at the first notification. For a program that `cargo run` starts, Organza prints one line and shows none |
+| Windows | Nothing. An icon stands beside the clock while the notification shows, as Windows wants one for it. At most five show at once |
+| Linux | A desktop with a service of notifications (`org.freedesktop.Notifications`), as all the usual ones have. It takes the icon and the name from the program's `.desktop` file, when that is named like the program |
+
+`Ui::bring_window_to_front` shows the window by itself. In a headless test, `Ui::take_notification`
+gives what was asked for, and `Ui::click_notification` clicks on it. The example `notify` of
+`organza-desktop` shows all of this in a window.
+
 ## Widgets and themes
 
 `organza-widgets` draws its widgets from a `Theme`. `Theme::light()` and

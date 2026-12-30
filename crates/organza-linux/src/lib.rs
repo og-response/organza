@@ -18,6 +18,8 @@ mod file_dialog;
 mod headless;
 #[cfg(target_os = "linux")]
 mod keyboard;
+#[cfg(any(target_os = "linux", test))]
+mod notifications;
 #[cfg(target_os = "linux")]
 mod pictures;
 #[cfg(any(target_os = "linux", windows))]

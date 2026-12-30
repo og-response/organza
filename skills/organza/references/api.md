@@ -280,6 +280,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.drawn_bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is drawn in the window: `Ui::bounds` with the base transforms of the node and of its ancestors applied.
 - `.bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is in the window, after scrolling.
 - `.layout(&mut self)` Lays out what changed since the last call, and places the anchored overlays.
+- `.notify(&mut self, notification: Notification)` Has the system show a notification.
+- `.notify_with(&mut self, notification: Notification, clicked: impl FnOnce(&mut Ui))` Like `Ui::notify`, and runs `clicked` when the user clicks on it, once the window is in front.
 - `.open_overlay(&mut self, el: El, options: Overlay) -> NodeId` Adds `el` above the whole page and returns its id.
 - `.dismiss_on_resize(&mut self, id: NodeId)` Has the dismiss handler of the overlay `id` called when the window changes its size, as a press outside does: for an overlay at a point, such as a context menu, which would be out of place then.
 - `.close_overlay(&mut self, id: NodeId)` Removes an overlay.
@@ -368,6 +370,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.trim_memory(&mut self, how: Trim)` Gives memory back that the page does not need while it stands still.
 - `.minimize_window(&mut self)` Minimizes the window.
 - `.toggle_maximize_window(&mut self)` Maximizes the window, or gives it its size back when it is maximized.
+- `.bring_window_to_front(&mut self)` Shows the window before all others, also when it is minimized, and gives it the keyboard.
 - `.close_window(&mut self)` Closes the window, as the system's close button does: `crate::App::closing` runs first.
 - `.window_maximized(&self) -> bool` Whether the window is maximized.
 - `.window_buttons(&self) -> Option<Rect>` Where the system shows its own window buttons over the page, which leaves that place free: see `crate::WindowOptions::window_buttons`.
@@ -1159,6 +1162,21 @@ One entry of a menu: an item that runs a handler, or a separator.
 - `.is_enabled(&self, ui: &Ui) -> bool` Whether the item can run now.
 - `.run(&self, ui: &mut Ui)` Runs the item's handler once with `ui`.
 
+### Notification
+
+A message that the system shows outside of the window, and keeps in its list of them.
+
+- `.title: String` What it is about, in a few words.
+- `.text: String` The rest, in a line or two.
+- `.tag: Option<String>` Names what it is about for the program.
+- `Notification::new(title: impl Into<String>) -> Notification` A notification with this title and no text.
+- `.text(text: impl Into<String>) -> Notification` Sets the text under the title.
+- `.tag(tag: impl Into<String>) -> Notification` Takes the place of the last notification with this tag, if that is still there.
+
+### NotificationId
+
+The number of a notification that the page asked for.
+
 ### Overlay
 
 How an overlay behaves. Has `Default`.
@@ -1346,7 +1364,7 @@ A grid or a list of `count` items in cells of one size, of which only those in v
 
 ### WindowCommand
 
-What the page asks its window to do. One of `Minimize`, `ToggleMaximize`, `Close`, `Move`.
+What the page asks its window to do. One of `Minimize`, `ToggleMaximize`, `Close`, `Move`, `ToFront`.
 
 ## organza-widgets
 

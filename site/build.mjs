@@ -216,7 +216,7 @@ function within(body) {
 const GUIDE = [
   ["Start", ["Your first app", "Layout", "Text", "Rich text", "Selecting text", "Markdown"]],
   ["Look", ["Widgets and themes", "State paints and transitions", "Motion", "Images and icons", "Canvas", "System glass"]],
-  ["Input", ["Input and focus", "Keys", "Drag", "Menus", "Overlays and dialogs", "File dialogs", "Lists"]],
+  ["Input", ["Input and focus", "Keys", "Drag", "Menus", "Overlays and dialogs", "File dialogs", "Notifications", "Lists"]],
   ["The app", ["A window with its own title bar", "A window in another program", "Updates from other threads", "Folders", "Timers and frames", "Accessibility", "Testing headless"]],
   ["Cost", ["What costs what", "Memory at rest", "An allocator on Windows"]],
 ];
@@ -285,6 +285,7 @@ const FOR = {
   Menus: "The menu bar of the app.",
   "Overlays and dialogs": "What lies above the page, and how it closes.",
   "File dialogs": "Ask for a file or a folder.",
+  Notifications: "Tell the user something outside of the window.",
   Lists: "100,000 rows, of which only those in view exist.",
   "A window with its own title bar": "Size, title, zoom and the fonts you ship.",
   "A window in another program": "Open Organza where another framework runs the app.",

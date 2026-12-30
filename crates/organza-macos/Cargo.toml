@@ -35,6 +35,10 @@ name = "guest_window"
 harness = false
 
 [[test]]
+name = "notification"
+harness = false
+
+[[test]]
 name = "shape_malloc"
 harness = false
 

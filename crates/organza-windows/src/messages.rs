@@ -33,6 +33,9 @@ pub(crate) const WM_WAKE: u32 = WM_APP;
 /// Windows changed their places, so this one may be covered or seen again.
 pub(crate) const WM_LOOK: u32 = WM_APP + 1;
 
+/// The icon of a notification says what the user did with it: its number, and then what.
+pub(crate) const WM_NOTICE: u32 = WM_APP + 2;
+
 /// The timer that asks for a step inside the system's loop.
 const STEP_TIMER: usize = 1;
 
@@ -67,6 +70,8 @@ pub(crate) enum Event {
     Method(ime::Step),
     /// The window got the keyboard, or lost it.
     Focus(bool),
+    /// The icon of a notification with this number says so.
+    Notice(u32, u32),
     /// The window closes.
     Close,
 }
@@ -269,6 +274,7 @@ impl Window {
                 self.ask_step_when_nested();
             }
             WM_WAKE if !self.menu.get() => self.ask_step_when_nested(),
+            WM_NOTICE => self.tell(Event::Notice(w as u32, l as u32)),
             WM_LOOK => {
                 self.stirred.set(true);
                 self.ask_step_when_nested();

@@ -15,6 +15,7 @@ use organza_shell::queue;
 use super::{Page, Tree};
 use crate::dbus::{self, Bus, Kind, Message, Value};
 use crate::sys::poll::{Wait, poll};
+use crate::window::program;
 
 type Socket = Bus<UnixStream>;
 
@@ -180,9 +181,8 @@ fn enter(session: &mut Socket, page: Arc<Page>) -> io::Result<(Socket, Tree<Arc<
     let addresses = address.first().and_then(Value::as_text).map(dbus::addresses).unwrap_or_default();
     let none = || io::Error::new(io::ErrorKind::NotFound, "the bus of accessibility has no address");
     let mut bus = dbus::connect(addresses.first().ok_or_else(none)?)?;
-    let program = env::current_exe().ok().and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|name| env::var(name).ok());
-    let mut tree = Tree::new(bus.name(), program.unwrap_or_default(), locale.unwrap_or_default(), page);
+    let mut tree = Tree::new(bus.name(), program(), locale.unwrap_or_default(), page);
     let embed = Message::call(REGISTRY.0, REGISTRY.1, "org.a11y.atspi.Socket", "Embed", vec![tree.itself()]);
     let desktop = bus.call(embed)?;
     let [Value::Struct(desktop)] = desktop.as_slice() else { return Err(dbus::unexpected("Embed", &desktop)) };

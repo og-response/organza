@@ -19,6 +19,7 @@ mod icon;
 mod ime;
 mod keys;
 mod messages;
+mod notifications;
 mod pointer;
 mod renderer;
 #[doc(hidden)]
