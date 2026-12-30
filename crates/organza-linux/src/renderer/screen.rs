@@ -7,9 +7,9 @@ use super::gpu::{Format, Gpu, Owned, listed};
 use super::pipeline::Passes;
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
-/// Whether a swap chain that the window calls less than best is replaced. Android says so of every one that it turns to
-/// the way the phone is held, and tells the page itself when the size is another.
-const REPLACES: bool = cfg!(not(target_os = "android"));
+/// Whether a window knows its own size and when it needs other pictures. One of Android names the size of its last
+/// pictures, and calls them less than the best whenever the phone is turned, though they are fine.
+const WINDOW_KNOWS: bool = cfg!(not(target_os = "android"));
 
 /// How long a picture is waited for. The window asks for a frame when the last one is shown, so
 /// one is free by then, but for a window that the system hides at this moment.
@@ -79,9 +79,12 @@ impl Screen {
     /// of `old`, which is of the same window.
     pub fn new(gpu: &Gpu, format: Format, size: (u32, u32), old: Option<Screen>) -> io::Result<Screen> {
         let shown = gpu.window().expect("a device for a window");
-        let can = shown.capabilities().inspect_err(|failed| {
+        let mut can = shown.capabilities().inspect_err(|failed| {
             gpu.heed(failed.answer);
         })?;
+        if !WINDOW_KNOWS {
+            can.extent.width = vk::ANY_EXTENT;
+        }
         let extent = extent(&can, size);
         let (width, height) = (extent.width as usize, extent.height as usize);
         gpu.check_size((width, height))?;
@@ -167,7 +170,7 @@ impl Screen {
             }
             vk::Answer::NOT_READY | vk::Answer::TIMEOUT => return Ok(None),
             // This picture is still good, and the next one comes from a new swap chain.
-            vk::Answer::SUBOPTIMAL => self.is_old = REPLACES,
+            vk::Answer::SUBOPTIMAL => self.is_old = WINDOW_KNOWS,
             _ => {
                 answer.ok("vkAcquireNextImageKHR")?;
             }
@@ -202,7 +205,7 @@ impl Screen {
         self.frames += 1;
         match answer {
             // The window took another size since: the frame that follows it has that.
-            vk::Answer::SUBOPTIMAL => self.is_old = REPLACES,
+            vk::Answer::SUBOPTIMAL => self.is_old = WINDOW_KNOWS,
             vk::Answer::OUT_OF_DATE => self.is_old = true,
             _ => {
                 answer.ok("vkQueuePresentKHR")?;

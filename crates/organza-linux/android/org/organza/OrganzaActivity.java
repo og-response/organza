@@ -43,6 +43,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
+import java.text.Bidi;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -96,6 +97,8 @@ public class OrganzaActivity extends Activity {
         }
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        // Else the system lays a veil of its own under the buttons.
+        getWindow().setNavigationBarContrastEnforced(false);
         setContentView(around);
         showColour();
         System.loadLibrary(library());
@@ -459,9 +462,21 @@ public class OrganzaActivity extends Activity {
     }
 
     static float width(int font, String text) {
-        // Unlike this one, `measureText` rounds up.
+        // Unlike `getRunAdvance`, `measureText` rounds up. But it has to be told which way each part runs: the letters of
+        // Arabic have other shapes the other way.
+        Paint paint = FONTS.get(font);
         int length = text.length();
-        return FONTS.get(font).getRunAdvance(text, 0, length, 0, length, false, length);
+        if (!Bidi.requiresBidi(text.toCharArray(), 0, length)) {
+            return paint.getRunAdvance(text, 0, length, 0, length, false, length);
+        }
+        Bidi parts = new Bidi(text, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT);
+        float sum = 0;
+        for (int i = 0; i < parts.getRunCount(); i++) {
+            int end = parts.getRunLimit(i);
+            boolean isRightToLeft = parts.getRunLevel(i) % 2 == 1;
+            sum += paint.getRunAdvance(text, parts.getRunStart(i), end, 0, length, isRightToLeft, end);
+        }
+        return sum;
     }
 
     static long picture(int font, String text, float scale, float shift, int most) {
