@@ -92,6 +92,10 @@ fn prepare(shown: &IFileDialog, dialog: &FileDialog) -> Result<(), Failed> {
         if let Some(title) = &dialog.title {
             let _ = shown.SetTitle(wide(title).as_ptr());
         }
+        if let Some(word) = &dialog.button {
+            // One `&` would mark the letter after it as a key.
+            let _ = shown.SetOkButtonLabel(wide(&word.replace('&', "&&")).as_ptr());
+        }
         if !dialog.name.is_empty() {
             let _ = shown.SetFileName(wide(&dialog.name).as_ptr());
         }

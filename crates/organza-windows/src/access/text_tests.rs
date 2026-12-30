@@ -203,8 +203,8 @@ fn only_an_input_has_a_text_and_one_that_is_gone_has_none() {
     let all = range(|out| unsafe { text.get_DocumentRange(out) });
     page.ui.borrow_mut().remove(element.node.unwrap());
     element.bridge().unwrap().stale.set(true);
-    let mut out = 8 as *mut ITextRangeProvider;
-    let mut text_out = 8 as *mut u16;
+    let mut out = ptr::dangling_mut::<ITextRangeProvider>();
+    let mut text_out = ptr::dangling_mut::<u16>();
     // SAFETY: the methods write their answers to places of their types.
     let codes = unsafe { [text.get_DocumentRange(&mut out), all.GetText(-1, &mut text_out), all.Select()] };
     assert_eq!(codes, [ELEMENT_NOT_AVAILABLE; 3]);

@@ -3,6 +3,7 @@
 //! the caret stops, and resolves vertical and line motions itself.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 /// Where the caret moves to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,25 +73,42 @@ pub enum EditCommand {
     Redo,
 }
 
-/// The clipboard an input copies from and pastes to.
+/// The clipboard an input copies from and pastes to, and that an app puts files on.
 pub trait Clipboard {
     /// The clipboard's text, or None when it holds none.
     fn read(&mut self) -> Option<String>;
-    /// Replaces the clipboard's text with `text`.
+    /// Replaces what the clipboard holds with `text`.
     fn write(&mut self, text: &str);
+    /// The files the clipboard holds. None when it holds something else, or can hold no files.
+    fn read_files(&mut self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// Replaces what the clipboard holds with `files`. One that can hold no files stays as it is.
+    fn write_files(&mut self, _files: &[PathBuf]) {}
 }
 
 /// A clipboard kept in memory. The default.
 #[derive(Default)]
-pub struct MemoryClipboard(Option<String>);
+pub struct MemoryClipboard {
+    text: Option<String>,
+    files: Vec<PathBuf>,
+}
 
 impl Clipboard for MemoryClipboard {
     fn read(&mut self) -> Option<String> {
-        self.0.clone()
+        self.text.clone()
     }
 
     fn write(&mut self, text: &str) {
-        self.0 = Some(text.to_string());
+        *self = MemoryClipboard { text: Some(text.to_string()), files: Vec::new() };
+    }
+
+    fn read_files(&mut self) -> Vec<PathBuf> {
+        self.files.clone()
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) {
+        *self = MemoryClipboard { text: None, files: files.to_vec() };
     }
 }
 

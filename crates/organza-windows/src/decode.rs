@@ -6,13 +6,15 @@ use std::path::Path;
 use std::ptr;
 
 use organza::{Image, MAX_IMAGE_SIDE};
+use organza_shell::covering::Covering;
 
 use crate::sys::com::allow_any_thread;
+use crate::sys::library::wide;
 use crate::sys::wic::{
     COLOR_EXIF, COLOR_PROFILE, CONTAINER_PNG, DECODE_ON_DEMAND, DITHER_NONE, ENCODE_NO_CACHE, EXIF_ADOBE_RGB,
-    EXIF_SRGB, IStream, IWICBitmapFrameDecode, IWICBitmapSource, IWICColorContext, IWICFormatConverter,
-    IWICImagingFactory, PALETTE_CUSTOM, PIXELS_BGRA, PIXELS_PRGBA, SEEK_FROM_END, SEEK_FROM_START, SHCreateMemStream,
-    factory,
+    EXIF_SRGB, IStream, IWICBitmap, IWICBitmapFrameDecode, IWICBitmapSource, IWICColorContext, IWICFormatConverter,
+    IWICImagingFactory, PALETTE_CUSTOM, PIXELS_BGR, PIXELS_BGRA, PIXELS_CMYK, PIXELS_GREY, PIXELS_PBGRA, PIXELS_PRGBA,
+    PropVariant, PropVariantClear, SCALE_FANT, SEEK_FROM_END, SEEK_FROM_START, SHCreateMemStream, TWO_BYTES, factory,
 };
 use crate::sys::{Com, Failed, Guid, HResult};
 
@@ -28,7 +30,25 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
 /// Reads and decodes an image file. See [`decode_image`].
 pub fn load_image(path: &Path) -> io::Result<Image> {
     let bytes = std::fs::read(path)?;
-    decode_image(&bytes).ok_or_else(|| io::Error::other(format!("could not decode {}", path.display())))
+    decode_image(&bytes).ok_or_else(|| undecodable(path))
+}
+
+/// Decodes an image to fill a box of `width` by `height` device pixels, as
+/// [`organza::Fit::Cover`] shows it: it covers the box, and what stands out on
+/// two sides is cut off, so no pixel is kept that is not seen. A smaller image
+/// is cut and not enlarged. A photo is shown the way up that its file says, and
+/// its own size does not matter. Otherwise it is as [`decode_image`].
+pub fn decode_image_covering(bytes: &[u8], width: u32, height: u32) -> Option<Image> {
+    covering(bytes, (width, height)).ok().flatten()
+}
+
+/// Decodes an image file to fill a box. See [`decode_image_covering`].
+pub fn load_image_covering(path: &Path, width: u32, height: u32) -> io::Result<Image> {
+    decode_image_covering(&std::fs::read(path)?, width, height).ok_or_else(|| undecodable(path))
+}
+
+fn undecodable(path: &Path) -> io::Error {
+    io::Error::other(format!("could not decode {}", path.display()))
 }
 
 /// Encodes an image as PNG bytes. Callable from any thread.
@@ -70,34 +90,137 @@ fn converted(
     }
 }
 
-/// The image in `bytes`. `None` when it is too large to decode.
-fn decode(bytes: &[u8]) -> Result<Option<Image>, Failed> {
-    let Ok(size) = u32::try_from(bytes.len()) else { return Ok(None) };
-    let factory = factory()?;
-    // SAFETY: every call gets live interfaces and places for its answer. The stream
-    // reads `bytes`, which outlive it: nothing made here leaves this function.
+/// The first picture in the file whose bytes are `bytes`.
+///
+/// # Safety
+///
+/// The picture is gone before the bytes are: it is read from them when it is asked for its pixels.
+unsafe fn first_frame(factory: &IWICImagingFactory, bytes: &[u8]) -> Result<Com<IWICBitmapFrameDecode>, Failed> {
+    const TOO_LONG: Failed = Failed { what: "a file of 4 GB", code: HResult::NO_INTERFACE };
+    let size = u32::try_from(bytes.len()).map_err(|_| TOO_LONG)?;
+    // SAFETY: every call gets live interfaces and places for its answer. The caller keeps the bytes.
     unsafe {
         let stream = Com::made("CreateStream", |out| factory.CreateStream(out))?;
         stream.InitializeFromMemory(bytes.as_ptr(), size).ok("IWICStream::InitializeFromMemory")?;
         let decoder = Com::made("CreateDecoderFromStream", |out| {
             factory.CreateDecoderFromStream(&**stream, ptr::null(), DECODE_ON_DEMAND, out)
         })?;
-        let frame = Com::made("GetFrame", |out| decoder.GetFrame(0, out))?;
-        let (mut width, mut height) = (0, 0);
-        frame.GetSize(&mut width, &mut height).ok("GetSize")?;
-        let canvas = gif_canvas(bytes).unwrap_or(Canvas { width, height, left: 0, top: 0 });
-        let fits = |width: u32, height: u32| fits_decode_limit(width as usize, height as usize);
-        if !fits(width, height) || !fits(canvas.width, canvas.height) {
-            return Ok(None);
-        }
-        let rgba = match in_srgb(&factory, &frame, width, height) {
-            Some(rgba) => rgba,
-            None => premultiplied(&factory, &frame, width, height)?,
-        };
-        let whole = Canvas { width, height, left: 0, top: 0 };
-        let rgba = if canvas == whole { rgba } else { canvas.with(&rgba, width) };
-        Ok(Image::new(canvas.width, canvas.height, rgba))
+        Com::made("GetFrame", |out| decoder.GetFrame(0, out))
     }
+}
+
+/// The width and the height of `source`.
+fn size_of(source: &IWICBitmapSource) -> Result<(u32, u32), Failed> {
+    let (mut width, mut height) = (0, 0);
+    // SAFETY: the call writes two numbers.
+    unsafe { source.GetSize(&mut width, &mut height) }.ok("GetSize")?;
+    Ok((width, height))
+}
+
+/// The image in `bytes`. `None` when it is too large to decode.
+fn decode(bytes: &[u8]) -> Result<Option<Image>, Failed> {
+    let factory = factory()?;
+    // SAFETY: the frame does not leave this function, and the bytes outlive it.
+    let frame = unsafe { first_frame(&factory, bytes)? };
+    let (width, height) = size_of(&frame)?;
+    let whole = Canvas { width, height, left: 0, top: 0 };
+    let canvas = gif_canvas(bytes).unwrap_or(whole);
+    let fits = |width: u32, height: u32| fits_decode_limit(width as usize, height as usize);
+    if !fits(width, height) || !fits(canvas.width, canvas.height) {
+        return Ok(None);
+    }
+    let colours = colours_of(&factory, &frame).ok().flatten();
+    let rgba = in_srgb(&factory, &frame, colours.as_deref(), &|source| premultiplied(&factory, source, width, height))?;
+    let rgba = if canvas == whole { rgba } else { canvas.with(&rgba, width) };
+    Ok(Image::new(canvas.width, canvas.height, rgba))
+}
+
+/// The image in `bytes` as it covers a box of `wanted`. `None` when what is seen of it is too large.
+fn covering(bytes: &[u8], wanted: (u32, u32)) -> Result<Option<Image>, Failed> {
+    let factory = factory()?;
+    // SAFETY: the frame does not leave this function, and the bytes outlive it.
+    let frame = unsafe { first_frame(&factory, bytes)? };
+    let (width, height) = size_of(&frame)?;
+    if gif_canvas(bytes).is_some_and(|canvas| canvas != Canvas { width, height, left: 0, top: 0 }) {
+        // The frame is a part of the picture only.
+        let Some(image) = decode(bytes)? else { return Ok(None) };
+        return covered(&factory, &**in_memory(&factory, &image)?, None, wanted);
+    }
+    let orientation = orientation(&frame).unwrap_or(1);
+    let wanted = if orientation < 5 { wanted } else { (wanted.1, wanted.0) };
+    let colours = colours_of(&factory, &frame).ok().flatten();
+    let image = covered(&factory, &frame, colours.as_deref(), wanted)?;
+    Ok(image.and_then(|image| upright(image, orientation)))
+}
+
+/// `source`, whose colours are those of `colours`, as it covers a box of `wanted`.
+fn covered(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    colours: Option<&IWICColorContext>,
+    wanted: (u32, u32),
+) -> Result<Option<Image>, Failed> {
+    let size = size_of(source)?;
+    let Some(covering) = Covering::new(size, wanted) else { return Ok(None) };
+    let (width, height) = covering.scaled;
+    let whole = |source: &IWICBitmapSource| premultiplied(factory, source, width, height);
+    let scaled = |source: &IWICBitmapSource| {
+        // SAFETY: the scaler keeps its own reference to the source.
+        unsafe {
+            let scaler = Com::made("CreateBitmapScaler", |out| factory.CreateBitmapScaler(out))?;
+            scaler.Initialize(source, width, height, SCALE_FANT).ok("IWICBitmapScaler::Initialize")?;
+            Ok(scaler)
+        }
+    };
+    let mut format = PIXELS_PBGRA;
+    // SAFETY: the call writes the format.
+    unsafe { source.GetPixelFormat(&mut format) }.ok("GetPixelFormat")?;
+    let pixels = if size == covering.scaled {
+        in_srgb(factory, source, colours, &whole)
+    } else if [PIXELS_BGR, PIXELS_GREY, PIXELS_CMYK].contains(&format) {
+        // A photo. Scaled first, there is less to do for the colours.
+        in_srgb(factory, &**scaled(source)?, colours, &whole)
+    } else {
+        // The mean of pixels is right when their colours are written out and multiplied by the alpha.
+        in_srgb(factory, source, colours, &|source| whole(&**scaled(&**converted(factory, source, &PIXELS_PBGRA)?)?))
+    };
+    Ok(covering.cut(&pixels?))
+}
+
+/// Which way up a photo is, as the number that the EXIF standard gives it, from 1 to 8. `None` when
+/// the file does not say, and for formats whose decoder turns the picture itself.
+fn orientation(frame: &IWICBitmapFrameDecode) -> Option<u16> {
+    // SAFETY: the reader is alive, the names end with a zero, and the value is freed once after it was read.
+    unsafe {
+        let reader = Com::made("GetMetadataQueryReader", |out| frame.GetMetadataQueryReader(out)).ok()?;
+        // Of a JPEG and of a TIFF.
+        ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"].iter().find_map(|name| {
+            let mut value = PropVariant::default();
+            reader.GetMetadataByName(wide(name).as_ptr(), &mut value).ok("GetMetadataByName").ok()?;
+            // The number is in the lowest bytes.
+            let number = (value.kind == TWO_BYTES).then_some(value.value[0] as u16);
+            PropVariantClear(&mut value);
+            number.filter(|number| (1..=8).contains(number))
+        })
+    }
+}
+
+/// `image` turned and mirrored so that a photo of this `orientation` is the right way up.
+fn upright(image: Image, orientation: u16) -> Option<Image> {
+    if orientation == 1 {
+        return Some(image);
+    }
+    let (across, down) = (image.width as usize, image.height as usize);
+    let (width, height) = if orientation < 5 { (across, down) } else { (down, across) };
+    let from = image.pixels.as_chunks::<4>().0;
+    let places = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let pixels = places.flat_map(|(x, y)| {
+        let (x, y) = if orientation < 5 { (x, y) } else { (y, x) };
+        let x = if matches!(orientation, 2 | 3 | 7 | 8) { across - 1 - x } else { x };
+        let y = if matches!(orientation, 3 | 4 | 6 | 7) { down - 1 - y } else { y };
+        from[y * across + x]
+    });
+    Image::new(width as u32, height as u32, pixels.collect::<Vec<u8>>())
 }
 
 /// The pixels of `source`, premultiplied, red first. The size is within the limit.
@@ -115,10 +238,15 @@ fn premultiplied(
     Ok(rgba)
 }
 
-/// The pixels of `frame` with its colours brought to sRGB. `None` when the file
-/// does not say that they are others, or the system cannot make use of what it says.
-fn in_srgb(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode, width: u32, height: u32) -> Option<Vec<u8>> {
-    let from = colours_of(factory, frame).ok().flatten()?;
+/// The pixels that `take` gets from `source` with its colours brought to sRGB from those that
+/// `from` describes. They stay as they are when that is `None`, or the system cannot make use of it.
+fn in_srgb(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    from: Option<&IWICColorContext>,
+    take: &dyn Fn(&IWICBitmapSource) -> Result<Vec<u8>, Failed>,
+) -> Result<Vec<u8>, Failed> {
+    let Some(from) = from else { return take(source) };
     // Unlike the decoders, the transform needs an apartment.
     allow_any_thread();
     let transformed = |source: &IWICBitmapSource| {
@@ -127,14 +255,15 @@ fn in_srgb(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode, width: u
             let to = Com::made("CreateColorContext", |out| factory.CreateColorContext(out))?;
             to.InitializeFromExifColorSpace(EXIF_SRGB).ok("InitializeFromExifColorSpace")?;
             let transform = Com::made("CreateColorTransformer", |out| factory.CreateColorTransformer(out))?;
-            transform.Initialize(source, &*from, &*to, &PIXELS_BGRA).ok("IWICColorTransform::Initialize")?;
+            transform.Initialize(source, from, &*to, &PIXELS_BGRA).ok("IWICColorTransform::Initialize")?;
             transform
         };
-        premultiplied(factory, &transform, width, height)
+        take(&transform)
     };
     // A picture with a palette has to have its colours written out first. One for
     // print must not: its four inks are what the profile is about.
-    transformed(frame).or_else(|_| transformed(&**converted(factory, frame, &PIXELS_BGRA)?)).ok()
+    let written_out = |_| transformed(&**converted(factory, source, &PIXELS_BGRA)?);
+    transformed(source).or_else(written_out).or_else(|_| take(source))
 }
 
 /// What the file says about the colours of `frame`. `None` when that is nothing, or sRGB.
@@ -233,6 +362,18 @@ fn gif_canvas(bytes: &[u8]) -> Option<Canvas> {
     frame.then_some(Canvas { width, height, left: number(at + 1)?, top: number(at + 3)? })
 }
 
+/// `image` for the system, which copies its pixels.
+fn in_memory(factory: &IWICImagingFactory, image: &Image) -> Result<Com<IWICBitmap>, Failed> {
+    let (width, height, size) = (image.width, image.height, image.pixels.len() as u32);
+    // SAFETY: the call reads as many bytes as it is told, which are those of all rows.
+    unsafe {
+        Com::made("CreateBitmapFromMemory", |out| {
+            let pixels = image.pixels.as_ptr();
+            factory.CreateBitmapFromMemory(width, height, &PIXELS_PRGBA, width * 4, size, pixels, out)
+        })
+    }
+}
+
 /// A PNG of `size` bytes of premultiplied RGBA `pixels`.
 fn encode(width: u32, height: u32, size: u32, pixels: &[u8]) -> Result<Vec<u8>, Failed> {
     const NO_STREAM: Failed = Failed { what: "SHCreateMemStream", code: HResult::NO_INTERFACE };
@@ -311,6 +452,81 @@ mod tests {
         assert_eq!(&*decode_image(&bmp).expect("a BMP").pixels, [1, 2, 3, 255]);
     }
 
+    /// An image whose left half is red and whose right half is blue.
+    fn halves(width: u32, height: u32) -> Vec<u8> {
+        let row = (0..width).flat_map(|x| if x < width / 2 { [255, 0, 0, 255] } else { [0, 0, 255, 255] });
+        encode_png(&image(width, height, &row.collect::<Vec<_>>().repeat(height as usize))).unwrap()
+    }
+
+    #[test]
+    fn a_box_is_covered_and_what_stands_out_is_cut_off_evenly() {
+        for (from, to) in [((400, 200), (50, 50)), ((200, 400), (60, 40)), ((400, 200), (100, 10)), ((60, 40), (6, 4))]
+        {
+            let image = decode_image_covering(&halves(from.0, from.1), to.0, to.1).unwrap();
+            assert_eq!((image.width, image.height), to, "{from:?}");
+            let row = &image.pixels.as_chunks::<4>().0[..to.0 as usize];
+            assert!(image.pixels.iter().skip(3).step_by(4).all(|&alpha| alpha == 255), "{from:?} covers all of it");
+            let (left, right) = (row[1], row[row.len() - 2]);
+            assert!(left[0] > 200 && left[2] < 50 && right[2] > 200 && right[0] < 50, "{left:?} {right:?}");
+        }
+        // Too small for the box: its middle in the shape of the box.
+        let small = decode_image_covering(&halves(40, 20), 1000, 1000).unwrap();
+        assert_eq!((small.width, small.height), (20, 20));
+        assert!(decode_image_covering(b"not an image", 10, 10).is_none());
+        let clear = [[200, 0, 0, 200], [0; 4], [0; 4], [200, 0, 0, 200]].concat();
+        let mixed = decode_image_covering(&encode_png(&image(2, 2, &clear)).unwrap(), 1, 1).unwrap();
+        assert!((98..=102).contains(&mixed.pixels[0]) && mixed.pixels[0] == mixed.pixels[3], "{:?}", mixed.pixels);
+        // The frame of this GIF is one pixel of a picture of 4 by 3.
+        let mut gif = b"GIF89a\x04\x00\x03\x00\x80\x00\x00\xff\x00\x00\x00\x00\x00,\x02\x00\x01\x00".to_vec();
+        gif.extend(b"\x01\x00\x01\x00\x00\x02\x02D\x01\x00;");
+        let whole = decode_image_covering(&gif, 400, 300).expect("a GIF");
+        assert_eq!((whole.width, whole.height, whole.pixels[(4 + 2) * 4]), (4, 3, 255));
+        let missing = load_image_covering(Path::new(r"C:\no\such\file.png"), 16, 16).unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
+    }
+
+    /// A photo of 16 by 8 pixels whose left half is black and whose right half is white, and its `orientation`.
+    fn photo(orientation: u8) -> Vec<u8> {
+        let mut photo = b"\xff\xd8\xff\xe1\0\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+        photo.extend([orientation, 0, 0, 0, 0, 0, 0]);
+        photo.extend(b"\xff\xdb\0\x43\0");
+        photo.extend([16; 64]);
+        photo.extend(b"\xff\xc0\0\x0b\x08\0\x08\0\x10\x01\x01\x11\0");
+        photo.extend(b"\xff\xc4\0\x15\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\x08");
+        photo.extend(b"\xff\xc4\0\x14\x10\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        photo.extend(b"\xff\xda\0\x08\x01\x01\0\0\x3f\0\x1f\x98\x07\xff\xd9");
+        photo
+    }
+
+    #[test]
+    fn a_photo_covers_its_box_the_right_way_up() {
+        for (orientation, size, is_black_first) in
+            [(1, (16, 8), true), (3, (16, 8), false), (6, (8, 16), true), (8, (8, 16), false)]
+        {
+            let image = decode_image_covering(&photo(orientation), size.0, size.1).expect("a photo");
+            assert_eq!((image.width, image.height), size, "orientation {orientation}");
+            let (first, last) = (image.pixels[0], image.pixels[image.pixels.len() - 4]);
+            assert_eq!((first < 9, last < 9), (is_black_first, !is_black_first), "{orientation}: {first}, {last}");
+            let small = decode_image_covering(&photo(orientation), size.0 / 4, size.1 / 4).expect("a photo");
+            assert_eq!((small.width, small.height), (size.0 / 4, size.1 / 4));
+            assert!((small.pixels[0] < 60) == is_black_first, "{:?}", small.pixels);
+        }
+    }
+
+    #[test]
+    fn a_picture_is_turned_and_mirrored_as_its_number_says() {
+        let pixels: Vec<u8> = (1..=6).flat_map(|n| [n; 4]).collect();
+        let turned = |orientation| {
+            let image = upright(image(3, 2, &pixels), orientation).unwrap();
+            assert_eq!((image.width, image.height), if orientation < 5 { (3, 2) } else { (2, 3) });
+            image.pixels.iter().step_by(4).copied().collect::<Vec<_>>()
+        };
+        assert_eq!([turned(1), turned(2)], [[1, 2, 3, 4, 5, 6], [3, 2, 1, 6, 5, 4]]);
+        assert_eq!([turned(3), turned(4)], [[6, 5, 4, 3, 2, 1], [4, 5, 6, 1, 2, 3]]);
+        assert_eq!([turned(5), turned(6)], [[1, 4, 2, 5, 3, 6], [4, 1, 5, 2, 6, 3]]);
+        assert_eq!([turned(7), turned(8)], [[6, 3, 5, 2, 4, 1], [3, 6, 2, 5, 1, 4]]);
+    }
+
     /// `png` with an ICC `profile`, written without compression.
     fn with_profile(png: &[u8], profile: &[u8]) -> Vec<u8> {
         let sum = profile.iter().fold((1u32, 0u32), |(a, b), &byte| {
@@ -361,6 +577,8 @@ mod tests {
         near(&with_profile(&png, &srgb()), &pixels);
         near(&with_profile(&png, &swapped), &[&pixels[4..8], &pixels[..4], &pixels[8..]].concat());
         near(&with_profile(&png, b"not a profile"), &pixels);
+        let covering = decode_image_covering(&with_profile(&png, &swapped), 1, 1).expect("the middle of it");
+        assert_eq!((covering.width, covering.height), (1, 1));
     }
 
     #[test]

@@ -37,7 +37,7 @@ fn rate(mode: &[u8]) -> Option<f32> {
     if flags & DOUBLED != 0 {
         down *= 2.;
     }
-    (dots > 0. && across * down > 0.).then(|| (dots / (across * down)) as f32)
+    (dots > 0. && across * down > 0.).then_some((dots / (across * down)) as f32)
 }
 
 /// The displays, by the extension RandR.

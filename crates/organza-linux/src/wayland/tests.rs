@@ -13,8 +13,9 @@ use std::time::Duration;
 use organza::WindowOptions;
 
 use self::user::{A, C, CONTROL, SHIFT, User, V, copy, paste, pixel, sway};
-use super::data::Copied;
+use super::data::Own;
 use super::*;
+use crate::copied::Copied;
 use crate::window::testing::{self, Stage, options};
 
 /// A page in a window at the corner of the desktop.
@@ -46,10 +47,12 @@ fn focused(user: &mut User) -> (Stage, Rc<Window>) {
     (stage, window)
 }
 
+const TEXT: &str = "text/plain;charset=utf-8";
+
 /// What another program pastes while the window goes on.
-fn pasted(stage: &mut Stage) -> String {
+fn pasted(stage: &mut Stage, form: &str) -> String {
     let path = std::env::temp_dir().join(format!("organza-paste-{}", std::process::id()));
-    let mut child = paste(fs::File::create(&path).unwrap());
+    let mut child = paste(fs::File::create(&path).unwrap(), form);
     stage.run_until("a paste", |_| child.try_wait().unwrap().is_some());
     fs::read_to_string(path).unwrap()
 }
@@ -111,17 +114,34 @@ fn keys_type_in_every_layout_and_shortcuts_copy_and_paste() {
     stage.run_until("three letters", |stage| stage.typed() == "aC\u{441}");
     user.press(&[CONTROL], A, 1);
     user.press(&[CONTROL], C, 1);
-    stage.run_until("a copy", |_| window.state.borrow().data.copied.is_some());
-    assert_eq!(pasted(&mut stage), "aC\u{441}");
+    stage.run_until("a copy", |_| window.state.borrow().data.own.is_some());
+    assert_eq!(pasted(&mut stage, TEXT), "aC\u{441}");
     let long: String = (0..30_000).map(|number| format!("{number}\u{44f} ")).collect();
-    copy(&long);
-    stage.run_until("the text of another program", |_| window.state.borrow().data.copied.is_none());
+    copy(&long, TEXT);
+    stage.run_until("the text of another program", |_| window.state.borrow().data.own.is_none());
     user.press(&[CONTROL], V, 0);
     stage.run_until("a long text", |stage| stage.typed() == long);
     user.press(&[CONTROL], A, 0);
     user.press(&[CONTROL], C, 0);
-    stage.run_until("another copy", |_| window.state.borrow().data.copied.is_some());
-    assert!(pasted(&mut stage) == long);
+    stage.run_until("another copy", |_| window.state.borrow().data.own.is_some());
+    assert!(pasted(&mut stage, TEXT) == long);
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn files_are_copied_and_pasted() {
+    const LIST: &str = "text/uri-list";
+    let mut user = User::new();
+    let (mut stage, window) = focused(&mut user);
+    user.press(&[], A, 0);
+    stage.run_until("a letter", |stage| stage.typed() == "a");
+    let files = ["/tmp/a b.txt", "/tmp/Ё"].map(PathBuf::from);
+    stage.ui().copy_files(&files);
+    assert_eq!(pasted(&mut stage, LIST), "file:///tmp/a%20b.txt\r\nfile:///tmp/%D0%81\r\n");
+    assert_eq!(stage.ui().copied_files(), files);
+    copy("file:///tmp/other%20file\r\n", LIST);
+    stage.run_until("the files of another program", |_| window.state.borrow().data.own.is_none());
+    assert_eq!(stage.ui().copied_files(), [PathBuf::from("/tmp/other file")]);
 }
 
 #[test]
@@ -240,8 +260,8 @@ fn files_are_dropped_on_the_page() {
             let pressed = Arg::Uint(state.seat.as_ref().unwrap().pressed());
             let args = [Arg::Object(&source), Arg::Object(&state.surface), Arg::None, pressed];
             device.send(p::data_device::START_DRAG, &args);
-            let text = "file:///tmp/a%20file\r\nfile:///tmp/other\r\n".into();
-            state.data.copied = Some(Copied { source, text });
+            let copied = Copied::Files(["/tmp/a file", "/tmp/other"].map(PathBuf::from).as_slice().into());
+            state.data.own = Some(Own { source, copied });
         }
         from.run_for(Duration::from_millis(50));
         for step in 0..=10 {

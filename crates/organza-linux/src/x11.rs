@@ -114,6 +114,7 @@ atoms! {
     text = "TEXT",
     plain = "text/plain;charset=utf-8",
     uri_list = "text/uri-list",
+    gnome_files = "x-special/gnome-copied-files",
     targets = "TARGETS",
     incr = "INCR",
     clipboard = "CLIPBOARD",

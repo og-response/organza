@@ -13,7 +13,7 @@ use std::rc::Weak;
 
 use crate::sys::com::Object;
 use crate::sys::win32::*;
-use crate::sys::{Com, HResult};
+use crate::sys::{Com, HResult, Handle};
 use crate::window::Window;
 
 /// The window that files are dragged onto.
@@ -121,18 +121,29 @@ fn files_in(data: &IDataObject) -> Vec<PathBuf> {
         if data.GetData(&format, &mut medium).0 != 0 {
             return Vec::new();
         }
-        let count = DragQueryFileW(medium.handle, u32::MAX, ptr::null_mut(), 0);
-        let files = (0..count).map(|index| {
-            let length = DragQueryFileW(medium.handle, index, ptr::null_mut(), 0);
-            // The path comes with a zero at its end.
-            let mut path = vec![0; length as usize + 1];
-            let length = DragQueryFileW(medium.handle, index, path.as_mut_ptr(), length + 1);
-            PathBuf::from(OsString::from_wide(&path[..length as usize]))
-        });
-        let files = files.collect();
+        let files = listed(medium.handle);
         ReleaseStgMedium(&mut medium);
         files
     }
+}
+
+/// The files of a list of the format `CF_HDROP`.
+///
+/// # Safety
+///
+/// `list` is one, and nobody frees it meanwhile.
+pub(crate) unsafe fn listed(list: Handle) -> Vec<PathBuf> {
+    // SAFETY: the caller says so, and each path has the room that the call asked for.
+    let query = |index, path, length| unsafe { DragQueryFileW(list, index, path, length) };
+    let count = query(u32::MAX, ptr::null_mut(), 0);
+    let files = (0..count).map(|index| {
+        let length = query(index, ptr::null_mut(), 0);
+        // The path comes with a zero at its end.
+        let mut path = vec![0; length as usize + 1];
+        let length = query(index, path.as_mut_ptr(), length + 1);
+        PathBuf::from(OsString::from_wide(&path[..length as usize]))
+    });
+    files.collect()
 }
 
 /// Files of the folder `folder`, as Explorer gives them when the user drags them.

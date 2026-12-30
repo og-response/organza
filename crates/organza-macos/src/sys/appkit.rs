@@ -374,6 +374,10 @@ messages! {
         call set_content_view(view: Option<&NSView>) = "setContentView:";
         /// What is drawn where the content leaves the window free.
         call set_background_color(color: Option<&NSColor>) = "setBackgroundColor:";
+        /// How much of the window is seen, from 0 to 1.
+        call set_alpha(alpha: CGFloat) = "setAlphaValue:";
+        /// Whether the pointer goes to what is behind the window.
+        call set_ignores_pointer(ignores: bool) = "setIgnoresMouseEvents:";
         /// Whether some part of the window is on the screen.
         call occlusion_state() -> NSWindowOcclusionState = "occlusionState";
         /// Gives the keys to `responder`. Answers whether it took them.
@@ -417,6 +421,8 @@ messages! {
         main_class_call save_panel() -> Retained<NSSavePanel> = "savePanel";
         /// The words above the files. A panel that belongs to a window has no title bar.
         call set_message(message: &NSString) = "setMessage:";
+        /// The word on the button that chooses.
+        call set_button(word: &NSString) = "setPrompt:";
         /// The folder that the panel shows first.
         call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
         call set_name(name: &NSString) = "setNameFieldStringValue:";

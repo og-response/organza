@@ -304,6 +304,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_input_selection(&mut self, id: NodeId, range: Range<usize>)` Selects the bytes `range` of the input `id`, with the caret at its end.
 - `.set_clipboard(&mut self, clipboard: Box<dyn Clipboard>)` Replaces the clipboard that copy, cut and paste use.
 - `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
+- `.copy_files(&mut self, files: &[PathBuf])` Puts `files` on the clipboard that copy, cut and paste use, so that they can be pasted in another program such as the Finder, the Explorer or the file manager of a Linux desktop.
+- `.copied_files(&mut self) -> Vec<PathBuf>` The files on the clipboard, copied here or in another program.
 - `.edit(&mut self, command: EditCommand) -> bool` Applies `command` to the focused input.
 - `.can_undo(&self, id: NodeId) -> bool` Whether the input `id` has a step to undo.
 - `.can_redo(&self, id: NodeId) -> bool` Whether the input `id` has an undone step to make again.
@@ -367,10 +369,12 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.toggle_maximize_window(&mut self)` Maximizes the window, or gives it its size back when it is maximized.
 - `.close_window(&mut self)` Closes the window, as the system's close button does: `crate::App::closing` runs first.
 - `.window_maximized(&self) -> bool` Whether the window is maximized.
+- `.window_buttons(&self) -> Option<Rect>` Where the system shows its own window buttons over the page, which leaves that place free: see `crate::WindowOptions::window_buttons`.
 - `.set_zoom(&mut self, zoom: f32)` Draws the whole page `zoom` times as large, on top of the display's scale: 1 is the normal size.
 - `.zoom(&self) -> f32` The zoom the app asked for with `Ui::set_zoom`.
 - `.take_window_commands(&mut self) -> Vec<WindowCommand>` What the page asked of the window since the last call, in order.
 - `.set_window_maximized(&mut self, maximized: bool)` Tells the page whether its window is maximized.
+- `.set_window_buttons(&mut self, buttons: Option<Rect>)` Tells the page where the system's window buttons are over it, without the zoom.
 - `.set_window(&mut self, size: Size, scale: f32)` Tells the page the size of its window and the device pixels per pixel of `size`, both without the zoom, and applies the zoom asked for.
 - `.window_to_page(&self, p: Point) -> Point` The place on the page of the point `p` of the window, which is given without the zoom.
 - `.page_to_window(&self, r: Rect) -> Rect` Where the rectangle `r` of the page is in the window, without the zoom.
@@ -793,6 +797,7 @@ How a window is made. Has `Default`.
 - `.activate: bool` Whether the window takes the keyboard and brings the app forward.
 - `.menus: Vec<Menu>` The app's own menus, shown between Edit and Window on macOS.
 - `.decorations: bool` Whether the system draws its title bar and borders around the page.
+- `.window_buttons: Option<(f64, f64)>` Keeps the system's close, minimize and zoom buttons over the page of a window without `decorations`, with the upper left corner of the first one here, in points from that of the window.
 - `.min_size: Option<(f64, f64)>` The least width and height the user can give the window, in points.
 - `.icon: Option<WindowIcon>` The icon of the window in its title bar and the taskbar, on Windows and X11.
 - `.maximized: bool` Whether the window opens maximized.
@@ -842,10 +847,12 @@ Files from the system. Has `Default`.
 
 ### trait Clipboard
 
-The clipboard an input copies from and pastes to.
+The clipboard an input copies from and pastes to, and that an app puts files on.
 
 - `fn read(&mut self) -> Option<String>` The clipboard's text, or None when it holds none.
-- `fn write(&mut self, text: &str)` Replaces the clipboard's text with `text`.
+- `fn write(&mut self, text: &str)` Replaces what the clipboard holds with `text`.
+- `fn read_files(&mut self) -> Vec<PathBuf> { … }` The files the clipboard holds.
+- `fn write_files(&mut self, _files: &[PathBuf]) { … }` Replaces what the clipboard holds with `files`.
 
 ### EditCommand
 
@@ -879,6 +886,7 @@ A dialog of the system that chooses files.
 
 - `.kind: FileDialogKind` What it chooses.
 - `.title: Option<String>` The title.
+- `.button: Option<String>` The word on the button that chooses.
 - `.folder: Option<PathBuf>` The folder it starts in.
 - `.name: String` The name a file to write starts with.
 - `.filters: Vec<FileFilter>` The types of files that the user can choose between.
@@ -887,6 +895,7 @@ A dialog of the system that chooses files.
 - `FileDialog::folder() -> FileDialog` Chooses a folder.
 - `FileDialog::save(name: impl Into<String>) -> FileDialog` Chooses where to write a file, which is called `name` until the user calls it something else.
 - `.title(title: impl Into<String>) -> FileDialog` Sets the title.
+- `.button(word: impl Into<String>) -> FileDialog` Sets the word on the button that chooses, such as "Move".
 - `.start_in(folder: impl Into<PathBuf>) -> FileDialog` Starts in `folder`.
 - `.filter(name: impl Into<String>, extensions: &[&str]) -> FileDialog` Adds a type of files: its name for the user, and the extensions of its files, with or without the dot.
 
@@ -1500,6 +1509,7 @@ An item of a `Tree`, with the items under it. Has `Default`.
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the main thread with the window's Ui, and wakes the window so the change is drawn.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
 

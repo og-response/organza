@@ -15,6 +15,12 @@ pub const PIXELS_PRGBA: Guid = Guid::new(0x3cc4a650_a527_4d37_a916_3142c7ebedba)
 pub const PIXELS_BGRA: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc90f);
 /// Four bytes a pixel: blue, green, red and alpha, the colours multiplied by the alpha.
 pub const PIXELS_PBGRA: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc910);
+/// Three bytes a pixel: blue, green and red.
+pub const PIXELS_BGR: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc90c);
+/// One byte a pixel, from black to white.
+pub const PIXELS_GREY: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc908);
+/// Four bytes a pixel: the inks of a printer.
+pub const PIXELS_CMYK: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc91c);
 /// A PNG file.
 pub const CONTAINER_PNG: Guid = Guid::new(0x1b7cfaf4_713f_473c_bbcd_6137425faeaf);
 
@@ -127,10 +133,39 @@ interface! {
     }
 }
 
+/// `VT_UI2`: a value is a number of two bytes.
+pub const TWO_BYTES: u16 = 18;
+
+/// `PROPVARIANT`: a value of one of many kinds.
+#[repr(C)]
+#[derive(Default)]
+pub struct PropVariant {
+    /// What it is.
+    pub kind: u16,
+    pub reserved: [u16; 3],
+    /// It, or where it is.
+    pub value: [usize; 2],
+}
+
+late_functions! { "ole32.dll":
+    /// Frees what a value owns.
+    fn PropVariantClear(value: *mut PropVariant) -> HResult;
+}
+
+interface! {
+    /// What a file says of a picture beside its pixels.
+    IWICMetadataQueryReader, IWICMetadataQueryReaderVtable: IUnknown, 0x30989668_e1c9_4597_b395_458eedb808df {
+        fn GetContainerFormat(format: *mut Guid) -> HResult;
+        fn GetLocation(size: u32, place: *mut u16, actual: *mut u32) -> HResult;
+        fn GetMetadataByName(name: *const u16, value: *mut PropVariant) -> HResult;
+        fn GetEnumerator(names: *mut *mut c_void) -> HResult;
+    }
+}
+
 interface! {
     /// One picture of a file.
     IWICBitmapFrameDecode, IWICBitmapFrameDecodeVtable: IWICBitmapSource, 0x3b16811b_6a43_4ec9_a813_3d930c13b940 {
-        fn GetMetadataQueryReader(reader: *mut *mut c_void) -> HResult;
+        fn GetMetadataQueryReader(reader: *mut *mut IWICMetadataQueryReader) -> HResult;
         fn GetColorContexts(count: u32, contexts: *const *mut IWICColorContext, actual: *mut u32) -> HResult;
         fn GetThumbnail(thumbnail: *mut *mut IWICBitmapSource) -> HResult;
     }

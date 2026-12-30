@@ -30,6 +30,11 @@ pub struct WindowOptions {
     /// [`Ui::toggle_maximize_window`] and [`Ui::close_window`]. The window is
     /// then resized by its edges and corners, from inside the page.
     pub decorations: bool,
+    /// Keeps the system's close, minimize and zoom buttons over the page of a
+    /// window without `decorations`, with the upper left corner of the first one
+    /// here, in points from that of the window. The page leaves the room that
+    /// [`Ui::window_buttons`] says. None hides them. Only macOS has such buttons.
+    pub window_buttons: Option<(f64, f64)>,
     /// The least width and height the user can give the window, in points.
     pub min_size: Option<(f64, f64)>,
     /// The icon of the window in its title bar and the taskbar, on Windows and X11.
@@ -87,6 +92,7 @@ impl Default for WindowOptions {
             activate: true,
             menus: Vec::new(),
             decorations: true,
+            window_buttons: None,
             min_size: None,
             icon: None,
             maximized: false,

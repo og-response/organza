@@ -43,6 +43,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   eighth to spare when it is big, and its second encode buffer is freed while other things animate.
 - `organza-desktop` windows with their own title bar: `WindowOptions::decorations`, `min_size`, `icon` and `maximized`,
   `El::window_drag`, `Ui::minimize_window`, `Ui::toggle_maximize_window`, `Ui::close_window` and `Ui::window_maximized`.
+- `WindowOptions::window_buttons`: a window without decorations keeps the close, minimize and zoom buttons of macOS over
+  its page, at a place of the app's choice, and `Ui::window_buttons` says where they are.
 - `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
 - `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
@@ -136,8 +138,9 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::min_size` works on macOS too.
 - New crate `organza-files`: a folder read into a compact sorted list, with other orders, a search by name and a watch
   for changes.
-- `load_image_covering` and `decode_image_covering` in `organza-macos`: an image decoded to fill a box, without what the
-  box would cut off.
+- `load_image_covering` in `organza-desktop`: an image file decoded to fill a box, without what the box would cut off,
+  and the way up that its file says. On Linux gdk-pixbuf decodes it. `organza-macos` and `organza-windows` have
+  `decode_image_covering` too.
 - `Key` names the function keys, `f1` to `f12`: in `App::key`, `on_key`, key bindings and menus, on every platform.
 - `El::disabled` and `Ui::set_disabled`: a node and all it holds is off for the pointer, the keyboard and a screen
   reader, and on again.
@@ -146,11 +149,18 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.
 - `Ui::set_access` asks for a frame only when it changes something.
 - `Listing::places_in` in `organza-files`: where each entry of a listing is in a newer one, to keep a selection.
-- `copy`, `rename`, `relocate` and `trash` in `organza-files`, on macOS: files and folders are copied with all that
-  belongs to them, moved between disks and put in the Trash, and nothing is ever written over. `Moved` says whether
-  the original is gone, and `clear_unfinished` removes the copies of a program that was killed.
-- `choose_folder` in `organza-macos`: the system's panel in which the user chooses a folder.
-- `SystemClipboard::files` and `SystemClipboard::set_files`: files that are copied and pasted, also with the Finder.
+- `copy`, `rename`, `relocate` and `trash` in `organza-files`, on macOS, Windows and Linux: files and folders are copied
+  with all that belongs to them, moved between disks and put in the Trash or the Recycle Bin, and nothing is ever
+  written over. `Moved` says whether the original is gone, and `clear_unfinished` removes the copies of a program that
+  was killed.
+- `disks`, `user_folder`, `real_path` and `open` in `organza-files`: the disks of the computer, the user's own folders
+  such as Downloads, a path without links, and a file given to the program that opens it.
+- `Watch` in `organza-files` is told of a change by the system on Windows and Linux too. It looks once a second only
+  where the system says nothing, as for a folder of the network.
+- `FileId` in `organza-files`: the number that a disk gives a file, to know it again under another name.
+- `Ui::copy_files` and `Ui::copied_files`: files that are copied and pasted, also with the Finder, the Explorer and the
+  file managers of Linux. `Clipboard` has `read_files` and `write_files` for it, which do nothing unless a clipboard of
+  your own has them.
 - `organza-markdown` reads Markdown itself, without the crate `pulldown-cmark`, so the libraries for macOS depend on no
   other crate. It gives the same blocks but for a few rare texts, such as `[a]\[b]` or a task whose text is a heading,
   which are listed with their reasons in `record_tests.rs`. No text takes a time that grows faster than its length.
@@ -171,7 +181,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   of an input are, which one is at a place, how its text wraps, where its caret can stand, and what its box shows.
   `Rect::union` is the smallest box around two.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
-  `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
+  `FileDialog`, with a title and a word on the button of your own. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
 - New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,
   HarfBuzz, FreeType, fontconfig and D-Bus. `organza-desktop` is this crate on Linux, so an app changes nothing. It no
   longer brings `wgpu`, `winit`, `cosmic-text`, `arboard` and what they need. What an app sees there:

@@ -154,7 +154,7 @@ fn holds(from: &Path, folder: &Path) -> io::Result<bool> {
 
 /// Whether `to` is only another way to write the name that `from` has, on a
 /// disk that takes "a" and "A" for one name.
-fn is_same_name(from: &Path, to: &Path) -> io::Result<bool> {
+pub(crate) fn is_same_name(from: &Path, to: &Path) -> io::Result<bool> {
     if system::id(from, false)? != system::id(to, false)? {
         return Ok(false);
     }

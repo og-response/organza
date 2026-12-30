@@ -611,7 +611,7 @@ fn change(ui: &mut Ui, next: &mut impl FnMut(u32) -> u32) {
 /// The row `n` of a list. Most rows are layers of their own.
 fn list_row(n: u32, next: &mut impl FnMut(u32) -> u32) -> El {
     let row = div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.);
-    let row = if n % 3 == 0 { row.child(text(format!("Row {n}"))) } else { row };
+    let row = if n.is_multiple_of(3) { row.child(text(format!("Row {n}"))) } else { row };
     if next(4) > 0 { row.layer() } else { row }
 }
 

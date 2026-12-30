@@ -89,6 +89,14 @@ impl Clipboard for SystemClipboard {
         self.pasteboard.clear();
         self.pasteboard.set_string(&NSString::from_text(text), pasteboard_text());
     }
+
+    fn read_files(&mut self) -> Vec<PathBuf> {
+        self.files()
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) {
+        self.set_files(files);
+    }
 }
 
 impl Drop for SystemClipboard {
@@ -118,8 +126,11 @@ mod tests {
         let mut clipboard = SystemClipboard::private();
         assert!(clipboard.files().is_empty());
         let files = ["/tmp/a b.txt", "/tmp/50% of it?.txt", "/tmp/Ёлка/\u{1f384}"].map(PathBuf::from);
-        clipboard.set_files(&files);
-        assert_eq!(clipboard.files(), files);
+        for write in [|clipboard: &mut SystemClipboard, files| clipboard.set_files(files), Clipboard::write_files] {
+            clipboard.write("");
+            write(&mut clipboard, &files);
+            assert_eq!((clipboard.files(), clipboard.read_files()), (files.to_vec(), files.to_vec()));
+        }
         clipboard.write("text");
         assert!(clipboard.files().is_empty());
     }

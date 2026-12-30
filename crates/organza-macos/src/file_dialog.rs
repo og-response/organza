@@ -74,6 +74,9 @@ fn panel(mtm: MainThreadMarker, dialog: &FileDialog) -> Panel {
     if let Some(title) = &dialog.title {
         shared.set_message(&NSString::from_text(title));
     }
+    if let Some(word) = &dialog.button {
+        shared.set_button(&NSString::from_text(word));
+    }
     if !dialog.name.is_empty() {
         shared.set_name(&NSString::from_text(&dialog.name));
     }

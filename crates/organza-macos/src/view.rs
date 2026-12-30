@@ -36,7 +36,7 @@ use crate::sys::quartz::{CADisplayLink, CAMetalLayer};
 use crate::sys::runtime::ObjectType;
 use crate::sys::subclass::Subclass;
 use crate::sys::{MainThreadMarker, Object, Retained, Sel, messages, selector, subclass};
-use crate::{App, FrameInfo};
+use crate::{App, FrameInfo, window_buttons};
 
 /// How long a window rests, or is hidden, before it gives memory back. Long
 /// enough that a pause in typing or a switch between windows costs nothing.
@@ -132,6 +132,8 @@ pub(crate) struct ViewState {
     pressed: RefCell<Option<Retained<NSEvent>>>,
     /// Set for a window in a program that goes on without it.
     guest: RefCell<Option<Guest>>,
+    /// Where the system's window buttons go over the page.
+    buttons: Cell<Option<CGPoint>>,
 }
 
 /// What a window keeps in a program that is not Organza's: see [`crate::open`].
@@ -488,6 +490,15 @@ subclass! {
         self.set_visible(visible);
     }
 
+    /// The system laid out its title bar, with the buttons at their usual place.
+    override "windowDidResize:" fn window_did_resize(&self, _notification: &NSNotification) {
+        self.place_window_buttons();
+    }
+
+    override "windowDidExitFullScreen:" fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
+        self.place_window_buttons();
+    }
+
     /// The keyboard went to another window, and the release of the modifier keys with it.
     override "windowDidResignKey:" fn window_did_resign_key(&self, _notification: &NSNotification) {
         self.act(|ui| ui.set_modifiers(KeyModifiers::default()));
@@ -710,6 +721,18 @@ impl OrganzaView {
         }
         WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
         ENDED.set(false);
+    }
+
+    /// Has the system's window buttons over the page, the first one at `at`.
+    pub(crate) fn keep_window_buttons(&self, at: CGPoint) {
+        self.state().buttons.set(Some(at));
+    }
+
+    /// Puts the system's window buttons where the app wants them, and tells the page.
+    pub(crate) fn place_window_buttons(&self) {
+        let (Some(at), Some(window)) = (self.state().buttons.get(), self.window()) else { return };
+        let place = window_buttons::place(&window, at);
+        self.with_state(|st| st.ui.set_window_buttons(place));
     }
 
     /// Makes the view that of a window in a program that goes on without it.
