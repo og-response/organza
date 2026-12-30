@@ -8,6 +8,7 @@ use organza::{Canvas, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, t
 
 use crate::callback::Callback;
 use crate::select::chevron;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -125,7 +126,9 @@ impl Theme {
         open.shown_by(&state);
         let state = Local::of(&state);
         let pressed = state.clone();
-        self.section(&section, title, content, open.get(), move |ui| pressed.get().press(ui)).local(&state)
+        self.section(&section, title, content, open.get(), move |ui| pressed.get().press(ui))
+            .local(&state)
+            .disabled_opacity(DISABLED)
     }
 
     /// An accordion: sections under each other, of which at most one is open.
@@ -156,7 +159,7 @@ impl Theme {
             .border_b(1.)
             .border_color(self.border)
         });
-        div().local(&shared).flex_col().min_w_0().children(rows)
+        div().local(&shared).flex_col().min_w_0().disabled_opacity(DISABLED).children(rows)
     }
 
     fn section(

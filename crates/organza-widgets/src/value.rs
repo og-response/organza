@@ -13,7 +13,7 @@ pub(crate) trait Show<T> {
     fn show(&self, ui: &mut Ui, value: T);
 }
 
-/// The value of a checkbox, a switch, a slider or a select, which the app reads and sets from outside the widget.
+/// The value of a widget, such as a checkbox, a slider or a select, which the app reads and sets from outside it.
 ///
 /// These widgets take a plain value or a `Value`. With a plain one, only the user changes the widget. With a
 /// `Value` the app can too, for a reset button say. Clones are the same value. It belongs to one widget at a time:
@@ -33,9 +33,9 @@ pub(crate) trait Show<T> {
 pub struct Value<T>(Rc<Held<T>>);
 
 struct Held<T> {
-    now: Cell<T>,
+    now: RefCell<T>,
     /// The value that the widget was last described with.
-    described: Cell<T>,
+    described: RefCell<T>,
     /// Whether the app changed its state when it heard of the user's change. What the view draws next is its answer.
     heard: Cell<bool>,
     /// Whether a widget made it, from a plain value. One that the app made belongs to one widget and not to a place.
@@ -46,7 +46,7 @@ struct Held<T> {
     shown_by: RefCell<Option<Weak<dyn Show<T>>>>,
 }
 
-impl<T: Copy + PartialEq + 'static> Value<T> {
+impl<T: Clone + PartialEq + 'static> Value<T> {
     /// A value that starts at `initial`.
     pub fn new(initial: T) -> Value<T> {
         Value::made(initial, false)
@@ -54,8 +54,8 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
 
     fn made(initial: T, plain: bool) -> Value<T> {
         Value(Rc::new(Held {
-            now: Cell::new(initial),
-            described: Cell::new(initial),
+            now: RefCell::new(initial.clone()),
+            described: RefCell::new(initial),
             heard: Cell::new(false),
             plain,
             clean: Cell::new(|v| v),
@@ -65,7 +65,7 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
 
     /// The value now, also after the user changed it.
     pub fn get(&self) -> T {
-        self.0.now.get()
+        self.0.now.borrow().clone()
     }
 
     /// Changes the value and shows it in the widget. It does not call the widget's `on_change`, which tells of
@@ -73,7 +73,7 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
     /// showing the value it was made with.
     pub fn set(&self, ui: &mut Ui, value: T) {
         let value = (self.0.clean.get())(value);
-        if !self.put(value) {
+        if !self.put(value.clone()) {
             return;
         }
         let widget = self.0.shown_by.borrow().as_ref().and_then(Weak::upgrade);
@@ -84,19 +84,21 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
 
     /// Keeps `value` and shows it nowhere. Returns whether it is another one.
     pub(crate) fn put(&self, value: T) -> bool {
-        self.0.now.replace(value) != value
+        let other = *self.0.now.borrow() != value;
+        self.0.now.replace(value);
+        other
     }
 
     /// Makes what it holds, now and later, a value that `clean` gives.
     pub(crate) fn cleaned(self, clean: fn(T) -> T) -> Value<T> {
         self.0.clean.set(clean);
-        self.0.now.set(clean(self.0.now.get()));
+        self.0.now.replace(clean(self.get()));
         self
     }
 
     /// Shows the value in `widget`, just made with it, from now on.
     pub(crate) fn shown_by<W: Show<T> + 'static>(&self, widget: &Rc<W>) {
-        self.0.described.set(self.get());
+        self.0.described.replace(self.get());
         self.show_in(widget);
     }
 
@@ -122,9 +124,9 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
     /// things than the last one of what shows the value, so it is shown again.
     pub(crate) fn go_on<W: Show<T> + 'static>(&self, ui: &mut Ui, widget: &Rc<W>, next: &Value<T>, anew: bool) {
         self.show_in(widget);
-        let described = next.0.described.get();
-        let other = self.0.described.replace(described) != described;
-        let changed = (self.0.heard.take() || other) && self.put(described);
+        let described = next.0.described.borrow().clone();
+        let other = self.0.described.replace(described.clone()) != described;
+        let changed = (self.0.heard.take() || other) && self.put(described.clone());
         if changed || anew && self.get() != described {
             widget.show(ui, self.get());
         }
@@ -164,7 +166,7 @@ impl<T> Clone for Value<T> {
     }
 }
 
-impl<T: Copy + PartialEq + 'static> From<T> for Value<T> {
+impl<T: Clone + PartialEq + 'static> From<T> for Value<T> {
     fn from(initial: T) -> Value<T> {
         Value::made(initial, true)
     }
@@ -176,9 +178,45 @@ impl<T> From<&Value<T>> for Value<T> {
     }
 }
 
-impl<T: Copy + std::fmt::Debug> std::fmt::Debug for Value<T> {
+impl From<&str> for Value<String> {
+    fn from(initial: &str) -> Value<String> {
+        Value::from(initial.to_string())
+    }
+}
+
+impl From<Option<&str>> for Value<Option<String>> {
+    fn from(initial: Option<&str>) -> Value<Option<String>> {
+        Value::from(initial.map(str::to_string))
+    }
+}
+
+impl From<&Option<String>> for Value<Option<String>> {
+    fn from(initial: &Option<String>) -> Value<Option<String>> {
+        Value::from(initial.clone())
+    }
+}
+
+impl From<&String> for Value<String> {
+    fn from(initial: &String) -> Value<String> {
+        Value::from(initial.clone())
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> From<&[T]> for Value<Vec<T>> {
+    fn from(initial: &[T]) -> Value<Vec<T>> {
+        Value::from(initial.to_vec())
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> From<&Vec<T>> for Value<Vec<T>> {
+    fn from(initial: &Vec<T>) -> Value<Vec<T>> {
+        Value::from(initial.clone())
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Value<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Value").field(&self.0.now.get()).finish()
+        f.debug_tuple("Value").field(&self.0.now.borrow()).finish()
     }
 }
 

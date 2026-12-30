@@ -10,6 +10,7 @@ use organza::{
 };
 
 use crate::callback::Callback;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -585,6 +586,7 @@ impl Theme {
             .w(PANEL)
             .flex_col()
             .gap(12.)
+            .disabled_opacity(DISABLED)
             .child(area)
             .child(hue)
             .children(opacity)
@@ -642,7 +644,9 @@ impl Theme {
             .border(1.)
             .border_color(self.border)
             .hover_border_color(self.muted)
+            .invalid_border_color(self.danger)
             .focus_ring(self.focus, 2., 0.)
+            .disabled_opacity(DISABLED)
             .child(sample)
             .child(label)
             .on_click(move |ui, field| press.get().open(ui, field))

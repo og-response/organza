@@ -19,6 +19,7 @@ use super::buffer::{Buffer, CodePlace, Habits, Kind, Selection, column_at};
 use super::highlight::{CodeColors, Part, Syntax};
 use crate::Theme;
 use crate::callback::Callback;
+use crate::theme::DISABLED;
 use crate::value::Given;
 
 /// The space at the left of the code, and on both sides of the line numbers.
@@ -212,6 +213,8 @@ impl CodeEditor {
             .bg(theme.surface)
             .border(1.)
             .border_color(theme.border)
+            .invalid_border_color(theme.danger)
+            .disabled_opacity(DISABLED)
             .rounded(theme.radius)
             .children(state.options.get().line_numbers.then(|| state.gutter(&shared)))
             .child(theme.thumbed(&state.view, view).flex_1().min_w_0().min_h_0())

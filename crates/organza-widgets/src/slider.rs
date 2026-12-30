@@ -7,6 +7,7 @@ use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, Lasting, Local, Role, Slot, Ui, div};
 
 use crate::callback::Callback;
+use crate::theme::DISABLED;
 use crate::value::Show;
 use crate::{Theme, Value};
 
@@ -107,6 +108,7 @@ impl Theme {
             .bg(self.surface)
             .border(2.)
             .border_color(self.accent)
+            .invalid_border_color(self.danger)
             .style(|s| s.margin.left = LengthPercentageAuto::Length(-KNOB / 2.))
             .style(|s| s.inset.left = LengthPercentageAuto::Percent(value));
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
@@ -123,6 +125,7 @@ impl Theme {
             .cursor(Cursor::Pointer)
             .rounded(self.radius)
             .focus_ring(self.focus, 2., 2.)
+            .disabled_opacity(DISABLED)
             .child(rail)
             .child(track)
             .on_drag(move |ui, id, e: DragEvent| {

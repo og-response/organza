@@ -387,7 +387,7 @@ put("components/index.html", {
   dye: "cobalt",
   main: `<div class="swathe dye dye-cobalt"><header class="head"><h1>Components</h1><p class="lead">Organza drew all of them, from the code on their pages. Widgets are methods of a <a href="theme.html">Theme</a> and return an element, so you can chain more on them.</p></header></div>
 ${kinds.map((kind, i) => `<section class="swathe sheet kind${i ? " sewn-on" : ""}"><h2>${kind}</h2>${quilt("../", QUILTS[kind])}</section>`).join("")}
-<div class="wide"><section class="kind missing"><h2>Not in Organza yet</h2><p class="measure">Time fields, breadcrumbs, a sidebar, charts and menus inside menus. You can build them from the elements above. To say which one you need first, <a href="${GITHUB}/issues">open an issue</a>.</p></section></div>`,
+<div class="wide"><section class="kind missing"><h2>Not in Organza yet</h2><p class="measure">Breadcrumbs, a sidebar, charts and menus inside menus. You can build them from the elements above. To say which one you need first, <a href="${GITHUB}/issues">open an issue</a>.</p></section></div>`,
 });
 
 // ---- News

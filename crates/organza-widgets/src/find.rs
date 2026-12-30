@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use organza::{Canvas, El, Key, Role, Slot, Ui, canvas, div, text};
+use organza::{Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
 use crate::rows::{self, Listed, Rows};
@@ -16,6 +16,8 @@ pub(crate) const ROW: f32 = 32.;
 pub(crate) const INSET: f32 = 4.;
 /// The side of the check mark.
 const MARK: f32 = 14.;
+/// The most rows in view of a list under a field.
+const MOST: f32 = 8.;
 
 /// A name to find, with what stands at its right.
 pub(crate) struct Name {
@@ -76,8 +78,8 @@ pub(crate) struct Found {
     names: Rc<[Name]>,
     hits: RefCell<Vec<usize>>,
     rows: Rows<Parts>,
-    /// The name with a check mark.
-    marked: Option<usize>,
+    /// The names with a check mark. None for a list that has no room for marks.
+    marked: Option<RefCell<Vec<usize>>>,
     /// What a screen reader says as the filled row changes: the focus stays in the field.
     said: Slot,
     take: Take,
@@ -120,7 +122,8 @@ impl Listed for Found {
             ui.set_text(key, &name.key);
         }
         if let Some(mark) = parts.mark.get() {
-            ui.set_opacity(mark, if self.marked == Some(hit) { 1. } else { 0. });
+            let marked = self.marked.as_ref().is_some_and(|marked| marked.borrow().contains(&hit));
+            ui.set_opacity(mark, if marked { 1. } else { 0. });
         }
     }
 
@@ -142,14 +145,25 @@ impl Found {
         take: impl Fn(&mut Ui, usize) + 'static,
     ) -> Rc<Found> {
         let marked = marked.filter(|&marked| marked < names.len());
+        Found::with_marks(theme, names, marked.map(|marked| vec![marked]), take)
+    }
+
+    /// The same with a check mark at each of `marked`, and the row of the first one filled.
+    pub fn with_marks(
+        theme: &Theme,
+        names: Rc<[Name]>,
+        marked: Option<Vec<usize>>,
+        take: impl Fn(&mut Ui, usize) + 'static,
+    ) -> Rc<Found> {
+        let at = marked.as_ref().and_then(|marked| marked.first()).map_or(0, |&at| at);
         let hits: Vec<usize> = (0..names.len()).collect();
-        let rows = Rows::new(theme, ROW, INSET, hits.len(), (!hits.is_empty()).then(|| marked.unwrap_or(0)));
+        let rows = Rows::new(theme, ROW, INSET, hits.len(), (!hits.is_empty()).then_some(at));
         Rc::new(Found {
             theme: theme.clone(),
             hits: RefCell::new(hits),
             names,
             rows,
-            marked,
+            marked: marked.map(RefCell::new),
             said: Slot::default(),
             take: Box::new(take),
         })
@@ -166,6 +180,54 @@ impl Found {
     /// How high the list is with all that it has found.
     pub fn height(&self) -> f32 {
         self.hits.borrow().len() as f32 * ROW + 2. * INSET
+    }
+
+    /// The height of the panel around the list under a field, with its border.
+    fn panel_height(&self) -> f32 {
+        self.height().min(MOST * ROW) + 2.
+    }
+
+    /// Opens the list under the box `root` of a field, as wide as that. The field keeps the focus: `back`
+    /// gives it that again after a press on the list. Returns the panel around it.
+    pub fn drop_under(self: &Rc<Self>, ui: &mut Ui, root: NodeId, back: impl Fn(&mut Ui) + 'static) -> NodeId {
+        let panel = div()
+            .flex_col()
+            .h(self.panel_height())
+            .bg(self.theme.surface)
+            .border(1.)
+            .border_color(self.theme.border)
+            .rounded(self.theme.radius)
+            .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
+            .on_press(move |ui, _, _| {
+                back(ui);
+                true
+            })
+            .child(self.el().flex_1().min_h_0());
+        let anchor = Anchor { node: root, gap: 4., align: AnchorAlign::Start, match_width: true };
+        ui.open_overlay(panel, Overlay { modal: false, on_dismiss: None, owner: Some(root), anchor: Some(anchor) })
+    }
+
+    /// Finds what fits `query`, in a list that [`Found::drop_under`] has opened in `panel`.
+    pub fn find_in(self: &Rc<Self>, ui: &mut Ui, panel: NodeId, query: &str) {
+        self.find(ui, query);
+        let height = self.panel_height();
+        ui.set_style(panel, |s| s.size.height = organza::style::Dimension::Length(height));
+    }
+
+    /// Has a check mark at each of `marked`, and fills the row of the name `at` when there is one.
+    pub fn mark(self: &Rc<Self>, ui: &mut Ui, marked: Vec<usize>, at: Option<usize>) {
+        if let Some(marks) = &self.marked {
+            marks.replace(marked);
+        }
+        let (count, row) = {
+            let hits = self.hits.borrow();
+            (hits.len(), at.and_then(|at| hits.iter().position(|&hit| hit == at)))
+        };
+        rows::reset(self, ui, count, row.or(self.rows.at()));
+        if row.is_some() {
+            rows::choose(self, ui, row);
+            self.say(ui);
+        }
     }
 
     /// Finds the names that fit `query` and fills the best one.

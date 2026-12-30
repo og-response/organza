@@ -8,6 +8,7 @@ use organza::style::Display;
 use organza::{AccessValue, Canvas, Color, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::callback::Callback;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -62,6 +63,7 @@ impl Theme {
             .rounded(4.)
             .border(1.)
             .border_color(if on { accent } else { edge })
+            .invalid_border_color(self.danger)
             .bg(if on { accent } else { surface })
             .child(check);
         let toggle = Toggle::new(self, value, show, on_change);
@@ -79,7 +81,7 @@ impl Theme {
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
             .on_click(move |ui, _| toggle.get().flip(ui));
-        row.focus_ring(self.focus, 2., 2.)
+        row.focus_ring(self.focus, 2., 2.).disabled_opacity(DISABLED)
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
@@ -135,6 +137,7 @@ impl Theme {
             .rounded_full()
             .bg(if on { on_fill } else { off_fill })
             .focus_ring(self.focus, 2., 0.)
+            .disabled_opacity(DISABLED)
             .child(puck_el)
             .on_click(move |ui, _| toggle.get().flip(ui))
     }

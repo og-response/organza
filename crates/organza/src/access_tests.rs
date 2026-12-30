@@ -746,3 +746,22 @@ fn a_password_is_a_password_field_without_its_text_whatever_the_app_says() {
     assert!(ui.access_set_text(ids[0], "other"), "a program that keeps passwords writes it");
     assert_eq!(ui.input_text(ids[0]), Some("other"));
 }
+
+#[test]
+fn a_field_without_help_of_its_own_has_that_of_the_box_around_it() {
+    let field = Slot::default();
+    let page = |field: El| div().child(div().access_label("Amount").access_help("At most 9").child(field));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., page(text_input("1").slot(&field)));
+    ui.prepare();
+    let listed = |ui: &Ui| ui.access_tree().into_iter().find(|n| Some(n.id) == field.get()).expect("listed");
+    assert_eq!((listed(&ui).label.as_str(), listed(&ui).help.as_str()), ("Amount", "At most 9"));
+    ui.set_access(field.get().unwrap(), |a| a.help = Some("Whole numbers".into()));
+    assert_eq!(listed(&ui).help, "Whole numbers");
+    let boxed = page(text_input("s3cret").password().slot(&field));
+    let ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., boxed);
+    let password = listed(&ui);
+    assert_eq!(
+        (password.role, password.label.as_str(), password.help.as_str()),
+        (Role::PasswordField, "Amount", "At most 9")
+    );
+}

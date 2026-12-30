@@ -42,6 +42,9 @@ pub struct Theme {
     pub text_size: f32,
 }
 
+/// The opacity of a widget that is disabled.
+pub(crate) const DISABLED: f32 = 0.5;
+
 impl Theme {
     /// A light theme: dark text on white.
     pub fn light() -> Theme {

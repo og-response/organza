@@ -16,7 +16,7 @@ released compiler and the sources of `ui` at v0.0.26.
 | Frames a second without a GPU | Organza | 64 to 120 against 12 to 90, but for one scene that needs only 32 |
 | Memory of a busy page | Organza | 19 to 77 % less on the machines of GitHub, 2 to 12 % on a Mac with an M5 Max |
 | Size of the program | Organza | 32 % smaller on macOS, 30 % on Windows and 2 % on Linux, where Blood's needs a library of 9.33 MB beside it |
-| Ready controls | Organza | 44 of the 65 kinds that we looked for, against 31 |
+| Ready controls | Organza | 47 of the 65 kinds that we looked for, against 31 |
 | Checking an app | Blood | 1.1 to 1.5 times sooner from nothing, 2 to 9 times after an edit |
 | Building an app for development | neither | after a changed text level on macOS and Linux, and Blood 1.5 times sooner on Windows |
 | Building a small program | Rust | 1.2 to 5.8 times sooner, but not after a comment on macOS and Linux |
@@ -185,7 +185,7 @@ What this shows and what not:
 | File dialogs | macOS and Windows | macOS, Windows and Linux |
 | Screen readers on Linux | no | yes |
 | Input methods under Wayland | no | yes |
-| Ready controls | 31 of the 65 kinds that we looked for | 44 of them. Only it has a table, a tree, a combobox, a number field, a calendar, a date picker, a colour picker, a split pane and a command palette |
+| Ready controls | 31 of the 65 kinds that we looked for | 47 of them. Only it has a table, a tree, a combobox, a number field, a calendar, a date picker, a colour picker, a time field, a one-time code field, a field with a label, a hint and an error, a split pane and a command palette |
 | Tests without a window | yes | yes, and pictures |
 | Animation | springs and curves | springs and curves |
 

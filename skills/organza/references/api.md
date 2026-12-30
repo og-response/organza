@@ -61,6 +61,7 @@ The core: nodes, styles, text, input. The same on every system.
 
 A description of a node and its children, mounted once with `Ui::append`.
 
+- `.access(&self) -> Option<&Access>` What was set on the element for a screen reader, if anything.
 - `.role(role: Role)` Sets the role of the node.
 - `.access_label(label: impl Into<String>)` Sets the label of the node, the name a screen reader says.
 - `.access_value(value: AccessValue)` Sets the value of the node.
@@ -203,6 +204,9 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.focusable()` Lets the node take the focus, by a press or with Tab.
 - `.tab_index(index: i16)` The place of the node in Tab order within its focus root: a lower index comes first, and nodes with the same index keep tree order.
 - `.disabled(disabled: bool)` Turns the node and its subtree off, or on again, as `Ui::set_disabled` does later: for a button that has nothing to do now.
+- `.disabled_opacity(opacity: f32)` The opacity shown while the node itself is `El::disabled`, and not only one above it.
+- `.invalid(invalid: bool)` Says that what is in the node is wrong, or right again, as `Ui::set_invalid` does later: for a field with a value that the app does not take.
+- `.invalid_border_color(c: Color)` The border colour shown while the node, or one above it, is `El::invalid`.
 - `.ignore_pointer()` Makes the node and its subtree invisible to the pointer.
 - `.selectable()` Lets the pointer select the text below the node, over all its texts in tree order: a drag selects, a double press selects a word and a triple press a paragraph.
 - `.selection_color(c: Color)` The fill behind the text that is selected in the node and in what is below it: in a `crate::text_input` or in an `El::selectable` region.
@@ -272,6 +276,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.key(&mut self, key: &Key) -> bool` Gives `key` to the focused node, then to its ancestors, until a handler returns true.
 - `.key_first(&mut self, key: &Key) -> bool` Gives a key press to the key handlers of the focused input and of the nodes around it, when the input has `El::keys_first` and composes no text.
 - `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
+- `.tab_index(&self, id: NodeId) -> Option<i16>` The place of the node in Tab order.
 - `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
 - `.glass_panels(&self) -> Vec<GlassPanel>` The glass nodes that are shown, from the back to the front: the window's back first, and a panel before the ones inside it.
 - `.add_icon(&mut self, icon: Icon) -> IconId` Adds an icon and returns its id.
@@ -378,6 +383,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
+- `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.
 - `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
 - `.text_width(&mut self, text: &str, style: &TextStyle) -> f32` The width of `text` on one line in `style`, in logical pixels, without a node for it.
 - `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
@@ -1472,6 +1478,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.avatar(&self, name: &str, picture: Option<ImageId>) -> El` A round picture of someone, or the first letters of `name` while there is no picture.
 - `.button(&self, label: &str) -> El` A button with `label`, centred when the button is wider than the label.
 - `.primary_button(&self, label: &str) -> El` A button in the accent colour, for the main action of a view.
+- `.danger_button(&self, label: &str) -> El` A button in the danger colour, for what cannot be taken back, such as Delete.
 - `.icon_button(&self, picture: IconId, name: &str) -> El` A square button with an icon and no words, as high as a button with a label.
 - `.calendar(&self, date: impl Into<Value<Option<Date>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Date)) -> El` A calendar that shows a month, with the day `date` chosen, or with none for `None`.
 - `.date_picker(&self, date: impl Into<Value<Option<Date>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Date)) -> El` A field that shows `date` and opens a calendar under it, where the user chooses another.
@@ -1481,15 +1488,19 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.divider(&self) -> El` A line of 1 px between two things.
 - `.code_editor(&self, lang: &str, code: impl Into<String>) -> CodeEditor` An editor for code in the language named `lang` as after a code fence, such as `rust`, `js` or `python`, with `code` in it.
 - `.code_colors(&self) -> CodeColors` The colours for code on this theme: those for a dark page when its surface is dark.
+- `.code_field(&self, pattern: &str, code: impl Into<Value<String>>, on_change: impl FnMut(&mut Ui, String)) -> El` A field for a one-time code, with a cell for each character of it.
 - `.color_panel(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A panel in which the user chooses a colour: an area for its saturation, from left to right, and its brightness, from below to above, a strip for its hue, one for its opacity when the options have it, and a field for its code, such as `#2f6fed`.
 - `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
+- `.open_confirm(&self, ui: &mut Ui, confirm: Confirm) -> NodeId` Opens the question `confirm` in a dialog over the dimmed page.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
+- `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
 - `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
 - `.meter(&self, value: impl Into<Value<f32>>, range: RangeInclusive<f32>, good: RangeInclusive<f32>) -> El` A bar that shows where `value` is in `range`, such as the space used on a disk.
+- `.multi_select(&self, options: &[&str], chosen: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` A field that takes several of many `options`, with those of `chosen` in it as tags, in the order they were chosen in.
 - `.number_field(&self, number: impl Into<Value<f64>>, range: RangeInclusive<f64>, step: f64, on_change: impl FnMut(&mut Ui, f64)) -> El` A field for a number within `range`, with two arrows at its right that change it by `step`, again and again while they are held.
 - `.open_palette(&self, ui: &mut Ui, menu: Menu, hint: &str) -> NodeId` Opens the command palette: a field over a list of the items of `menu`, which finds those with every word that was typed.
 - `.open_popover(&self, ui: &mut Ui, owner: NodeId, content: El) -> NodeId` Opens a panel with `content` under `owner`, or above it when there is no room below: for a few settings or a short explanation that need no page of their own.
@@ -1512,6 +1523,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.text_area(&self, initial: &str) -> El` A field for several lines of `initial` text, 320 px wide unless the app sets a width.
 - `Theme::light() -> Theme` A light theme: dark text on white.
 - `Theme::dark() -> Theme` A dark theme: light text on near-black.
+- `.time_field(&self, time: impl Into<Value<Option<Time>>>, options: &TimeOptions, on_change: impl FnMut(&mut Ui, Option<Time>)) -> El` A field for a time of the day, as `09:30`, or `--:--` while there is none.
 - `.toasts(&self) -> Toasts` The messages of a window, with the look of this theme.
 - `.checkbox(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A checkbox with `label`, checked when `on`.
 - `.switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A switch: a pill with a knob, at the left when `on` is false and at the right when true.
@@ -1520,7 +1532,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 
 ### Value
 
-The value of a checkbox, a switch, a slider or a select, which the app reads and sets from outside the widget.
+The value of a widget, such as a checkbox, a slider or a select, which the app reads and sets from outside it.
 
 - `Value::new(initial: T) -> Value<T>` A value that starts at `initial`.
 - `.get(&self) -> T` The value now, also after the user changed it.
@@ -1603,6 +1615,15 @@ What a panel for a colour has in it. Has `Default`.
 - `.ready: Vec<Color>` Ready colours, which a press takes.
 - `.names: [String; 4]` The names that a screen reader says: of the area for the saturation and the brightness, of the hue, of the opacity and of the field for the code.
 
+### Confirm
+
+A question for `Theme::open_confirm`.
+
+- `Confirm::new(title: &str, act: &str, run: impl FnOnce(&mut Ui)) -> Confirm` Asks `title`, such as "Delete 3 files?".
+- `.words(words: &str) -> Confirm` Says more under the title, such as what cannot be taken back.
+- `.cancel(cancel: &str) -> Confirm` The words of the button that does nothing, for an app in another language.
+- `.danger() -> Confirm` Something is lost by it: its button has the danger colour, and Enter does nothing at first, since the other button has the focus.
+
 ### Date
 
 A day: a year, a month and a day of it, in the calendar that the world shares.
@@ -1622,6 +1643,13 @@ A day: a year, a month and a day of it, in the calendar that the world shares.
 
 The edge of the window that a drawer comes from. One of `Left`, `Right`, `Bottom`.
 
+### Field
+
+A control with a label, made with `Theme::field`.
+
+- `.hint(hint: &str) -> Field` Shows `hint` under the control while there is no error.
+- `.error(error: impl Into<Value<Option<String>>>) -> Field` Marks the control as wrong while `error` is there, and shows its words in the danger colour in the place of the hint.
+
 ### Column
 
 A column of a `Table`: its title, its width and the side its cells keep to.
@@ -1640,6 +1668,29 @@ Rows of cells under titles.
 - `.refresh(&self, ui: &mut Ui, count: usize)` Shows the data again: there are `count` rows now.
 - `.selected(&self) -> Option<usize>` The selected row.
 - `.select(&self, ui: &mut Ui, row: Option<usize>)` Selects `row` and scrolls it into view, or selects none.
+
+### Time
+
+A time of the day: an hour, a minute and a second.
+
+- `Time::MIN: Time` The first second of a day, 00:00.
+- `Time::MAX: Time` The last second of a day, 23:59:59.
+- `Time::new(hour: u8, minute: u8, second: u8) -> Option<Time>` The time `hour`:`minute`:`second`, with the hour from 0 to 23.
+- `Time::from_seconds(seconds: i64) -> Time` The time at the second `seconds` since the start of 1970, or since any other midnight.
+- `.hour() -> u8` The hour, from 0 to 23.
+- `.minute() -> u8` The minute, from 0 to 59.
+- `.second() -> u8` The second, from 0 to 59.
+- `.seconds() -> u32` The seconds since midnight.
+
+### TimeOptions
+
+How a time field shows a time, and the times that it takes. Has `Default`.
+
+- `.twelve_hours: bool` Whether the hours go from 12 to 11 twice, with one of `halves` after them.
+- `.seconds: bool` Whether the seconds have a place.
+- `.first: Option<Time>` The first time that the user can give.
+- `.last: Option<Time>` The last time that the user can give.
+- `.halves: [String; 2]` The names of the halves of the day.
 
 ### Toasts
 
@@ -1672,9 +1723,11 @@ An item of a `Tree`, with the items under it. Has `Default`.
 
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
+- `dark_appearance() -> bool` Whether the system shows dark windows.
 - `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
-- `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the main thread with the window's Ui, and wakes the window so the change is drawn.
+- `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
+- `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
 
 ### Headless
 
@@ -1686,11 +1739,9 @@ An app with no window.
 - `.key(&mut self, key: &Key) -> bool` Gives a key press to the Ui, then to the app's `App::key`, and when neither uses it, runs the enabled menu item whose shortcut it is.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
-- `.draw_timed(&mut self) -> Result<f64>` Like `Headless::draw`, and returns the GPU's own time for the frame in seconds.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
-- `.save(&mut self, path: &Path) -> Result<()>` Draws the current state, as `Headless::pixels` does, and writes it to `path` as a PNG.
 
 ## organza-markdown
 

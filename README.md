@@ -76,8 +76,9 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   corners, and PNG encode and decode.
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
   icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
-- **Widgets**: button, primary button, icon button, text field, text area, checkbox, switch,
-  radio group, segmented control, slider, select, combobox, number field, calendar, date picker,
+- **Widgets**: button, primary button, danger button, icon button, text field, text area, checkbox, switch,
+  radio group, segmented control, slider, select, combobox, multi select, number field, time field, one-time code
+  field, calendar, date picker, field with a label, a hint and an error, a question before something is done,
   tabs, accordion, table, tree, split pane, card, divider, avatar, badge, key cap, progress bar,
   meter, rolling number, spinner, skeleton, callout, empty state, context menu, command palette, dialog, popover,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).

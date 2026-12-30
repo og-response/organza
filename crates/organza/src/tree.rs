@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BinaryHeap;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -504,16 +505,33 @@ pub(crate) struct Handlers {
     pub selection_color: Option<Color>,
     /// Whether the node and its subtree are turned off. See [`El::disabled`].
     pub disabled: bool,
+    /// Whether what is in the node is wrong. See [`El::invalid`].
+    pub invalid: bool,
+    /// How the node looks while it is turned off or wrong.
+    pub marks: Marks,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
     pub window_drag: bool,
     /// The drag and drop of the node, if it has any.
     pub drops: Option<Box<Drops>>,
 }
 
+/// How a node looks while it is turned off or wrong, over what it shows else. See [`El::disabled_opacity`] and
+/// [`El::invalid_border_color`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Marks {
+    pub off: Option<f32>,
+    pub wrong: Option<Color>,
+}
+
 /// Whether any state of a node moves it. Such a node roots a layer of its
 /// own, so its subtree moves with it without being encoded again.
 fn moves(paint: &Paint, hover: Option<&StatePaint>, active: Option<&StatePaint>) -> bool {
     !paint.transform.is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.transform.is_identity())
+}
+
+/// Whether `handlers` say how the node looks while it is turned off or wrong.
+pub(crate) fn marked(handlers: Option<&Handlers>) -> bool {
+    handlers.is_some_and(|h| h.marks != Marks::default())
 }
 
 /// How a node looks in one state: its base paint with some parts replaced.
@@ -597,6 +615,8 @@ pub(crate) struct Node {
     /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.
     pub held: u16,
     pub paint_queued: bool,
+    /// Whether the node looks otherwise while it is turned off or wrong: see [`Marks`].
+    pub marked: bool,
     /// What hit testing keeps of the node.
     pub memo: crate::hit::HitMemo,
 }
@@ -735,6 +755,20 @@ impl Node {
         moves(&self.paint, self.rare.hover.as_deref(), self.rare.active.as_deref())
     }
 
+    /// How the node looks while it is turned off or wrong.
+    pub fn marks(&self) -> Marks {
+        self.rare.handlers.as_ref().map(|h| h.marks).unwrap_or_default()
+    }
+
+    /// The border colour of the state that the node shows, when that state is one that the user is in just now.
+    fn state_border(&self) -> Option<Color> {
+        match (&self.rare.active, &self.rare.focus) {
+            (Some(a), _) if self.pressed => a.refine.border_color,
+            (_, Some(f)) if self.focused => f.refine.border_color,
+            _ => None,
+        }
+    }
+
     /// Whether a drag in the node selects the text below it.
     pub fn selectable(&self) -> bool {
         self.rare.handlers.as_ref().is_some_and(|h| h.selectable)
@@ -743,6 +777,11 @@ impl Node {
     /// Whether the node itself is turned off. See [`El::disabled`].
     pub fn disabled(&self) -> bool {
         self.rare.handlers.as_ref().is_some_and(|h| h.disabled)
+    }
+
+    /// Whether the node itself is said to be wrong. See [`El::invalid`].
+    pub fn invalid(&self) -> bool {
+        self.rare.handlers.as_ref().is_some_and(|h| h.invalid)
     }
 
     pub fn cursor(&self) -> Option<Cursor> {
@@ -1309,6 +1348,7 @@ impl Ui {
         let one_line = text.as_deref().is_some_and(TextNode::one_line);
         let (style, paint) = (self.styles.share(style), self.paints.share(paint));
         let access = access.filter(|a| **a != Access::default());
+        let marked = marked(handlers.as_deref());
         let rare = Rare { grid, hover, active, focus, transition, anim: enter, handlers, input, painter, access, icon };
         let rare = RareBox::new(rare);
         let idx = self.alloc_node(Node {
@@ -1349,6 +1389,7 @@ impl Ui {
             fades: false,
             turns: false,
             held: 0,
+            marked,
             paint_queued: false,
             memo: Default::default(),
         });
@@ -1878,14 +1919,33 @@ impl Ui {
         false
     }
 
+    /// The paint the node shows when nothing moves: that of its state, and over it how it looks when it is turned off
+    /// or wrong.
+    pub(crate) fn target_paint(&self, n: u32) -> Cow<'_, Paint> {
+        let node = &self.nodes[n as usize];
+        let paint = node.paint();
+        if !node.marked {
+            return Cow::Borrowed(paint);
+        }
+        let marks = node.marks();
+        let off = marks.off.filter(|_| node.disabled());
+        let wrong = marks.wrong.filter(|_| node.state_border().is_none() && self.nearest(n, Node::invalid) != NONE);
+        if off.is_none() && wrong.is_none() {
+            return Cow::Borrowed(paint);
+        }
+        let mut paint = paint.clone();
+        paint.opacity = off.map_or(paint.opacity, |off| paint.opacity.min(off));
+        paint.border_color = wrong.unwrap_or(paint.border_color);
+        Cow::Owned(paint)
+    }
+
     /// The paint the node shows now: its target, moved from the transition's
     /// start paint while a transition runs.
-    pub(crate) fn shown_paint(&self, n: u32) -> std::borrow::Cow<'_, Paint> {
-        let node = &self.nodes[n as usize];
-        let target = node.paint();
-        match &node.rare.anim {
-            Some(anim) => std::borrow::Cow::Owned(anim.paint_at(target, self.now)),
-            None => std::borrow::Cow::Borrowed(target),
+    pub(crate) fn shown_paint(&self, n: u32) -> Cow<'_, Paint> {
+        let target = self.target_paint(n);
+        match &self.nodes[n as usize].rare.anim {
+            Some(anim) => Cow::Owned(anim.paint_at(&target, self.now)),
+            None => target,
         }
     }
 
@@ -1894,7 +1954,7 @@ impl Ui {
     pub(crate) fn transition_from(&self, n: u32) -> Option<Shown> {
         let node = &self.nodes[n as usize];
         node.rare.transition.as_ref()?;
-        let target = node.paint().clone();
+        let target = self.target_paint(n).into_owned();
         let velocity = node.rare.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
         let mut paint = self.shown_paint(n).into_owned();
         if node.tints && node.rare.anim.is_some() {
@@ -1910,14 +1970,15 @@ impl Ui {
     pub(crate) fn transition_to(&mut self, n: u32, from: Option<Shown>) {
         let Some(from) = from else { return };
         let (now, reduced) = (self.now, self.reduced);
-        let node = &mut self.nodes[n as usize];
-        if *node.paint() == from.target {
+        let target = self.target_paint(n);
+        if *target == from.target {
             return;
         }
-        let Some(timing) = node.rare.transition.as_deref().copied() else { return };
+        let Some(timing) = self.nodes[n as usize].rare.transition.as_deref().copied() else { return };
         let velocity = if matches!(timing, Timing::Spring { .. }) { from.velocity } else { Velocity::default() };
         // A spring at its new target that still has speed keeps moving.
-        let at_rest = from.paint == *node.paint() && velocity == Velocity::default();
+        let at_rest = from.paint == *target && velocity == Velocity::default();
+        let node = &mut self.nodes[n as usize];
         if reduced || at_rest {
             node.rare.anim = None;
             // Queued only while a change runs, so the node leaves the queue with its change.
@@ -2068,17 +2129,47 @@ impl Ui {
     /// `on_drag` hears of no more moves, only of the end.
     pub fn set_disabled(&mut self, id: NodeId, disabled: bool) {
         let Some(n) = self.resolve(id) else { return };
-        let node = &mut self.nodes[n as usize];
-        if node.disabled() == disabled {
+        if self.nodes[n as usize].disabled() == disabled {
             return;
         }
+        let from = self.transition_from(n);
+        let node = &mut self.nodes[n as usize];
         node.rare.handlers.get_or_insert_default().disabled = disabled;
+        if node.marks().off.is_some() {
+            self.transition_to(n, from);
+            self.queue_paint_change(n, true);
+        }
         if self.focused != NONE && self.is_disabled(self.focused) {
             self.blur();
         }
         // What is under a still pointer changed.
         self.hover_stale = true;
         self.request_frame();
+    }
+
+    /// Says that what is in the node is wrong, or right again. See [`El::invalid`].
+    pub fn set_invalid(&mut self, id: NodeId, invalid: bool) {
+        let Some(n) = self.resolve(id) else { return };
+        if self.nodes[n as usize].invalid() == invalid {
+            return;
+        }
+        let mut marked = Vec::new();
+        self.marked_as_wrong(n, &mut marked);
+        let from: Vec<_> = marked.iter().map(|&n| self.transition_from(n)).collect();
+        self.nodes[n as usize].rare.handlers.get_or_insert_default().invalid = invalid;
+        for (n, from) in marked.into_iter().zip(from) {
+            self.transition_to(n, from);
+            self.queue_paint(n);
+        }
+    }
+
+    /// Adds `n` and the nodes below it that look otherwise when they are wrong.
+    fn marked_as_wrong(&self, n: u32, into: &mut Vec<u32>) {
+        let node = &self.nodes[n as usize];
+        if node.marks().wrong.is_some() {
+            into.push(n);
+        }
+        node.children.iter().for_each(|&c| self.marked_as_wrong(c, into));
     }
 
     /// Whether `n` or a node above it is turned off.

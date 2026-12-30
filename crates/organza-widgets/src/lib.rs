@@ -1,12 +1,14 @@
 //! Ready-made widgets for Organza, all drawn from a [`Theme`]: buttons, icon
 //! buttons, text fields, text areas, checkboxes, switches, radio groups,
-//! segmented controls, sliders, select menus, comboboxes, number fields,
-//! calendars, date pickers, colour pickers, tabs, accordions, split panes, cards, dividers,
+//! segmented controls, sliders, select menus, comboboxes, multi selects,
+//! number fields, time fields, fields for one-time codes, calendars, date
+//! pickers, colour pickers, tabs, accordions, split panes, cards, dividers,
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
 //! callouts, skeletons and empty states only show something, and are not used.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`] and a [`Tree`]
-//! are handles with an `el` for the page. Menus, command palettes, dialogs, popovers,
+//! are handles with an `el` for the page. [`Theme::field`] puts a label over a
+//! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers,
 //! drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //!
 //! ```
@@ -34,15 +36,19 @@ mod callout;
 mod card;
 mod choice;
 mod code;
+mod code_field;
 mod color;
 mod combobox;
+mod confirm;
 mod date;
 mod dialog;
 mod drawer;
 mod empty;
+mod field;
 mod find;
 mod menu;
 mod meter;
+mod multi;
 mod number;
 mod outline;
 mod palette;
@@ -57,10 +63,12 @@ mod segmented;
 mod select;
 mod slider;
 mod split;
+mod steps;
 mod table;
 mod tabs;
 mod text_field;
 mod theme;
+mod time;
 mod toast;
 mod toggle;
 mod tooltip;
@@ -83,10 +91,13 @@ pub use callout::Tone;
 pub use code::highlight::{CodeColors, highlight};
 pub use code::{CODE_FONT, CodeEditor, CodeOptions, CodePlace};
 pub use color::ColorOptions;
+pub use confirm::Confirm;
 pub use date::Date;
 pub use drawer::DrawerSide;
+pub use field::Field;
 pub use table::{Column, Table};
 pub use theme::Theme;
+pub use time::{Time, TimeOptions};
 pub use toast::Toasts;
 pub use tree::{Tree, TreeItem};
 pub use value::Value;
@@ -96,7 +107,7 @@ mod keyboard_tests {
     use organza::{Slot, div};
 
     use crate::test_support::*;
-    use crate::{CalendarOptions, ColorOptions, Column, Theme, TreeItem};
+    use crate::{CalendarOptions, ColorOptions, Column, Theme, TimeOptions, TreeItem};
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
@@ -126,13 +137,18 @@ mod keyboard_tests {
             .child(theme.code_editor("rust", "a").el().h(40.))
             .child(theme.icon_button(an_icon(), "Close"))
             .child(theme.text_area("").min_h(30.))
+            .child(theme.danger_button("Delete"))
+            .child(theme.field("Name", theme.text_field("")).hint("In full"))
+            .child(theme.code_field("00", "", |_, _| {}))
+            .child(theme.time_field(None, &TimeOptions::default(), |_, _| {}))
+            .child(theme.multi_select(&["A", "B"], vec![0], |_, _| {}))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..14 {
+                for _ in 0..19 {
                     tab(&mut ui);
-                    assert!(focus_drawn(&ui, theme.focus), "each of the fourteen has one stop, which shows the focus");
+                    assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }
             }
             tab(&mut ui);

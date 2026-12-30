@@ -49,6 +49,16 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- Forms: `Theme::field` puts a label over a control and a hint or an error under it. New controls for them are
+  `Theme::code_field` for a one-time code, `Theme::time_field` with `Time` and `TimeOptions`, and `Theme::multi_select` for
+  several of many options. `Theme::open_confirm` with `Confirm` asks before something is done, and `Theme::danger_button`
+  is for what cannot be taken back.
+- How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
+  `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that
+  may go, or stay: the lower of the two counts.
+- `El::access` gives what was set on an element for a screen reader, and `Ui::tab_index` the place of a node in Tab order.
+- A `Value` holds strings and lists too: what is in it has to be `Clone`, and no longer `Copy`.
+- A combobox whose options all have room in its list shows no scroll thumb.
 - A program for shipping is smaller: 1.22 MB in place of 1.66 MB on macOS for `organza-perf`, and 1.70 MB in place of 2.49 MB
   on Linux. The guide has the [settings](docs/GUIDE.md#a-smaller-program-file).
 - Markdown is read in about a third less time.

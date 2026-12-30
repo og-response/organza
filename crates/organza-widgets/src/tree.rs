@@ -9,6 +9,7 @@ use crate::Theme;
 use crate::callback::Callback;
 use crate::rows::{self, Listed, Rows};
 use crate::select::chevron;
+use crate::theme::DISABLED;
 use crate::value::Given;
 
 /// The height of a row.
@@ -166,7 +167,7 @@ impl Tree {
             .rounded(theme.radius)
             .focus_ring(theme.focus, 2., -2.)
             .on_key(move |ui, _, key| keys.get().key(ui, key));
-        theme.thumbed(&self.0.rows.view, view).local(&shared).min_w_0().min_h_0()
+        theme.thumbed(&self.0.rows.view, view).local(&shared).min_w_0().min_h_0().disabled_opacity(DISABLED)
     }
 
     /// Shows other items. An item that was there before, by its id, stays open or closed, and selected.

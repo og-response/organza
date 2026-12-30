@@ -53,9 +53,10 @@ app. Speed claims are measured.
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - A change of the code on the page of the running app, with its state (`organza-reload`)
-- Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
-  switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
-  picker, colour picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
+- Ready-made widgets: button, primary button, danger button, icon button, text field, text area, checkbox,
+  switch, radio group, segmented control, slider, select, combobox, multi select, number field, time field,
+  one-time code field, calendar, date picker, colour picker, field with a label, a hint and an error, a question before
+  something is done, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
   avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
   context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)

@@ -1389,10 +1389,32 @@ impl El {
     /// Turns the node and its subtree off, or on again, as [`Ui::set_disabled`]
     /// does later: for a button that has nothing to do now. The pointer finds
     /// the node above it in its place, so it takes no click and no hover, it
-    /// cannot take the focus, and a screen reader says that it is disabled. The
-    /// look is up to the app, such as a lower [`El::opacity`].
+    /// cannot take the focus, and a screen reader says that it is disabled. It
+    /// looks as [`El::disabled_opacity`] says.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.0.handlers.get_or_insert_default().disabled = disabled;
+        self
+    }
+    /// The opacity shown while the node itself is [`El::disabled`], and not only
+    /// one above it. A lower [`El::opacity`] stays as it is. Eases with
+    /// [`El::transition`].
+    pub fn disabled_opacity(mut self, opacity: f32) -> Self {
+        self.0.handlers.get_or_insert_default().marks.off = Some(finite_or(opacity, 1.));
+        self
+    }
+    /// Says that what is in the node is wrong, or right again, as [`Ui::set_invalid`]
+    /// does later: for a field with a value that the app does not take. The node
+    /// and what is below it then look as [`El::invalid_border_color`] says, and
+    /// nothing else changes. Say what is wrong in words beside it.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.0.handlers.get_or_insert_default().invalid = invalid;
+        self
+    }
+    /// The border colour shown while the node, or one above it, is [`El::invalid`].
+    /// It wins over that of a hover. While the node is pressed or has the focus,
+    /// the border colour of that state wins. Eases with [`El::transition`].
+    pub fn invalid_border_color(mut self, c: Color) -> Self {
+        self.0.handlers.get_or_insert_default().marks.wrong = Some(c);
         self
     }
     /// Makes the node and its subtree invisible to the pointer. Hover, presses,

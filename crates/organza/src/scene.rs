@@ -356,7 +356,7 @@ impl Ui {
             let node = &self.nodes[n as usize];
             let anim = node.rare.anim.as_deref().unwrap();
             // A spring that still carries opacity speed moves it, even where it starts and ends alike.
-            let opacity_changed = anim.from.opacity != node.paint().opacity || anim.velocity.opacity != 0.;
+            let opacity_changed = anim.from.opacity != self.target_paint(n).opacity || anim.velocity.opacity != 0.;
             if done {
                 self.nodes[n as usize].rare.anim = None;
             } else {
