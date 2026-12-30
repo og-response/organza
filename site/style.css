@@ -157,7 +157,8 @@ img { display: block; max-width: 100%; height: auto; }
 /* The name, cut from cloth and sewn on */
 .sewn { flex: 0 0 100%; width: 100%; height: auto; margin-bottom: 1.5rem; overflow: visible; }
 /* The cloth lies over the inner half of the thread, and hides where the outlines of a letter cross. */
-.sewn text { font: 300 268px var(--face); font-variation-settings: "SHRP" 100; fill: #2743d6; stroke: var(--gold); stroke-width: 6; stroke-dasharray: 12 7; paint-order: stroke; }
+.sewn text { font: 300 268px var(--face); font-variation-settings: "SHRP" 100; fill: #2743d6; }
+.sewn .sewing { stroke: var(--gold); stroke-width: 6; stroke-dasharray: 12 7; paint-order: stroke; }
 :root[data-tone="dark"] .sewn text { fill: #3a57ee; }
 .foot nav a { padding: 0.25rem 0; }
 .go { display: inline-block; border: 0; background: var(--act); color: var(--page); text-decoration: none; padding: 0.75rem 1.4rem; border-radius: 0.5rem; font: inherit; font-weight: 500; cursor: pointer; transition: transform 220ms cubic-bezier(0.2, 0.8, 0.3, 1), background 150ms; }
@@ -523,6 +524,22 @@ tr:target td { background: var(--sheet); }
   .part > .shot { padding-inline: 0; }
   .turn a { font-size: 1.125rem; }
 }
+/* What is sewn or woven while a visitor looks at it, once. site.js sets `sews` on the page, and `came` on a thing when it
+   comes into view, so all of it is there without the script. */
+.seam { position: absolute; left: 0; right: 0; bottom: 14px; height: 1px; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
+  .top nav a, .beside a { transition: background-size 260ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+  /* A running stitch goes from edge to edge of the cloth. */
+  .sews .swathe.dye::before { clip-path: inset(0 100% 0 0); }
+  .sews .swathe.dye.came::before { clip-path: inset(0); transition: clip-path 1.5s cubic-bezier(0.45, 0.05, 0.35, 1); }
+  .sews .sewing { clip-path: inset(-5% 100% -5% 0); }
+  .sews .came .sewing { clip-path: inset(-5% 0 -5% 0); transition: clip-path 1.9s cubic-bezier(0.45, 0.05, 0.35, 1); }
+  /* A piece of cloth is woven thread by thread. */
+  /* The first thread is there from the start: a browser does not load a lazy picture of which nothing shows. */
+  .sews .cut img, .sews .band img { clip-path: inset(0 calc(100% - 2px) 0 0); }
+  .sews .cut.came img { clip-path: inset(0); transition: clip-path 1.1s steps(44), transform 500ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+  .sews .band.came img { clip-path: inset(0); transition: clip-path 1.6s steps(120); }
+  .sews .threads i { transform: scaleY(0); transform-origin: 50% 100%; }
+  .sews .threads.came i { transform: none; transition: transform 420ms cubic-bezier(0.2, 0.8, 0.3, 1) var(--after, 0s); }
 }

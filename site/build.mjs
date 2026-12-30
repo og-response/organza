@@ -124,7 +124,7 @@ function put(path, { title, about, main, body = "", at = "", dye = "" }) {
 <main id="main">
 ${main}
 </main>
-<footer class="foot dye dye-navy"><svg class="sewn" viewBox="0 0 1000 262" aria-hidden="true"><text x="500" y="204" text-anchor="middle" textLength="968">Organza</text></svg>
+<footer class="foot dye dye-navy"><svg class="sewn" viewBox="0 0 1000 262" aria-hidden="true"><text x="500" y="204" text-anchor="middle" textLength="968">Organza</text><text class="sewing" x="500" y="204" text-anchor="middle" textLength="968">Organza</text></svg>
 <p>Organza is free under the Apache License 2.0. Every app and widget on this site was drawn by it.</p>
 <nav aria-label="More"><a href="${GITHUB}">GitHub</a><a href="${root}roadmap.html">Roadmap</a><a href="${root}changelog.html">Changelog</a><a href="${GITHUB}/blob/main/BENCHMARKS.md">Benchmarks</a><a href="${root}news/feed.xml">News feed</a><a href="${root}llms.txt">llms.txt</a><a href="${GITHUB}/issues">Report a problem</a></nav>
 </footer>
