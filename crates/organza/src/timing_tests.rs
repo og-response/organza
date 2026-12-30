@@ -1221,7 +1221,7 @@ fn the_animation_of_a_widget_and_that_of_the_app_run_beside_each_other() {
     let el = div().animate_own(slow, log("own")).animate(slow, log("app"));
     let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(100., 100.), 1., div().child(el));
     let id = ui.children(ui.root())[0];
-    let mut frame = |ui: &mut Ui| {
+    let frame = |ui: &mut Ui| {
         ui.prepare();
         let mut names = seen.take();
         names.sort_unstable();
