@@ -297,6 +297,36 @@ workflow (`.github/workflows/compare.yml`) builds `gpui_perf` from longbridge/gp
 and runs the three in turn, three rounds, on hosted runners. The runners have no real
 GPU, so compare the frameworks within one table, not the tables with each other.
 
+### All three again, 30 December 2026
+
+The same workflow at cf1b063, three rounds
+([run 52658788477](https://github.com/og-response/organza/actions/runs/52658788477)). Since the table below a frame is
+timed from the last one and not after it is drawn, and a table that scrolls on a software adapter draws a tenth of its
+pixels. Linux: 4 threads of an Intel Xeon 6975P-C and llvmpipe, 240 frames a scene. macOS: a virtual Apple M1, 240
+frames. Windows: 4 threads of an AMD EPYC 7763 and WARP, 60 frames. A cell is Organza / GPUI Fast / GPUI:
+
+| Scenario | Linux, fps | Linux, process CPU, % | Linux, MB | macOS, fps | macOS, MB | Windows, fps |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 59 / 62 / 31 | 9 / 77 / 144 | 126 / 171 / 156 | 60 / 60 / 59 | 30 / 41 / 44 | 64 / 58 / 36 |
+| ScrollSidebar | 59 / 63 / 31 | 54 / 82 / 146 | 126 / 178 / 156 | 60 / 60 / 60 | 30 / 60 / 44 | 63 / 57 / 36 |
+| ScrollPage | 59 / 62 / 31 | 53 / 115 / 149 | 126 / 203 / 156 | 60 / 60 / 60 | 30 / 68 / 44 | 63 / 57 / 35 |
+| ScrollTable | 59 / 63 / 31 | 75 / 144 / 207 | 127 / 214 / 158 | 60 / 60 / 60 | 31 / 66 / 45 | 63 / 57 / 33 |
+| RefreshTable | 31 / 31 / 29 | 20 / 80 / 195 | 127 / 215 / 158 | 32 / 18 / 7 | 31 / 66 / 45 | 30 / 23 / 21 |
+| ScrollList | 59 / 62 / 63 | 45 / 78 / 206 | 128 / 218 / 160 | 60 / 60 / 60 | 32 / 71 / 48 | 63 / 55 / 41 |
+| WorkspaceQuotes | 59 / 60 / 14 | 108 / 149 / 270 | 138 / 257 / 195 | 60 / 10 / 9 | 39 / 83 / 60 | 62 / 32 / 21 |
+| WorkspaceScroll | 59 / 63 / 15 | 106 / 155 / 280 | 139 / 273 / 195 | 60 / 44 / 10 | 39 / 115 / 60 | 63 / 34 / 21 |
+| WorkspaceHover | 58 / 62 / 14 | 103 / 153 / 267 | 139 / 279 / 195 | 59 / 18 / 19 | 39 / 117 / 61 | 62 / 36 / 21 |
+
+- **Windows.** Organza draws the most frames in all nine scenes, 62–64 where 60 are asked for. ScrollTable, which was
+  behind on 29 December, has 63 against 57 and 33.
+- **Linux.** Organza draws 58–59 of the 60 frames it is asked for, up to two more than the day before. **GPUI Fast
+  still counts 60–63.** The process takes 1.4 to 8.6 times less CPU than GPUI Fast's, and 26–50 % less memory.
+- **macOS.** Organza draws every frame it is asked for. GPUI Fast falls to 10–44 in the workspace and GPUI to 9–19.
+- The machines are not those of the day before, so only the numbers of one table compare with each other.
+- Raw numbers: [`2026-12-30-0203-linux`](bench/results/2026-12-30-0203-linux/),
+  [`2026-12-30-0204-virtual-mac`](bench/results/2026-12-30-0204-virtual-mac/) and
+  [`2026-12-30-0206-windows-warp`](bench/results/2026-12-30-0206-windows-warp/).
+
 ### All three again, 29 December 2026
 
 The same workflow on main at 7bfd57a, three rounds
@@ -321,12 +351,12 @@ and WARP, 60 frames. A cell is Organza / GPUI Fast / GPUI:
 - **Linux.** The main thread takes 6–22 times less time at p50 than GPUI Fast's, and the whole
   process, which holds the work of llvmpipe, 1.6–10 times less, also in the workspace, where it was
   level or behind before. **Behind: frames a second**, 56–59 against 60–63. Without a frame clock the time to
-  draw was added to the wait for the next frame. That is changed since, and not measured again.
+  draw was added to the wait for the next frame. That is changed since: see above.
 - **macOS.** Organza draws every frame it is asked for. GPUI Fast falls to 9–19 frames a second
   in three scenes and GPUI to 10–18 in four, so their CPU time per tick there says nothing.
 - **Windows.** Organza is ahead in the workspace and in RefreshTable, about level in four scenes and
   **behind in ScrollTable**, 51 frames against 59: it drew the whole table in every frame. That is
-  changed since, and not measured again.
+  changed since: see above.
 - Raw numbers: [`2026-12-29-2140-linux`](bench/results/2026-12-29-2140-linux/),
   [`2026-12-29-2138-virtual-mac`](bench/results/2026-12-29-2138-virtual-mac/) and
   [`2026-12-29-2147-windows-warp`](bench/results/2026-12-29-2147-windows-warp/).

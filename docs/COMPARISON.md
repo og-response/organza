@@ -180,8 +180,9 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | macOS | yes | yes | W: `organza-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
 | Windows | yes: Win32, Direct3D 11 and DirectWrite, without another crate | yes | W: `organza-windows/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:66` |
 | Linux (Wayland, X11) | yes: Wayland, X11 and Vulkan, without another crate. Runs in CI with a software GPU, not yet on real hardware | yes | W: `organza-linux/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:71` |
-| Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
-| iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
+| Web | yes: one page, WebGPU, new. Used in Chrome | yes: one window | W: `organza-web/src/lib.rs`. G: `gpui_web/src/gpui_web.rs:1` |
+| iOS | yes: one page, new. Used in the simulator | yes: a crate exists | W: `organza-macos/src/ios.rs`. G: `gpui_platform/src/gpui_platform.rs:64` |
+| Android | yes: one page, new. Used in the emulator | not found in the sources | W: `organza-linux/src/android.rs` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
 | Crate published | no (README says so; version is `0.1.0`) | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `README.md:97`, `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
 
@@ -199,7 +200,7 @@ Each point is in the tables above.
 
 ## Where GPUI is ahead
 
-- More platforms: web and iOS, and Linux on real hardware. Organza has macOS and Windows; on Linux its window runs in CI with a software GPU.
+- Platforms tried on real hardware: Linux and the web. Organza's window on Linux runs in CI with a software GPU, and its versions for a browser, iOS and Android are new.
 - Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard images, and files on Windows and Linux.

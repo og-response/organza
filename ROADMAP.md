@@ -119,12 +119,13 @@ measurement of all sides shows it, not when the code changes.
 | macOS, CPU time at rest | Blood | 0.36 ms a second | 0.26 | inside the spread |
 | macOS, from the start to the window | Blood | 193 ms | 179 | inside the spread |
 | macOS, peak memory at the start | Blood | 188.5 MB | 191.6 | equal; 35 MB at rest, so most of it is given back |
-| macOS, wake-ups in a window that animates | Blood | about 250 a second | about 130 | behind; a loop of our own was tried on 29 December and changed nothing |
+| macOS, wake-ups in a window that animates | Blood | 1.2 a frame | 1.1 | nearly equal since 30 December, when Metal's display link took over; before it was 2.2 |
+| Linux, program file | Blood | 2.49 MB | 1.73 MB | behind on 30 December; Blood's needs a library of 9.33 MB beside it. On macOS and Windows Organza's is 5–7 % smaller |
+| A browser, iOS and Android | Blood | new, used in Chrome and in the simulators | there before | no screen reader yet; a real phone not tried |
 | Windows, an integrated GPU, GPU time in Spinner, ScrollSidebar, ScrollPage | GPUI Fast | 2–4 % more | | behind on 22 December, before a frame drew only what changed; not measured again, as the PC of 30 December has its integrated GPU turned off |
 | Windows, a card of its own, GPU time in ScrollPage, ScrollList, ScrollSidebar | both | 190–194 µs | 192–212 | 3–10 % ahead on 30 December, which is about the spread |
-| Windows, frames a second on WARP in ScrollTable | both | 51 | 59 | behind on 29 December: the table was drawn whole in every frame. Since then it draws a tenth, not measured again |
 | Windows, peak working set, no window | both | 145–188 MiB | 27–131, 42–56 | an old build on wgpu, and only Organza held a device; not measured again. With a window Organza's peak is the lowest: 55 MB on WARP against 197 and 109 |
-| Linux, frames a second, software GPU | both | 56–59 | 60–63 | behind on 29 December: the time to draw was added to the wait. Fixed since, not measured again |
+| Linux, frames a second, software GPU | GPUI Fast | 58–59 | 60–63 | nearly equal on 30 December: 60 are asked for, and Organza misses one or two |
 
 Start time against GPUI Fast and GPUI is measured on Windows alone, where Organza is ahead.
 

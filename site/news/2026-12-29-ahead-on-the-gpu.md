@@ -26,8 +26,8 @@ The Mac is an M5 Max at Retina scale, on 29 December 2026. The PC has a graphics
 
 ## Where Organza is still behind
 
-- On Windows without a graphics card a scrolled list took 1,191 µs a frame and 898 with GPUI Fast, and a table drew 51 frames a second and not 59. The code that should fix both is written. It has not been measured on Windows yet.
-- On Linux without a graphics card Organza drew 56 to 59 frames a second, and the other two 60 to 63. The same holds here: changed, not measured again.
+- On Windows without a graphics card a scrolled list took 1,191 µs a frame and 898 with GPUI Fast, and a table drew 51 frames a second and not 59. Measured again on 30 December, the table draws 63 frames and GPUI Fast 57. The list draws 63 against 55.
+- On Linux without a graphics card Organza drew 56 to 59 frames a second, and the other two 60 to 63. On 30 December it was 58 to 59 of the 60 that are asked for.
 - Nobody has measured Linux with a real graphics card, or an integrated one on Windows since these changes.
 
 The method and the raw reports are in [the benchmarks](https://github.com/og-response/organza/blob/main/BENCHMARKS.md).
