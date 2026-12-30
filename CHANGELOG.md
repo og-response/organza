@@ -32,6 +32,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
   and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
   `El::rounded_corners`.
+- A code editor: `Theme::code_editor`, whose handle `CodeEditor` the app keeps, with `CodeOptions`, `CodePlace` and
+  `CODE_FONT`. It has colours for the languages that Markdown knows, line numbers, and nodes only for the lines in view.
+  `highlight` and `CodeColors` are in `organza-widgets` now, and `organza-markdown` still gives them. New for that:
+  `Ui::text_width` and `Theme::code_colors`.
 - After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
 - The backgrounds of spans that touch and have one colour are one rectangle, without a seam between them.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,

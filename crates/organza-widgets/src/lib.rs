@@ -33,6 +33,7 @@ mod callback;
 mod callout;
 mod card;
 mod choice;
+mod code;
 mod color;
 mod combobox;
 mod date;
@@ -79,6 +80,8 @@ mod test_support;
 
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
+pub use code::highlight::{CodeColors, highlight};
+pub use code::{CODE_FONT, CodeEditor, CodeOptions, CodePlace};
 pub use color::ColorOptions;
 pub use date::Date;
 pub use drawer::DrawerSide;
@@ -120,15 +123,16 @@ mod keyboard_tests {
             .child(theme.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(20.))
             .child(theme.table([Column::new("A", 90.)], 3, |_, _| String::new()).el().h(80.))
             .child(theme.tree([TreeItem::new(1, "A")]).el().h(40.))
+            .child(theme.code_editor("rust", "a").el().h(40.))
             .child(theme.icon_button(an_icon(), "Close"))
             .child(theme.text_area("").min_h(30.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..13 {
+                for _ in 0..14 {
                     tab(&mut ui);
-                    assert!(focus_drawn(&ui, theme.focus), "each of the thirteen has one stop, which shows the focus");
+                    assert!(focus_drawn(&ui, theme.focus), "each of the fourteen has one stop, which shows the focus");
                 }
             }
             tab(&mut ui);

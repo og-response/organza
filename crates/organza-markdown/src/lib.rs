@@ -22,7 +22,6 @@
 
 mod blocks;
 mod chars;
-mod highlight;
 mod inline;
 mod links;
 mod model;
@@ -30,7 +29,7 @@ mod scan;
 mod view;
 mod work;
 
-pub use highlight::{CodeColors, highlight};
+pub use organza_widgets::{CodeColors, highlight};
 pub use view::{MarkdownStyle, MarkdownView, markdown};
 
 #[cfg(test)]

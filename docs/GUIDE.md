@@ -1180,7 +1180,7 @@ fn number() -> organza::El {
 
 `El::caret_color` gives the caret a colour of its own, `Ui::copied_text` reads the clipboard, and `Ui::set_input_steps`
 tells the Edit menu what can be undone when the app keeps the steps. `Ui::text_offset_at` finds the byte of any text at a
-point of the window, as a press on it would.
+point of the window, as a press on it would, and `Ui::text_width` says how wide a text is without a node for it.
 
 ## Menus
 
@@ -1809,6 +1809,50 @@ fn ribbon(theme: &Theme, saved: &str) -> El {
     theme.color_picker(color, &options, |_, color| println!("a ribbon in {color}"))
 }
 ```
+
+### A code editor
+
+`Theme::code_editor(lang, code)` gives a handle: keep it in the state of the app and put its `el()` on the page, with a
+height. The language is named as after a code fence, such as `rust`, `js`, `python` or `diff`, and gives the colours. Only the lines
+in view are nodes, so a file of a hundred thousand lines scrolls as fast as one of a hundred.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{CodeEditor, CodeOptions, Theme};
+
+/// The editor goes into the state of the app, and the element on its page.
+fn source(theme: &Theme, code: &str) -> (CodeEditor, El) {
+    let options = CodeOptions { tab: 2, ..Default::default() };
+    let editor = theme.code_editor("rust", code).options(options);
+    let editor = editor.on_change(|_, editor| println!("{} lines now", editor.line_count()));
+    let page = div().size_full().flex_col().child(editor.el().flex_1());
+    (editor, page)
+}
+```
+
+A new line starts as far to the right as the one before it, and one step more after an open bracket. A bracket or a quote
+that is typed gets its other half. A press sets the caret, two take the word, three the line, and a press on a number takes
+its line. With nothing selected, copy and cut take the whole line. These keys are the editor's, where `Cmd` is Control on
+Windows and Linux:
+
+| Keys | What they do |
+| --- | --- |
+| Tab, Shift+Tab | moves the selected lines a step to the right or left. With nothing selected, Tab types spaces to the next step |
+| Cmd+] and Cmd+[ | the same, wherever the caret is |
+| Cmd+/ | makes the lines comments, or code again |
+| Option+Up, Option+Down (Alt) | moves the lines up or down |
+| Cmd+Shift+K | deletes the lines |
+| Escape | takes the selection away, and then leaves the editor: Tab goes on from there |
+
+`text` and `set_text` read and replace the code, `selection`, `select` and `insert` work at a `CodePlace`, which is a line and a
+byte in it, both from 0, and `undo` and `redo` are for buttons. `text` puts the whole code together, so do not call it at each
+letter of long code. In a `View`, draw the editor with the same code again and what the user typed stays. Give it other
+code, and that takes its place.
+
+`CodeOptions` turns the numbers off, makes the code `read_only`, and sets the font, the size, the colours and whether
+Tab types a tab. `Theme::code_colors` are the colours for the theme, `highlight` colours a code that is not edited, and
+`CODE_FONT` names a font with letters of one width on each system. The editor does not fold code, wrap lines, search, or
+have more carets than one, and it knows a language by its words, not by its grammar.
 
 ### Tables and trees
 
