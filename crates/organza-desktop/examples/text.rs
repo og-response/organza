@@ -2,7 +2,7 @@
 //! Run with `cargo run -p organza-desktop --example text -- OUT.ppm`. In a
 //! browser and on a phone, where no app is headless, it shows the page.
 
-use organza::{Icon, Ui, icon, rgb, text};
+use organza::{Icon, Ui, div, icon, rgb, text};
 
 #[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
 fn main() {
@@ -19,7 +19,6 @@ fn main() -> std::io::Result<()> {
 
 /// Adds the lines of the page to the root of `ui`.
 fn page(ui: &mut Ui) {
-    let root = ui.root();
     let lines = [
         ("Latin: The quick brown fox jumps over the lazy dog.", 20.),
         ("Cyrillic: \u{410}\u{411}\u{412}\u{413} \u{430}\u{431}\u{432}\u{433}", 20.),
@@ -32,20 +31,20 @@ fn page(ui: &mut Ui) {
         ("Tabular 1111 and 1000: 1111 1000 7777", 18.),
         ("Emoji: \u{1F600} \u{1F680} \u{1F1F7}\u{1F1FA} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", 28.),
     ];
-    for (i, (line, size)) in lines.iter().enumerate() {
-        let el = text(*line).text_size(*size).text_color(rgb(0x1b2a3a)).absolute().left(20.).top(16. + i as f32 * 44.);
-        ui.append(root, el);
+    let words = |line: &str, size| text(line).text_size(size).text_color(rgb(0x1b2a3a));
+    let mut page = div().flex_col().gap(14.).py(16.).px(20.);
+    for (line, size) in lines {
+        page = page.child(words(line, size));
     }
-    let heavy =
-        text("Bold 700").font_weight(700).text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(20.).top(470.);
-    let italic = text("Italic").italic().text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(160.).top(470.);
-    let tabular =
-        text("1111 1000").tabular_numbers().text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(260.).top(470.);
-    ui.append(root, heavy);
-    ui.append(root, italic);
-    ui.append(root, tabular);
     let check = ui.add_icon(Icon::from_svg(organza::icons::CHECK).expect("an icon"));
-    ui.append(root, icon(check).w(24.).h(24.).absolute().left(400.).top(466.));
+    let last = div()
+        .flex_row()
+        .gap(24.)
+        .child(words("Bold 700", 18.).font_weight(700))
+        .child(words("Italic", 18.).italic())
+        .child(words("1111 1000", 18.).tabular_numbers())
+        .child(icon(check).w(24.).h(24.));
+    ui.append(ui.root(), page.child(last));
 }
 
 #[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
