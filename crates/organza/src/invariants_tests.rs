@@ -103,7 +103,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
 
     // EDIT-2: a field holds the text of its input, or a dot for each char of a hidden password.
     for node in ui.nodes.iter().filter(|n| n.live) {
-        let Some(input) = node.input.as_deref() else { continue };
+        let Some(input) = node.rare.input.as_deref() else { continue };
         let field = ui.nodes[node.children[0] as usize].text.as_deref().expect("a field has text");
         let expected = match input.password && !input.password_shown {
             true => "•".repeat(input.edit.text.chars().count()),
@@ -153,7 +153,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
     let metric: HashSet<u32> = live_metric.iter().copied().collect();
     assert_eq!(metric.len(), live_metric.len(), "PTR-3: metric_nodes holds a live node twice");
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
-        let has = n.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some());
+        let has = n.rare.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some());
         assert_eq!(has, metric.contains(&(i as u32)), "PTR-2: metric_nodes and on_metrics differ at {i}");
     }
 
@@ -162,12 +162,12 @@ pub(crate) fn check_invariants(ui: &Ui) {
     assert_eq!(animating.len(), ui.animating.len(), "ANIM-1: animating holds a node twice");
     for &n in &ui.animating {
         assert!(
-            live(n) && ui.nodes[n as usize].anim.is_some(),
+            live(n) && ui.nodes[n as usize].rare.anim.is_some(),
             "ANIM-1: animating holds a dead node or one without a change"
         );
     }
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
-        assert_eq!(n.anim.is_some(), animating.contains(&(i as u32)), "ANIM-1: anim and animating differ at {i}");
+        assert_eq!(n.rare.anim.is_some(), animating.contains(&(i as u32)), "ANIM-1: anim and animating differ at {i}");
     }
     let serials: Vec<u64> = ui.timed.iter().map(|t| t.serial).collect();
     assert!(

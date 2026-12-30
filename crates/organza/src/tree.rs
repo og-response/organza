@@ -1,4 +1,5 @@
 use std::collections::BinaryHeap;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use crate::access::Access;
@@ -535,14 +536,9 @@ pub(crate) struct Node {
     pub children: Vec<u32>,
     /// The layout style. Nodes with the same one share it.
     pub style: Shared<Style>,
-    /// The grid part: the tracks of a grid container, and where the node goes in a grid. None for most nodes.
-    pub grid: Option<Box<Grid>>,
     /// What the node draws of itself in no special state. Nodes with the same one share it.
     pub paint: Shared<Paint>,
-    pub hover: Option<Box<StatePaint>>,
     pub hovered: bool,
-    /// The paint shown while the node is pressed, if it sets one.
-    pub active: Option<Box<StatePaint>>,
     pub pressed: bool,
     /// Whether the node can take the focus.
     pub focusable: bool,
@@ -550,15 +546,10 @@ pub(crate) struct Node {
     pub tab_index: i16,
     /// Whether the node and its subtree are skipped by the pointer.
     pub ignores_pointer: bool,
-    /// The paint shown while the node has the focus from the keyboard, if it sets one.
-    pub focus: Option<Box<StatePaint>>,
     pub focused: bool,
-    /// How changes to the paint run, if the node has a transition. Boxed to keep the node small.
-    pub transition: Option<Box<Timing>>,
-    /// The transition running now, if any.
-    pub anim: Option<Box<Anim>>,
     pub text: Option<Box<TextNode>>,
-    pub icon: Option<IconId>,
+    /// What few nodes have.
+    pub rare: RareBox,
     pub ts: Rc<TextStyle>,
     /// Whether an ancestor may change the text colour this node inherits: the
     /// nearest one that `tints`. See [`Ui::text_color_of`].
@@ -605,15 +596,91 @@ pub(crate) struct Node {
     /// What the node's text kept of its instances when it was last emitted: its
     /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.
     pub held: u16,
+    pub paint_queued: bool,
+    /// What hit testing keeps of the node.
+    pub memo: crate::hit::HitMemo,
+}
+
+/// What few nodes have, in one box so that the others pay one pointer for all of it.
+pub(crate) struct Rare {
+    /// The grid part: the tracks of a grid container, and where the node goes in a grid.
+    pub grid: Option<Box<Grid>>,
+    /// The paint shown under the pointer, if the node sets one.
+    pub hover: Option<Box<StatePaint>>,
+    /// The paint shown while the node is pressed, if it sets one.
+    pub active: Option<Box<StatePaint>>,
+    /// The paint shown while the node has the focus from the keyboard, if it sets one.
+    pub focus: Option<Box<StatePaint>>,
+    /// How changes to the paint run, if the node has a transition.
+    pub transition: Option<Box<Timing>>,
+    /// The transition running now, if any.
+    pub anim: Option<Box<Anim>>,
     pub handlers: Option<Box<Handlers>>,
     /// The state of a text input. Its one child is the field holding the text.
     pub input: Option<Box<Input>>,
     pub painter: Option<crate::canvas::Painter>,
-    pub paint_queued: bool,
     /// What the app says about the node for a screen reader. None when it says nothing.
     pub access: Option<Box<Access>>,
-    /// What hit testing keeps of the node.
-    pub memo: crate::hit::HitMemo,
+    pub icon: Option<IconId>,
+}
+
+impl Rare {
+    const NONE: Self = Self {
+        grid: None,
+        hover: None,
+        active: None,
+        focus: None,
+        transition: None,
+        anim: None,
+        handlers: None,
+        input: None,
+        painter: None,
+        access: None,
+        icon: None,
+    };
+
+    fn is_none(&self) -> bool {
+        let Self { grid, hover, active, focus, transition, anim, handlers, input, painter, access, icon } = self;
+        let states = hover.is_none() && active.is_none() && focus.is_none();
+        let paint = transition.is_none() && anim.is_none() && painter.is_none() && icon.is_none();
+        states && paint && grid.is_none() && handlers.is_none() && input.is_none() && access.is_none()
+    }
+}
+
+/// The [`Rare`] of a node. Reading one that the node does not have finds nothing in it. Writing makes the box, so what
+/// only changes a part that is there goes through [`RareBox::get_mut`].
+#[derive(Default)]
+pub(crate) struct RareBox(Option<Box<Rare>>);
+
+impl RareBox {
+    /// No box when `rare` has nothing.
+    fn new(rare: Rare) -> Self {
+        Self((!rare.is_none()).then(|| Box::new(rare)))
+    }
+
+    pub fn get_mut(&mut self) -> Option<&mut Rare> {
+        self.0.as_deref_mut()
+    }
+
+    #[cfg(test)]
+    pub fn is_made(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl Deref for RareBox {
+    type Target = Rare;
+    #[inline(always)]
+    fn deref(&self) -> &Rare {
+        const NONE: &Rare = &Rare::NONE;
+        self.0.as_deref().unwrap_or(NONE)
+    }
+}
+
+impl DerefMut for RareBox {
+    fn deref_mut(&mut self) -> &mut Rare {
+        self.0.get_or_insert_with(|| Box::new(Rare::NONE))
+    }
 }
 
 impl Node {
@@ -648,7 +715,7 @@ impl Node {
 
     /// The paint the node shows: pressed wins over focus, and focus over hover.
     pub fn paint(&self) -> &Paint {
-        match (&self.active, &self.focus, &self.hover) {
+        match (&self.rare.active, &self.rare.focus, &self.rare.hover) {
             (Some(a), _, _) if self.pressed => &a.paint,
             (_, Some(f), _) if self.focused => &f.paint,
             (_, _, Some(h)) if self.hovered => &h.paint,
@@ -658,28 +725,28 @@ impl Node {
 
     /// Whether a paint the node may show sets a text colour.
     fn sets_text_color(&self) -> bool {
-        let states = [&self.hover, &self.active, &self.focus];
+        let states = [&self.rare.hover, &self.rare.active, &self.rare.focus];
         self.paint.text_color.is_some()
             || states.into_iter().flatten().any(|s| s.paint.text_color.is_some())
-            || self.anim.as_deref().is_some_and(|a| a.from.text_color.is_some())
+            || self.rare.anim.as_deref().is_some_and(|a| a.from.text_color.is_some())
     }
 
     pub fn moves(&self) -> bool {
-        moves(&self.paint, self.hover.as_deref(), self.active.as_deref())
+        moves(&self.paint, self.rare.hover.as_deref(), self.rare.active.as_deref())
     }
 
     /// Whether a drag in the node selects the text below it.
     pub fn selectable(&self) -> bool {
-        self.handlers.as_ref().is_some_and(|h| h.selectable)
+        self.rare.handlers.as_ref().is_some_and(|h| h.selectable)
     }
 
     /// Whether the node itself is turned off. See [`El::disabled`].
     pub fn disabled(&self) -> bool {
-        self.handlers.as_ref().is_some_and(|h| h.disabled)
+        self.rare.handlers.as_ref().is_some_and(|h| h.disabled)
     }
 
     pub fn cursor(&self) -> Option<Cursor> {
-        self.handlers.as_ref().and_then(|h| h.cursor)
+        self.rare.handlers.as_ref().and_then(|h| h.cursor)
     }
 }
 
@@ -1241,27 +1308,24 @@ impl Ui {
         });
         let one_line = text.as_deref().is_some_and(TextNode::one_line);
         let (style, paint) = (self.styles.share(style), self.paints.share(paint));
+        let access = access.filter(|a| **a != Access::default());
+        let rare = Rare { grid, hover, active, focus, transition, anim: enter, handlers, input, painter, access, icon };
+        let rare = RareBox::new(rare);
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
             parent,
             children: Vec::new(),
             style,
-            grid,
             paint,
-            hover,
             hovered: false,
-            active,
             pressed: false,
             focusable,
             tab_index,
             ignores_pointer,
-            focus,
             focused: false,
-            transition,
-            anim: enter,
             text,
-            icon,
+            rare,
             ts: ts.clone(),
             tinted,
             tints: false,
@@ -1285,11 +1349,7 @@ impl Ui {
             fades: false,
             turns: false,
             held: 0,
-            handlers,
-            input,
-            painter,
             paint_queued: false,
-            access: access.filter(|a| **a != Access::default()),
             memo: Default::default(),
         });
         let node = &mut self.nodes[idx as usize];
@@ -1316,7 +1376,7 @@ impl Ui {
         if let Some(animation) = animation {
             self.start_timed(self.id(idx), *animation);
         }
-        if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
+        if self.nodes[idx as usize].rare.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.push(self.id(idx));
         }
         if self.glass_of(idx).is_some() {
@@ -1438,7 +1498,7 @@ impl Ui {
     /// Inserts `el` as child number `index` of `parent`. An index past the end appends it.
     pub fn insert(&mut self, parent: NodeId, index: usize, el: El) -> Option<NodeId> {
         let p = self.resolve(parent)?;
-        if self.nodes[p as usize].input.is_some() {
+        if self.nodes[p as usize].rare.input.is_some() {
             return None;
         }
         let pn = &self.nodes[p as usize];
@@ -1473,7 +1533,7 @@ impl Ui {
             return self.close_overlay(id);
         }
         let parent = self.nodes[n as usize].parent;
-        if self.nodes[parent as usize].input.is_some() {
+        if self.nodes[parent as usize].rare.input.is_some() {
             return;
         }
         self.free_node(id);
@@ -1497,7 +1557,7 @@ impl Ui {
     /// Removes every child of the node, and the overlays that are owned by them.
     pub fn clear_children(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
-        if self.nodes[n as usize].input.is_some() {
+        if self.nodes[n as usize].rare.input.is_some() {
             return;
         }
         let children = std::mem::take(&mut self.nodes[n as usize].children);
@@ -1526,7 +1586,7 @@ impl Ui {
             children.clear();
             self.nodes[n as usize].children = children;
         }
-        if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
+        if self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.retain(|id| id.idx != n);
         }
         if self.glass_of(n).is_some() {
@@ -1550,7 +1610,7 @@ impl Ui {
         }
         self.selection_node_gone(n);
         // Only a node with a running change is queued, so only it needs taking out.
-        if self.nodes[n as usize].anim.is_some() {
+        if self.nodes[n as usize].rare.anim.is_some() {
             self.animating.retain(|&x| x != n);
         }
         if self.node_drag == n {
@@ -1695,7 +1755,7 @@ impl Ui {
         let before = &*node.paint;
         // A running transition may have finished unseen, moving the opacity
         // shown since the layer was encoded. Replacing it must encode again.
-        let was_animating = node.anim.is_some();
+        let was_animating = node.rare.anim.is_some();
         let mut paint = before.clone();
         f(&mut paint);
         let mut changed = paint != *before;
@@ -1703,8 +1763,10 @@ impl Ui {
             changed = paint != *before;
         }
         if changed {
-            for state in [&mut node.hover, &mut node.active, &mut node.focus].into_iter().flatten() {
-                state.paint = state.refine.apply(&paint);
+            if let Some(Rare { hover, active, focus, .. }) = node.rare.get_mut() {
+                for state in [hover, active, focus].into_iter().flatten() {
+                    state.paint = state.refine.apply(&paint);
+                }
             }
             let opacity_changed = paint.opacity != before.opacity || was_animating;
             let image_changed = paint.image.map(|f| f.id) != before.image.map(|f| f.id);
@@ -1804,7 +1866,7 @@ impl Ui {
                 continue;
             }
             let text = node.text.as_ref().map_or(0, |t| t.text.len().min(FADE_MIN_WEIGHT as usize) as u32);
-            let weight = if node.painter.is_some() { FADE_MIN_WEIGHT } else { 1 + text };
+            let weight = if node.rare.painter.is_some() { FADE_MIN_WEIGHT } else { 1 + text };
             if weight >= *left {
                 return true;
             }
@@ -1821,7 +1883,7 @@ impl Ui {
     pub(crate) fn shown_paint(&self, n: u32) -> std::borrow::Cow<'_, Paint> {
         let node = &self.nodes[n as usize];
         let target = node.paint();
-        match &node.anim {
+        match &node.rare.anim {
             Some(anim) => std::borrow::Cow::Owned(anim.paint_at(target, self.now)),
             None => std::borrow::Cow::Borrowed(target),
         }
@@ -1831,11 +1893,11 @@ impl Ui {
     /// its target, if the node has a transition.
     pub(crate) fn transition_from(&self, n: u32) -> Option<Shown> {
         let node = &self.nodes[n as usize];
-        node.transition.as_ref()?;
+        node.rare.transition.as_ref()?;
         let target = node.paint().clone();
-        let velocity = node.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
+        let velocity = node.rare.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
         let mut paint = self.shown_paint(n).into_owned();
-        if node.tints && node.anim.is_some() {
+        if node.tints && node.rare.anim.is_some() {
             // Between two colours, the inherited one among them: what it shows now is the start of the next change.
             paint.text_color = Some(self.text_color_of(n));
         }
@@ -1852,19 +1914,19 @@ impl Ui {
         if *node.paint() == from.target {
             return;
         }
-        let Some(timing) = node.transition.as_deref().copied() else { return };
+        let Some(timing) = node.rare.transition.as_deref().copied() else { return };
         let velocity = if matches!(timing, Timing::Spring { .. }) { from.velocity } else { Velocity::default() };
         // A spring at its new target that still has speed keeps moving.
         let at_rest = from.paint == *node.paint() && velocity == Velocity::default();
         if reduced || at_rest {
-            node.anim = None;
+            node.rare.anim = None;
             // Queued only while a change runs, so the node leaves the queue with its change.
             self.animating.retain(|&x| x != n);
             return;
         }
         // A change before the node is first drawn keeps its enter waiting.
-        let start = node.anim.as_deref().is_none_or(|a| a.start.is_some()).then_some(now);
-        node.anim = Some(Box::new(Anim { from: from.paint, start, timing, velocity }));
+        let start = node.rare.anim.as_deref().is_none_or(|a| a.start.is_some()).then_some(now);
+        node.rare.anim = Some(Box::new(Anim { from: from.paint, start, timing, velocity }));
         if !self.animating.contains(&n) {
             self.animating.push(n);
         }
@@ -1883,7 +1945,7 @@ impl Ui {
             return inherited;
         }
         let target = node.paint().text_color.unwrap_or(inherited);
-        match &node.anim {
+        match &node.rare.anim {
             Some(anim) => anim.color_at(anim.from.text_color.unwrap_or(inherited), target, self.now),
             None => target,
         }
@@ -1931,7 +1993,7 @@ impl Ui {
             if child.own_text_color {
                 continue;
             }
-            if child.text.is_some() || child.icon.is_some() {
+            if child.text.is_some() || child.rare.icon.is_some() {
                 self.queue_paint(c);
             }
             self.queue_tinted(c);
@@ -1960,9 +2022,9 @@ impl Ui {
         let Some(n) = self.resolve(id) else { return };
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
-        let mut refine = node.hover.take().map(|h| h.refine).unwrap_or_default();
+        let mut refine = node.rare.hover.take().map(|h| h.refine).unwrap_or_default();
         f(&mut refine);
-        node.hover = Some(StatePaint::new(refine, &node.paint));
+        node.rare.hover = Some(StatePaint::new(refine, &node.paint));
         // A node with a hover paint can be the hovered one, so the hover may move.
         self.hover_stale = true;
         self.promote(n);
@@ -2010,7 +2072,7 @@ impl Ui {
         if node.disabled() == disabled {
             return;
         }
-        node.handlers.get_or_insert_default().disabled = disabled;
+        node.rare.handlers.get_or_insert_default().disabled = disabled;
         if self.focused != NONE && self.is_disabled(self.focused) {
             self.blur();
         }
@@ -2029,7 +2091,8 @@ impl Ui {
     pub fn set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>) {
         let Some(n) = self.resolve(id) else { return };
         let tracks = clean_tracks(tracks);
-        let Some(grid) = self.nodes[n as usize].grid.as_deref_mut().filter(|g| g.container) else { return };
+        let rare = self.nodes[n as usize].rare.get_mut();
+        let Some(grid) = rare.and_then(|r| r.grid.as_deref_mut()).filter(|g| g.container) else { return };
         if grid.columns == tracks {
             return;
         }
@@ -2129,7 +2192,7 @@ impl Ui {
     /// is fitted into it, so nothing is laid out. Does nothing for another node.
     pub fn set_icon(&mut self, id: NodeId, icon: IconId) {
         let Some(n) = self.resolve(id) else { return };
-        let shown = &mut self.nodes[n as usize].icon;
+        let shown = &mut self.nodes[n as usize].rare.icon;
         if shown.is_some_and(|shown| shown != icon) {
             *shown = Some(icon);
             self.queue_paint(n);
@@ -2148,7 +2211,7 @@ impl Ui {
             }
             // The first change copies a style the node shares; later ones change its own.
             Rc::make_mut(&mut t.style).color = color;
-        } else if self.nodes[n as usize].icon.is_some() {
+        } else if self.nodes[n as usize].rare.icon.is_some() {
             let node = &mut self.nodes[n as usize];
             if node.ts.color == color && !inherits {
                 node.own_text_color = true;
@@ -2186,13 +2249,13 @@ impl Ui {
     /// Replaces the click handler of the node. Does nothing for a stale id.
     pub fn set_on_click(&mut self, id: NodeId, handler: Handler) {
         let Some(n) = self.resolve(id) else { return };
-        self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_click = Some(handler);
+        self.nodes[n as usize].rare.handlers.get_or_insert_with(Default::default).on_click = Some(handler);
     }
 
     /// Replaces the scroll handler of the node, as [`El::on_scroll`]. Does nothing for a stale id.
     pub fn set_on_scroll(&mut self, id: NodeId, handler: Handler) {
         let Some(n) = self.resolve(id) else { return };
-        self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_scroll = Some(handler);
+        self.nodes[n as usize].rare.handlers.get_or_insert_with(Default::default).on_scroll = Some(handler);
     }
 }
 

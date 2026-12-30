@@ -504,7 +504,7 @@ fn a_page_root_with_a_label_is_a_group_and_with_a_role_keeps_it() {
 fn an_overlay_host_with_a_click_but_no_role_or_label_is_not_listed() {
     let mut ui = ui_of(labelled("page"));
     let host = ui.id(ui.overlay_host);
-    ui.nodes[ui.overlay_host as usize].handlers =
+    ui.nodes[ui.overlay_host as usize].rare.handlers =
         Some(Box::new(crate::tree::Handlers { on_click: Some(Box::new(|_, _| {})), ..Default::default() }));
     let o = ui.open_overlay(labelled("o"), Overlay::default());
     let found: Vec<(NodeId, Option<NodeId>)> = ui.access_tree().iter().map(|n| (n.id, n.parent)).collect();

@@ -196,7 +196,7 @@ impl Ui {
     pub fn key_first(&mut self, key: &Key) -> bool {
         self.catch_up();
         let host = self.focused_host();
-        let input = if host == NONE { None } else { self.nodes[host as usize].input.as_deref() };
+        let input = if host == NONE { None } else { self.nodes[host as usize].rare.input.as_deref() };
         if !input.is_some_and(|i| i.keys_first && i.edit.marked.is_none()) {
             return false;
         }
@@ -362,7 +362,7 @@ impl Ui {
         }
         let old_shown = if self.focus_keyboard { old } else { NONE };
         self.focused = target;
-        let input = target != NONE && self.nodes[target as usize].input.is_some();
+        let input = target != NONE && self.nodes[target as usize].rare.input.is_some();
         self.focus_keyboard = (keyboard || input) && target != NONE;
         let shown = if self.focus_keyboard { target } else { NONE };
         self.drag_input = NONE;
@@ -414,7 +414,7 @@ impl Ui {
     /// The room kept free around a node: its focus ring's width and gap. A
     /// negative or not finite value counts as 0, and a node without a ring has none.
     fn ring_room(&self, n: u32) -> f32 {
-        let Some(ring) = self.nodes[n as usize].focus.as_ref().and_then(|f| f.paint.ring) else { return 0. };
+        let Some(ring) = self.nodes[n as usize].rare.focus.as_ref().and_then(|f| f.paint.ring) else { return 0. };
         let clean = |v: f32| if v.is_finite() { v.max(0.) } else { 0. };
         clean(ring.width) + clean(ring.gap)
     }

@@ -72,7 +72,7 @@ impl Ui {
         let output = match node.style.display {
             Display::None => return self.hide(n),
             Display::Flex => compute_flex(self, n, input),
-            _ if node.grid.as_ref().is_some_and(|g| g.container) => {
+            _ if node.rare.grid.as_ref().is_some_and(|g| g.container) => {
                 let output = compute_grid(self, n, input);
                 self.layout_scratch.tells_open = true;
                 output
@@ -130,7 +130,7 @@ impl Ui {
             }
             // An input's field is painted in the input's own layer, and clamps
             // its scroll to the box when it is encoded, so the box moving encodes it too.
-            let field = node.input.is_some().then(|| node.children[0]);
+            let field = node.rare.input.is_some().then(|| node.children[0]);
             let layer = node.layer;
             self.touch_in(n, layer);
             self.mark_partial(layer);
@@ -297,7 +297,7 @@ fn reads_parent_height(style: &Style) -> bool {
 /// Whether the layout of a node reads the height it is offered. A text is as high as its lines, and a block as its
 /// children, which it offers any height.
 fn reads_offered_height(node: &Node) -> bool {
-    node.text.is_none() && (node.style.display == Display::Flex || node.grid.as_ref().is_some_and(|g| g.container))
+    node.text.is_none() && (node.style.display == Display::Flex || node.rare.grid.as_ref().is_some_and(|g| g.container))
 }
 
 /// The question as the cache keeps it: without what the node does not read. Questions that can only have the same
@@ -582,7 +582,7 @@ impl Ui {
     fn reaches_parent_alike(&self, n: u32, fresh: &LayoutOutput, kept: &LayoutOutput) -> bool {
         let node = &self.nodes[n as usize];
         let in_grid =
-            node.parent != NONE && self.nodes[node.parent as usize].grid.as_ref().is_some_and(|g| g.container);
+            node.parent != NONE && self.nodes[node.parent as usize].rare.grid.as_ref().is_some_and(|g| g.container);
         let contained = !in_grid && node.style.contain.contains_scrollable_overflow();
         let sized_outside = in_grid || node.style.position.is_out_of_flow();
         let reach = |o: &LayoutOutput| {

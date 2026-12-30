@@ -135,16 +135,7 @@ impl Node {
         self.live = false;
         self.style = Shared::default();
         self.paint = Shared::default();
-        self.grid = None;
-        self.hover = None;
-        self.active = None;
-        self.focus = None;
-        self.transition = None;
-        self.anim = None;
-        self.handlers = None;
-        self.input = None;
-        self.painter = None;
-        self.access = None;
+        self.rare = Default::default();
         self.cache.reset();
         debug_assert!(self.parent != NONE, "a root is never freed");
         self.text.take()
