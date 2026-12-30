@@ -8,4 +8,9 @@ system=$(xcrun simctl list runtimes | sed -n 's/^iOS .* - \(com\.apple\.CoreSimu
 device=$(xcrun simctl create organza "$kind" "$system")
 echo "$device" > "$1/device"
 xcrun simctl bootstatus "$device" -b
+# The stream of the log, push messages, widgets, shortcuts and health. The test needs none of them, and on a machine with
+# three cores they keep the page and the keyboard waiting.
+for service in diagnosticd apsd chronod siriactionsd healthd; do
+    xcrun simctl spawn "$device" launchctl bootout "system/com.apple.$service" || echo "$service was not turned off"
+done
 echo "$kind on $system is started: $device"
