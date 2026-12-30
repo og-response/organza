@@ -147,6 +147,7 @@ pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
+pub use scene::Letter;
 pub use scroll_metrics::ScrollMetrics;
 pub use shadow::{Shadow, Shadows};
 pub use shelves::{Room, Shelves};
@@ -190,6 +191,8 @@ mod layout_record_tests;
 mod layout_scratch_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod letters_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

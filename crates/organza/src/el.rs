@@ -15,6 +15,7 @@ use crate::geom::{Corners, Point};
 use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent, PressEvent};
+use crate::scene::Letter;
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
 use crate::shared::Shared;
@@ -308,7 +309,7 @@ pub(crate) struct Parts {
     pub(crate) access: Option<Box<Access>>,
     /// What names the element among its siblings. See [`El::key`].
     pub(crate) key: Option<std::num::NonZeroU64>,
-    /// What few elements have, and only for a view.
+    /// What few elements have.
     pub(crate) own: Option<Box<crate::view::Own>>,
 }
 
@@ -1326,6 +1327,17 @@ impl El {
     /// Keeps the text on one line. It then runs past the box rather than wrap.
     pub fn whitespace_nowrap(mut self) -> Self {
         self.refine().wrap = Some(false);
+        self
+    }
+    /// Draws each letter of the text as `f` says, for an effect: moved, scaled, faded, blurred, in other colours, or as
+    /// another letter. `f` changes a [`Letter`]. The text stays one node: its layout, its lines, its selection and what a
+    /// screen reader hears are those of the text without it.
+    ///
+    /// `f` runs when the text is drawn. For an effect that moves, call [`Ui::repaint`] on the node in each step of an
+    /// animation, and let `f` read what the animation has changed. It is for a [`text()`] or a [`crate::rich_text`] itself,
+    /// and is not inherited.
+    pub fn letter_effect(mut self, f: impl Fn(&mut Letter) + 'static) -> Self {
+        self.0.own.get_or_insert_default().letters = Some(Rc::new(f));
         self
     }
     /// Limits the text to `n` lines. Text left out ends the last line in "…". 0 takes the limit away.

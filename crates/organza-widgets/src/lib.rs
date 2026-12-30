@@ -12,6 +12,7 @@
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
 //! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
 //!
 //! ```
 //! use organza::{Ui, div, size, text::FakeText};
@@ -52,6 +53,7 @@ mod description;
 mod dialog;
 mod dock;
 mod drawer;
+mod effects;
 mod empty;
 mod field;
 mod find;
@@ -114,6 +116,7 @@ pub use confirm::Confirm;
 pub use date::Date;
 pub use dock::{DockLayout, DockOptions, DockPanel, NoDockLayout};
 pub use drawer::DrawerSide;
+pub use effects::Reveal;
 pub use field::Field;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;

@@ -120,7 +120,7 @@ fn is_same(a: &Rc<dyn Drawn>, b: &Rc<dyn Drawn>) -> bool {
     std::ptr::addr_eq(Rc::as_ptr(a), Rc::as_ptr(b))
 }
 
-/// What an element has only in or for a view. Few elements have it, so it is apart.
+/// What few elements have, so it is apart: most of it is only in or for a view.
 #[derive(Default)]
 pub(crate) struct Own {
     /// The view the element stands for.
@@ -128,6 +128,8 @@ pub(crate) struct Own {
     locals: Vec<Rc<dyn Remembered>>,
     /// Whether what is in the element is the widget's own. See [`El::keep_children`].
     keeps_children: bool,
+    /// How the app draws the letters of the text. See [`El::letter_effect`].
+    pub(crate) letters: Option<crate::scene::LetterPaint>,
 }
 
 impl<S: 'static> View<S> {
@@ -432,6 +434,10 @@ impl Parts {
     fn keeps_children(&self) -> bool {
         self.own.as_ref().is_some_and(|own| own.keeps_children)
     }
+
+    fn has_letters(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.letters.is_some())
+    }
 }
 
 type Memories<'a> = Vec<&'a Rc<dyn Remembered>>;
@@ -515,6 +521,7 @@ impl Kept {
         old.text.is_some() == new.text.is_some()
             && old.icon.is_some() == new.icon.is_some()
             && old.painter.is_some() == new.painter.is_some()
+            && old.has_letters() == new.has_letters()
             && old.layer == new.layer
             && kind(&old.input) == kind(&new.input)
             && glass(&old.handlers) == glass(&new.handlers)
@@ -571,15 +578,24 @@ fn copy_of(parts: &Parts) -> Parts {
         }),
         access: parts.access.clone(),
         key: None,
-        own: parts
-            .own
-            .as_ref()
-            .map(|own| Box::new(Own { view: None, locals: own.locals.clone(), keeps_children: own.keeps_children })),
+        own: parts.own.as_ref().map(|own| {
+            Box::new(Own {
+                view: None,
+                locals: own.locals.clone(),
+                keeps_children: own.keeps_children,
+                letters: own.letters.as_ref().map(|_| no_letters()),
+            })
+        }),
     }
 }
 
 /// A painter stands for "it had one". The real one may hold the view, which then would hold itself.
 fn no_painter() -> crate::canvas::Painter {
+    Rc::new(|_| {})
+}
+
+/// As [`no_painter`], for the effect of a text.
+fn no_letters() -> crate::scene::LetterPaint {
     Rc::new(|_| {})
 }
 
@@ -857,6 +873,10 @@ impl Ui {
             self.queue_paint(n);
         } else {
             new.painter = None;
+        }
+        if let Some(letters) = new.own.as_mut().and_then(|own| own.letters.as_mut()) {
+            self.nodes[n as usize].rare.letters = Some(std::mem::replace(letters, no_letters()));
+            self.queue_paint(n);
         }
         if new.grid != old.grid {
             self.nodes[n as usize].rare.grid = new.grid.clone();
