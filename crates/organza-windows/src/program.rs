@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -37,8 +38,9 @@ thread_local! {
     pub(crate) static MENU: Cell<Hwnd> = const { Cell::new(ptr::null_mut()) };
     /// The windows that have a page, the oldest first.
     static WINDOWS: RefCell<Vec<Weak<Window>>> = const { RefCell::new(Vec::new()) };
-    /// What the system keeps for those that the loop opened.
-    static OPENED: RefCell<Vec<Opened>> = const { RefCell::new(Vec::new()) };
+    /// What the system keeps for those that the loop opened. They are not dropped when the program ends: the system
+    /// would do that in the middle of its own end, where a window or a device can no longer be let go of.
+    static OPENED: RefCell<ManuallyDrop<Vec<Opened>>> = const { RefCell::new(ManuallyDrop::new(Vec::new())) };
     /// What pages want done on other pages.
     static TASKS: RefCell<VecDeque<(WindowId, PageTask)>> = const { RefCell::new(VecDeque::new()) };
 }
@@ -186,8 +188,7 @@ fn let_go() {
         return;
     }
     // The system calls the window's procedure while it goes, so nothing is borrowed then.
-    let (gone, open): (Vec<_>, Vec<_>) = OPENED.take().into_iter().partition(is_closed);
-    OPENED.set(open);
+    let gone: Vec<_> = OPENED.with_borrow_mut(|all| all.extract_if(.., |opened| is_closed(opened)).collect());
     drop(gone);
 }
 

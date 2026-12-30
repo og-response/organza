@@ -208,13 +208,22 @@ pub fn two_windows_share_the_program() {
     assert_eq!(program.windows.len(), 2);
     assert_eq!(*said.borrow(), [(second, "from the first")]);
 
+    // The compositor still places them, and asks each for a frame in its new place.
+    let mut quiet = (0, Instant::now());
+    run_until(&mut program, "windows at rest", |_| {
+        let drawn = logs.iter().map(frames).sum();
+        if quiet.0 != drawn {
+            quiet = (drawn, Instant::now());
+        }
+        quiet.1.elapsed() > Duration::from_millis(300)
+    });
     // Only the one that animates draws.
     let still = frames(&logs[0]);
     logs[1].borrow_mut().animates = true;
     std::thread::spawn(move || on_window(second, Ui::request_frame)).join().expect("a thread");
     let before = frames(&logs[1]);
     run_until(&mut program, "frames of the second", |_| frames(&logs[1]) > before + 10);
-    assert!(frames(&logs[0]) <= still + 2, "the first one stands still");
+    assert_eq!(frames(&logs[0]), still, "the first one stands still");
 
     std::thread::spawn(move || {
         on_window(second, |ui| ui.copy_text("a word"));
