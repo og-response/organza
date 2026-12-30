@@ -9,8 +9,8 @@ use crate::color::Color;
 use crate::drop::{Carry, Drops};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::el::{
-    AnyPressHandler, DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Parts, PressHandler, Refine,
-    SpanHandler, WheelHandler, div, finite_style,
+    AnyPressHandler, DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, MoveHandler, Parts,
+    PressHandler, Refine, SpanHandler, WheelHandler, div, finite_style,
 };
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
@@ -511,6 +511,7 @@ pub(crate) struct Handlers {
     pub on_press: Option<PressHandler>,
     pub on_any_press: Option<AnyPressHandler>,
     pub on_hover: Option<HoverHandler>,
+    pub on_move: Option<MoveHandler>,
     pub on_focus_visible: Option<HoverHandler>,
     /// Called with the index of the clicked link span of a rich text.
     pub on_span: Option<Box<SpanHandler>>,

@@ -9,8 +9,9 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Confirm, Date, DrawerSide, ShortcutOptions, SidebarItem, Theme, TimeOptions,
-    Tone, TreeItem, Value,
+    CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout, DockOptions, DockPanel,
+    DrawerSide, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, Tone,
+    TreeItem, Value,
 };
 
 /// The counts of a widget.
@@ -154,6 +155,56 @@ fn cost_of_hover_card(t: &Theme) -> Cost {
     })
 }
 
+/// A chart of two series, and the pointer on one of its places.
+fn cost_of_chart(t: &Theme) -> Cost {
+    cost(chart(t), |ui, id| {
+        let pos = centre(ui, id);
+        ui.dispatch(organza::Event::MouseMove { pos });
+    })
+}
+
+fn chart(t: &Theme) -> El {
+    t.chart(WORDS, [Series::bars("One", [1., 2., 3.]), Series::line("Two", [3., 1., 2.])]).el().w(300.).h(200.)
+}
+
+/// Two texts of a thousand lines with another line in the middle, and a press on a line.
+fn diff(t: &Theme) -> El {
+    let before = "let one = 1;\n".repeat(1000);
+    let mut after = before.clone();
+    after.insert_str(13 * 500, "let two = 2;\n");
+    t.diff("rust", before, after).el().w(300.).h(200.)
+}
+
+/// The settings, and another page of them.
+fn cost_of_settings(t: &Theme) -> Cost {
+    let at = Value::new(0);
+    cost(settings(t, &at), move |ui, _| at.set(ui, 1))
+}
+
+/// Three pages of settings with one in each.
+fn settings(t: &Theme, at: impl Into<Value<usize>>) -> El {
+    let page = |word: &str| SettingsPage::new(word).group("Two", [Setting::new("Six", div().w(20.).h(20.))]);
+    t.settings(WORDS.map(page), at, &SettingsOptions::default(), |_, _| {}).w(400.).h(200.)
+}
+
+/// A chat of twenty messages, and one more.
+fn cost_of_chat(t: &Theme) -> Cost {
+    let chat = chat(t);
+    let more = chat.clone();
+    cost(chat.el().w(300.).h(200.), move |ui, _| more.push(ui, ChatMessage::own("Six")))
+}
+
+fn chat(t: &Theme) -> Chat {
+    t.chat((0..20).map(|_| ChatMessage::by("One", "Two")))
+}
+
+/// Three panels in two places.
+fn dock(t: &Theme) -> El {
+    let layout = DockLayout::row([(0.5, DockLayout::tabs(["One", "Two"])), (0.5, DockLayout::tabs(["Six"]))]);
+    let panels = WORDS.map(|word| DockPanel::new(word, word, div()));
+    t.dock(panels, layout, &DockOptions::default(), |_, _| {}).w(300.).h(200.)
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -219,6 +270,13 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("stepper", cost_of_stepper(&t)),
         ("hover card", cost_of_hover_card(&t)),
         ("description list", cost(t.description_list([("One", div().h(20.))]), |_, _| {})),
+        ("chart", cost_of_chart(&t)),
+        ("pie chart", cost(t.pie_chart([("One", 1.), ("Two", 2.)], |v| v.to_string()), |_, _| {})),
+        ("diff", cost(diff(&t), press_on(&[]))),
+        ("carousel", cost(t.carousel(pages(), 0, |_, _| {}).w(300.), press_on(&[1, 2]))),
+        ("settings page", cost_of_settings(&t)),
+        ("chat", cost_of_chat(&t)),
+        ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -287,6 +345,13 @@ fn every_widget_costs_what_the_table_says() {
         ("stepper", budget(18, 20, 12, 11, 1)),
         ("hover card", budget(1, 0, 3, 0, 1)),
         ("description list", budget(4, 3, 0, 0, 0)),
+        ("chart", budget(33, 31, 13, 23, 1)),
+        ("pie chart", budget(13, 18, 0, 0, 0)),
+        ("diff", budget(27, 148, 0, 10, 1)),
+        ("carousel", budget(20, 15, 5, 12, 18)),
+        ("settings page", budget(56, 38, 40, 13, 1)),
+        ("chat", budget(172, 86, 30, 5, 1)),
+        ("dock", budget(23, 24, 9, 14, 1)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -351,6 +416,13 @@ fn a_page_of_every_widget_rests() {
         .child(t.stepper(&WORDS, 1, |_, _| {}))
         .child(t.hover_card(div().w(80.).h(20.), || div().h(20.)))
         .child(t.description_list([("One", div().h(20.))]))
+        .child(chart(&t))
+        .child(t.pie_chart([("One", 1.), ("Two", 2.)], |v| v.to_string()))
+        .child(diff(&t))
+        .child(t.carousel(WORDS.map(|word| (word, div().h(20.))), 0, |_, _| {}))
+        .child(settings(&t, 0))
+        .child(chat(&t).el().h(100.))
+        .child(dock(&t))
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

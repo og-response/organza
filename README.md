@@ -80,7 +80,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   split button, text field, text area, checkbox, switch,
   radio group, segmented control, slider, select, combobox, multi select, number field, time field, one-time code
   field, shortcut field, rating, calendar, date picker, field with a label, a hint and an error, a question before something is done,
-  sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, table, tree, split pane, card, divider, avatar, badge, key cap, progress bar,
+  sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table, tree, chart, diff, chat, split pane, card, divider, avatar, badge, key cap, progress bar,
   meter, rolling number, spinner, skeleton, callout, empty state, description list, context menu, command palette, dialog, popover, hover card,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with

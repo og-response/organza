@@ -8,8 +8,8 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Date, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem,
-    Value,
+    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, Series, Setting,
+    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
 };
 
 /// A generator of numbers for the random test.
@@ -43,6 +43,7 @@ struct State {
     error: Option<String>,
     color: Color,
     keys: Option<Key>,
+    layout: Option<DockLayout>,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -141,6 +142,53 @@ fn draw_ways(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// A panel with a `content` for each of `names`, of which the first does not close.
+fn panels(names: &[&str], content: impl Fn(&str) -> El) -> Vec<DockPanel> {
+    let panel = |(i, &name): (usize, &&str)| {
+        let panel = DockPanel::new(name, name, content(name));
+        if i == 0 { panel } else { panel.closable() }
+    };
+    names.iter().enumerate().map(panel).collect()
+}
+
+/// All panels in two places.
+fn two_places() -> DockLayout {
+    let [a, b, rest @ ..] = NAMES;
+    DockLayout::row([(0.5, DockLayout::tabs([a, b])), (0.5, DockLayout::tabs(rest))])
+}
+
+/// Two rows of values for a chart with the names `names`.
+fn series(names: &[&str], share: f32) -> [Series; 2] {
+    let values =
+        |by: f64| names.iter().enumerate().map(|(i, _)| (i as f64 + f64::from(share)) * by).collect::<Vec<_>>();
+    [Series::bars("One", values(1.)), Series::line("Two", values(2.5))]
+}
+
+/// Those that fill a part of a window. A search in the settings and what is unfolded in a diff are in no state, so
+/// these are in [`unheard_large`] alone.
+fn draw_large(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let cents = state.cents;
+    let words = move |v: f64| if cents { format!("{v:.2} c") } else { format!("${v:.0}") };
+    let mut chart = theme.chart(names.iter().copied(), series(names, state.share)).format(words);
+    if state.tip {
+        chart = chart.stacked().range(0. ..=state.most);
+    }
+    let parts = names.iter().enumerate().map(|(i, &name)| (name, i as f64 + 1.));
+    let pages = names.iter().map(|&name| (name, div().h(60.).child(text(name))));
+    let layout = state.layout.clone().unwrap_or_else(two_places);
+    let layout_to = view.on_value(|s: &mut State, layout| s.layout = Some(layout));
+    let rows = [
+        chart.el().h(200.),
+        theme.pie_chart(parts, words).h(200.),
+        theme.carousel(pages, state.chosen, chosen()),
+        theme.dock(panels(names, |name| text(name)), layout, &DockOptions::default(), layout_to).h(400.),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 fn seeds() -> u64 {
     std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
 }
@@ -196,7 +244,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(15) {
+    match rng.below(16) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -210,6 +258,7 @@ fn change(s: &mut State, rng: &mut Rng) {
         10 => s.time = Time::new(rng.below(25) as u8, rng.below(60) as u8, 0),
         11 => s.error = [None, Some("Wrong"), Some("")][rng.below(3)].map(str::to_string),
         12 => s.color = organza::rgba([0xff0000ff, 0x808080ff, 0x00000000, 0x12ab56cd][rng.below(4)]),
+        14 => s.layout = [None, Some(DockLayout::tabs(NAMES[1..].iter().copied()))][rng.below(2)].clone(),
         13 => s.keys = [None, Some("f5"), Some("cmd-s")][rng.below(3)].map(|keys| keys.parse().expect("a key")),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
@@ -251,6 +300,11 @@ fn a_page_drawn_again_from_its_state_is_the_page_made_anew() {
 #[test]
 fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_ways);
+}
+
+#[test]
+fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_large);
 }
 
 fn is_as_made_anew(draw: fn(&State, &View<State>) -> El) {
@@ -357,6 +411,35 @@ fn unheard_ways(dark: &bool, _: &View<bool>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// The large ones, in the same way.
+fn unheard_large(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let before = "fn one() {\n    two();\n}\n".repeat(12);
+    let after = before.replacen("two", "three", 2);
+    let page = |name: &'static str| {
+        let settings =
+            [Setting::new("Mail", theme.switch(true, |_, _| {})), Setting::new(name, theme.text_field(name))];
+        SettingsPage::new(name).group("All", settings)
+    };
+    let diff = theme.diff("rust", before, after).options(DiffOptions { context: 1, ..DiffOptions::default() });
+    let rows = [
+        theme.chart(NAMES, series(&NAMES, 0.5)).el().h(180.),
+        theme.pie_chart([("One", 1.), ("Two", 2.)], |v| v.to_string()).h(150.),
+        theme.carousel(NAMES.map(|name| (name, div().h(60.).child(text(name)))), 1, |_, _| {}),
+        theme.settings(NAMES[..3].iter().map(|&name| page(name)), 0, &SettingsOptions::default(), |_, _| {}).h(300.),
+        diff.el().h(200.),
+        theme
+            .dock(
+                panels(&NAMES, |name| theme.text_field(name).w(60.)),
+                two_places(),
+                &DockOptions::default(),
+                |_, _| {},
+            )
+            .h(300.),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 #[test]
 fn a_page_drawn_again_with_no_other_state_keeps_what_the_user_did() {
     keeps_what_the_user_did(unheard);
@@ -365,6 +448,11 @@ fn a_page_drawn_again_with_no_other_state_keeps_what_the_user_did() {
 #[test]
 fn a_page_of_bars_and_ways_drawn_again_keeps_what_the_user_did() {
     keeps_what_the_user_did(unheard_ways);
+}
+
+#[test]
+fn a_page_of_large_widgets_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_large);
 }
 
 fn keeps_what_the_user_did(unheard: fn(&bool, &View<bool>) -> El) {
@@ -385,6 +473,9 @@ fn keeps_what_the_user_did(unheard: fn(&bool, &View<bool>) -> El) {
             }
             same(&told(&ui), &before, &format!("seed {seed}, step {step}, dark and light again"));
         }
+        // What shows for the focus, such as the values of a chart, goes in the frame after it.
+        ui.blur();
+        ui.prepare();
         let before = stops(&mut ui);
         view.update(&mut ui, |dark| *dark = !*dark);
         ui.prepare();

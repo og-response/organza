@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -3884,6 +3885,39 @@ fn every_scroll_handler_runs_and_set_on_scroll_replaces_them_all() {
     ui.set_on_scroll(id, Box::new(logged(&log, "replaced")));
     ui.scroll_to(id, 20.);
     assert_eq!(*log.borrow(), ["replaced"]);
+}
+
+#[test]
+fn a_move_is_heard_by_each_node_the_pointer_is_in_with_the_point_in_its_box() {
+    let log: Rc<RefCell<Vec<(&str, Point)>>> = Rc::default();
+    let note = |name: &'static str| {
+        let log = log.clone();
+        move |_: &mut Ui, _: NodeId, at: Point| log.borrow_mut().push((name, at))
+    };
+    let inner = div().w(40.).h(20.).on_move(note("inner")).on_move(note("again"));
+    let page = div().p(10.).child(div().w(100.).h(80.).p(10.).on_move(note("outer")).child(inner));
+    let mut ui = ui(page);
+    ui.prepare();
+    assert!(ui.dispatch(Event::MouseMove { pos: point(25., 30.) }));
+    let at = point(5., 10.);
+    assert_eq!(log.take(), [("inner", at), ("again", at), ("outer", point(15., 20.))]);
+    ui.dispatch(Event::MouseMove { pos: point(105., 85.) });
+    assert_eq!(log.take(), [("outer", point(95., 75.))]);
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.dispatch(Event::MouseExit);
+    assert!(log.borrow().is_empty(), "it is over neither");
+}
+
+#[test]
+fn a_handler_of_a_move_may_remove_the_node_it_is_on() {
+    let log: Rc<RefCell<Vec<Point>>> = Rc::default();
+    let heard = log.clone();
+    let inner = div().w(40.).h(20.).on_move(|ui, id, _| ui.remove(id));
+    let mut ui = ui(div().size(100.).on_move(move |_, _, at| heard.borrow_mut().push(at)).child(inner));
+    ui.prepare();
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.dispatch(Event::MouseMove { pos: point(6., 5.) });
+    assert_eq!(*log.borrow(), [point(5., 5.), point(6., 5.)]);
 }
 
 #[test]

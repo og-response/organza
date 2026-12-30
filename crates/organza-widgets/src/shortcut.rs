@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use organza::style::Display;
 use organza::{
-    AccessValue, Canvas, Cursor, El, KEY_NAMES, Key, Lasting, Local, Role, Slot, Ui, canvas, div, point, text,
+    AccessValue, Canvas, Color, Cursor, El, KEY_NAMES, Key, Lasting, Local, Role, Slot, Ui, canvas, div, point, text,
 };
 
 use crate::callback::Callback;
@@ -143,6 +143,16 @@ impl Show<Option<Key>> for Recorder {
     }
 }
 
+/// The mark of what takes something away.
+pub(crate) fn cross(ink: Color) -> El {
+    let mark = canvas(move |c: &mut Canvas| {
+        let (w, h) = (c.size.w, c.size.h);
+        c.line(point(0., 0.), point(w, h), 1.5, ink);
+        c.line(point(w, 0.), point(0., h), 1.5, ink);
+    });
+    mark.size(CROSS)
+}
+
 impl Theme {
     /// A field that shows a shortcut and takes another one from the keyboard.
     /// A press, Enter or Space has it wait for the keys. The next ones with
@@ -185,11 +195,6 @@ impl Theme {
         let recorder = Local::of(&recorder);
         let now = recorder.get();
         let (press, keys, left, clear) = (recorder.clone(), recorder.clone(), recorder.clone(), recorder.clone());
-        let cross = canvas(move |c: &mut Canvas| {
-            let (w, h) = (c.size.w, c.size.h);
-            c.line(point(0., 0.), point(w, h), 1.5, ink);
-            c.line(point(w, 0.), point(0., h), 1.5, ink);
-        });
         let cross = div()
             .slot(&now.cross)
             // Backspace does it for a screen reader.
@@ -203,7 +208,7 @@ impl Theme {
             .hover_bg(self.hover)
             .active_bg(self.pressed)
             .when(!is_set, El::hidden)
-            .child(cross.size(CROSS))
+            .child(cross(ink))
             .on_click(move |ui, _| clear.get().take(ui, None));
         let label = text(&*words)
             .slot(&now.label)
