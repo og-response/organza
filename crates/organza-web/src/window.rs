@@ -122,7 +122,6 @@ impl Clipboard for Copied {
 struct Live {
     renderer: Renderer,
     shell: Shell,
-    title: String,
     /// The notifications that are shown, in the order of their numbers.
     notices: Vec<NotificationId>,
     /// Whether the page showed text that the browser composes.
@@ -148,7 +147,7 @@ impl Live {
         shell.set_max_fps(options.max_fps);
         shell.ui().request_frame();
         sys::title(&options.title);
-        Live { renderer, shell, title: options.title, notices: Vec::new(), composing: false }
+        Live { renderer, shell, notices: Vec::new(), composing: false }
     }
 
     /// Runs the app when something is due, and draws. Returns the milliseconds until the next call, below 0 for none.

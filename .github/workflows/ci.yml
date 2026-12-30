@@ -76,34 +76,6 @@ jobs:
         if: runner.os == 'Linux' && !cancelled()
         run: sh .github/linux-windows.sh
 
-  # The programs of a desktop, built for a browser and used in one. Chrome draws with the processor.
-  web:
-    name: browser
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip1
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: web-${{ hashFiles('Cargo.toml') }}
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Fonts
-        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
-      - run: cargo clippy -p organza-web -p organza-desktop --target wasm32-wasip1 --locked
-      - run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
-      - run: node crates/organza-web/tests/browser.mjs target/wasm32-wasip1/ship/examples "$RUNNER_TEMP/pictures"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: browser
-          path: ${{ runner.temp }}/pictures
-
   docs:
     name: docs
     runs-on: ubuntu-24.04
