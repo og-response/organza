@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use organza::scene::KIND_SHADER;
-use organza::{AccessNode, EditCommand, El, Event, Key, Rect, View, div, point, text};
+use organza::{EditCommand, El, Key, View, div, point, text};
 
 use crate::test_support::*;
 use crate::{Attachment, Prompt, PromptBox, Theme, ThinkingSteps, Value, Voice};
@@ -17,24 +17,6 @@ fn theme() -> Theme {
 }
 
 impl Film {
-    /// What a screen reader finds under this name.
-    fn heard(&self, label: &str) -> Option<AccessNode> {
-        self.ui.access_tree().into_iter().find(|node| node.label == label)
-    }
-
-    fn place(&self, label: &str) -> Rect {
-        self.heard(label).unwrap_or_else(|| panic!("no {label}")).bounds
-    }
-
-    fn click_the(&mut self, label: &str) {
-        let r = self.place(label);
-        let pos = point(r.x + r.w / 2., r.y + r.h / 2.);
-        self.ui.dispatch(Event::MouseMove { pos });
-        self.ui.dispatch(Event::MouseDown { pos });
-        self.ui.dispatch(Event::MouseUp { pos });
-        self.go(0.);
-    }
-
     fn write(&mut self, words: &str) {
         assert!(self.ui.edit(EditCommand::Insert(words.to_string())));
         self.go(0.);

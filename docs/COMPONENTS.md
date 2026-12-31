@@ -130,8 +130,9 @@ two: cards on a ring, in a row and in a pile that stand in depth, a card that le
 raised button and a loading screen that opens like a blind. Nor are the ten [widgets that move for a
 reason](GUIDE.md#widgets-that-move-for-a-reason) counted, such as a bar of icons that grow, a card that opens to a page and a
 button to hold, nor the [widgets for every day](GUIDE.md#widgets-for-every-day): a board of cards, a list to put in order, a range of
-days, a slider with two knobs, a place for files with a row for each, a timeline, a grid of activity, a grid of pictures with a
-viewer, a tour of the app and a switch from light to dark. Nor are the three [for an assistant](GUIDE.md#an-assistant): a ball that
+days, a slider with two knobs, a place for files with a row for each, a timeline, a grid of activity, a grid of pictures or a
+wall of photos with a viewer, a tour of the app and a switch from light to dark. Nor is a [pile of
+notifications](GUIDE.md#a-pile-of-notifications), nor are the three [for an assistant](GUIDE.md#an-assistant): a ball that
 moves with a voice, a box to ask in and the steps of its thoughts, the two [to plan on](GUIDE.md#nodes-with-links-and-a-plan-by-days):
 nodes with links and a plan by days, the two for [data that lives](GUIDE.md#data-that-lives): a globe on which light flies between
 places and ribbons that show how much goes from where to where, or the four [that are half an

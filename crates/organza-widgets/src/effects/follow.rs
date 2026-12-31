@@ -2,9 +2,9 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use organza::{Curve, NodeId, Timing, Ui};
+use organza::{Curve, NodeId, Point, Timing, Ui, point};
 
 /// The longest step of a spring, in seconds. A frame that comes later counts as this.
 pub(crate) const LONGEST: f32 = 0.05;
@@ -62,6 +62,33 @@ impl Spring {
     /// Goes to its aim at once.
     pub fn jump(&mut self) {
         *self = Spring::at(self.aim);
+    }
+}
+
+/// How far back it is looked for the speed of the pointer, and how long the pointer may stand still and still have it.
+const LATELY: Duration = Duration::from_millis(80);
+
+/// How fast the pointer goes in a drag, by its last few places.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Pace(Option<[(Instant, Point); 2]>);
+
+impl Pace {
+    /// Notes that the pointer is at `p` now.
+    pub fn note(&mut self, ui: &Ui, p: Point) {
+        let now = ui.frame_time();
+        let [from, last] = self.0.unwrap_or([(now, p); 2]);
+        let from = if now.saturating_duration_since(from.0) > LATELY { last } else { from };
+        self.0 = Some([from, (now, p)]);
+    }
+
+    /// The speed in logical pixels a second. A pointer that stood still before it let go has none.
+    pub fn speed(&self, ui: &Ui) -> Point {
+        let Some([from, last]) = self.0 else { return point(0., 0.) };
+        let secs = last.0.saturating_duration_since(from.0).as_secs_f32();
+        if secs < 0.008 || ui.frame_time().saturating_duration_since(last.0) > LATELY {
+            return point(0., 0.);
+        }
+        point((last.1.x - from.1.x) / secs, (last.1.y - from.1.y) / secs)
     }
 }
 
