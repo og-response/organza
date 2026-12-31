@@ -39,6 +39,8 @@ const THREE_LINES: f32 = 62.;
 const EDGE: f32 = 8.;
 /// How far a press moves before it is a drag.
 const START: f32 = 4.;
+/// How long a finger rests on an event until it holds it. One that moves before scrolls the hours.
+const HOLD: Duration = Duration::from_millis(350);
 /// How far events come from when another week shows.
 const SLIDE: f32 = 28.;
 /// The size of small text as a share of the text size.
@@ -248,12 +250,20 @@ struct Lift {
     hand: Option<(Part, f32)>,
 }
 
+impl Lift {
+    /// How short it can be made: a step, or as long as it was when that is less.
+    fn least(&self, step: i32) -> i32 {
+        let (from, to) = self.was.span();
+        step.min(to - from)
+    }
+}
+
 /// What a press on free time does.
 #[derive(Clone, Copy)]
 enum Pull {
     /// It adds an event on this day of those that show. It began at this minute, and goes over these.
     Adds { day: usize, from: f32, over: Option<(i32, i32)> },
-    /// A finger scrolls: where the view was.
+    /// A finger scrolls, also one that came down on an event: where the view was.
     Scrolls { was: f32 },
 }
 
@@ -456,13 +466,16 @@ impl Week {
         let events = self.events();
         let blocks = self.blocks.borrow().clone();
         let lifted = self.lift.borrow().as_ref().map(|lift| lift.key.clone());
+        // One that is drawn higher than its time is long takes the room of what follows.
+        let least = (LEAST / self.options.get().hour * 60.).min(DAY as f32) as i32;
         for day in 0..self.days() {
             let date = self.shown.get().plus_days(day as i64);
             let of_day = |block: &&Rc<Block>| events[block.index.get()].day == date;
             // The lifted one lies over the others, who do not make room before it is put down.
             let (held, others): (Vec<_>, Vec<_>) =
                 blocks.iter().filter(of_day).partition(|block| Some(&block.key) == lifted.as_ref());
-            let spans: Vec<_> = others.iter().map(|block| events[block.index.get()].span()).collect();
+            let drawn = |(from, to): (i32, i32)| (from, to.max(from + least));
+            let spans: Vec<_> = others.iter().map(|block| drawn(events[block.index.get()].span())).collect();
             let others = others.into_iter().zip(lanes(&spans));
             for (block, share) in others.chain(held.into_iter().map(|block| (block, (0., 1.)))) {
                 let span = events[block.index.get()].span();
@@ -649,22 +662,32 @@ impl Week {
                 // An event that the keyboard has lifted is put down by a press.
                 self.put_down(ui, true);
                 self.pressed.set(Some(event.pos));
+                if ui.pointer_is_finger() {
+                    let (me, key) = (self.me.clone(), key.to_string());
+                    ui.after(node, HOLD, move |ui, _| {
+                        me.upgrade().into_iter().for_each(|me| me.grab(ui, &key, part));
+                    });
+                }
             }
             DragPhase::Move => {
-                if let Some(from) = self.pressed.get().filter(|from| is_far(*from, event.pos)) {
-                    self.pressed.set(None);
-                    self.has_moved.set(true);
-                    let index = self.block(key).map(|block| block.index.get());
-                    let span = index.and_then(|index| Some(self.events.get().get(index)?.span()));
-                    if let (Some(span), Some((_, minute))) = (span, self.under(ui, from)) {
-                        let edge = if part == Part::Whole { span.0 } else { span.1 };
-                        self.lift(ui, key, Some((part, minute - edge as f32)));
+                if self.scroll(ui, event.pos) {
+                    return;
+                }
+                if self.pressed.get().is_some_and(|from| is_far(from, event.pos)) {
+                    if ui.pointer_is_finger() {
+                        ui.stop_timer(node);
+                        self.has_moved.set(true);
+                        self.pull.set(self.scrolls(ui));
+                        self.scroll(ui, event.pos);
+                        return;
                     }
+                    self.grab(ui, key, part);
                 }
                 self.follow(ui);
             }
             DragPhase::End => {
                 self.pressed.set(None);
+                self.pull.set(None);
                 // The click that may follow comes at once.
                 let me = self.me.clone();
                 ui.after(node, Duration::ZERO, move |_, _| {
@@ -678,23 +701,52 @@ impl Week {
         }
     }
 
+    /// The hand takes the event that it came down on.
+    fn grab(&self, ui: &mut Ui, key: &str, part: Part) {
+        let Some(from) = self.pressed.take() else { return };
+        self.has_moved.set(true);
+        let index = self.block(key).map(|block| block.index.get());
+        let span = index.and_then(|index| Some(self.events.get().get(index)?.span()));
+        if let (Some(span), Some((_, minute))) = (span, self.under(ui, from)) {
+            let edge = if part == Part::Whole { span.0 } else { span.1 };
+            self.lift(ui, key, Some((part, minute - edge as f32)));
+        }
+    }
+
+    /// What a finger does that scrolls from here on.
+    fn scrolls(&self, ui: &Ui) -> Option<Pull> {
+        self.view.get().and_then(|view| ui.scroll_y(view)).map(|was| Pull::Scrolls { was })
+    }
+
+    /// Has the hours go with a finger that scrolls. Returns whether there is one.
+    fn scroll(&self, ui: &mut Ui, to: Point) -> bool {
+        let (Some(from), Some(Pull::Scrolls { was })) = (self.pressed.get(), self.pull.get()) else { return false };
+        self.view.get().into_iter().for_each(|view| ui.scroll_to(view, was + from.y - to.y));
+        true
+    }
+
     /// Has what is in the hand go to where the hand is, also after the view has scrolled under it.
     fn follow(&self, ui: &mut Ui) {
         let at = self.hand.get();
         let Some((day, minute)) = self.under(ui, at) else { return };
         let options = self.options.get();
         let step = options.step();
-        let lifted = self.lift.borrow().as_ref().and_then(|lift| Some((lift.hand?, lift.now.day, lift.now.span())));
-        if let Some(((part, grab), date, (from, to))) = lifted {
-            let edge = options.snap(minute - grab);
+        let lifted = self
+            .lift
+            .borrow()
+            .as_ref()
+            .and_then(|lift| Some((lift.hand?, lift.now.day, lift.was.span(), lift.least(step))));
+        if let Some(((part, grab), date, (from, to), least)) = lifted {
+            // It goes by whole steps from the time that it had, as with the arrow keys.
+            let along = |was: i32| was + options.snap(minute - grab - was as f32);
             match part {
                 Part::Whole => {
-                    let first = edge.clamp(0, DAY - (to - from));
+                    let first = along(from).clamp(0, DAY - (to - from));
                     self.go_to(ui, day, (first, first + to - from));
                 }
                 Part::End => {
                     let day = self.day_of(date).unwrap_or(day);
-                    self.go_to(ui, day, (from, edge.clamp((from + step).min(DAY), DAY)));
+                    self.go_to(ui, day, (from, along(to).clamp(from + least, DAY)));
                 }
             }
         } else if let Some(Pull::Adds { day, from, .. }) = self.pull.get() {
@@ -733,7 +785,7 @@ impl Week {
                 self.pressed.set(Some(event.pos));
                 let left = self.field.get().and_then(|field| ui.drawn_bounds(field)).map_or(0., |b| b.x + GUTTER);
                 let pull = if ui.pointer_is_finger() {
-                    self.view.get().and_then(|view| ui.scroll_y(view)).map(|was| Pull::Scrolls { was })
+                    self.scrolls(ui)
                 } else {
                     let under = self.under(ui, event.pos).filter(|_| event.pos.x > left);
                     under.map(|(day, from)| Pull::Adds { day, from, over: None })
@@ -741,13 +793,11 @@ impl Week {
                 self.pull.set(pull);
             }
             DragPhase::Move => {
-                let Some(from) = self.pressed.get() else { return };
-                match self.pull.get() {
-                    Some(Pull::Scrolls { was }) => {
-                        self.view.get().into_iter().for_each(|view| ui.scroll_to(view, was + from.y - event.pos.y));
-                    }
-                    Some(Pull::Adds { over, .. }) if over.is_some() || is_far(from, event.pos) => self.follow(ui),
-                    _ => {}
+                let Some(from) = self.pressed.get().filter(|_| !self.scroll(ui, event.pos)) else { return };
+                if let Some(Pull::Adds { over, .. }) = self.pull.get()
+                    && (over.is_some() || is_far(from, event.pos))
+                {
+                    self.follow(ui);
                 }
             }
             DragPhase::End => {
@@ -787,15 +837,15 @@ impl Week {
 
     /// Moves the lifted event as an arrow key says, or its end.
     fn nudge(&self, ui: &mut Ui, key: &str, sizes: bool) {
-        let Some((date, (from, to))) = self.lift.borrow().as_ref().map(|lift| (lift.now.day, lift.now.span())) else {
-            return;
-        };
-        let (day, step) = (self.day_of(date).unwrap_or(0), self.options.get().step());
+        let step = self.options.get().step();
+        let lifted = self.lift.borrow().as_ref().map(|lift| (lift.now.day, lift.now.span(), lift.least(step)));
+        let Some((date, (from, to), least)) = lifted else { return };
+        let day = self.day_of(date).unwrap_or(0);
         let by = if key == "up" { -step } else { step };
         match key {
             "left" => self.go_to(ui, day.saturating_sub(1), (from, to)),
             "right" => self.go_to(ui, (day + 1).min(self.days() - 1), (from, to)),
-            _ if sizes => self.go_to(ui, day, (from, (to + by).clamp((from + step).min(DAY), DAY))),
+            _ if sizes => self.go_to(ui, day, (from, (to + by).clamp(from + least, DAY))),
             _ => {
                 let next = (from + by).clamp(0, DAY - (to - from));
                 self.go_to(ui, day, (next, next + to - from));
@@ -935,8 +985,8 @@ impl Week {
                 }
             })
             .on_click(move |ui, node| opened(ui, node, None))
-            // A press on an event is none on the free time behind it.
-            .on_press(|_, _, _| true)
+            // A press on an event is none on the free time behind it. That of another button is for the app.
+            .on_press(|_, _, press| press.button == PointerButton::Primary)
             .child(body)
             .when(changes, |el| el.on_drag(move |ui, node, event| whole(ui, node, Some(event))).child(edge))
     }
@@ -1056,10 +1106,12 @@ impl Theme {
     }
 
     /// The days from `first` on side by side with their hours, and the events that are on them, for a calendar, a plan of
-    /// shifts or a timetable. The user pulls an event to another day or time, and its lower edge to another end. A pull
-    /// over free time, or a double press there, asks for a new event. Events at one time stand beside each other. `on_act`
-    /// is called with what the user did, see [`ScheduleAct`]; give a [`Value`] for the first day to turn to another week,
-    /// and one for the events to change them from outside. [`ScheduleOptions::days`] makes it a day, or a week of work.
+    /// shifts or a timetable. The user pulls an event to another day or time, and its lower edge to another end. A finger
+    /// scrolls the hours, and takes an event once it has rested on it for a moment. A pull over free time, or a double
+    /// press there, asks for a new event. Events at one time stand beside each other, and so do those too short to stand
+    /// under each other. `on_act` is called with what the user did, see [`ScheduleAct`]; give a [`Value`] for the first
+    /// day to turn to another week, and one for the events to change them from outside. [`ScheduleOptions::days`] makes
+    /// it a day, or a week of work.
     ///
     /// The events are one stop of Tab. The arrow keys go from one to another, Enter opens one, Space lifts it, the arrow
     /// keys move it then and with Shift its end, Space puts it down, Escape puts it back, and Delete asks to take it
@@ -1373,6 +1425,78 @@ mod tests {
     }
 
     #[test]
+    fn a_time_between_the_steps_stays_so() {
+        let (mut film, _, value, log) = film(&options());
+        value.set(&mut film.ui, vec![event("Talk", 4, (9, 10), (10, 0)), event("Note", 6, (9, 0), (9, 10))]);
+        film.rest();
+        let from = on(&film, "Talk");
+        drag(&mut film, from, 86., 3.);
+        let moved = event("Talk", 5, (9, 10), (10, 0));
+        assert_eq!(*log.borrow(), [ScheduleAct::Change(0, moved.clone())], "to the next day at the same time");
+        let from = on(&film, "Talk");
+        drag(&mut film, from, 0., 4.8);
+        assert_eq!(value.get()[0], moved, "a hand that shakes changes nothing");
+        drag(&mut film, from, 0., 20.);
+        assert_eq!(value.get()[0], event("Talk", 5, (9, 40), (10, 30)));
+        let end = under(&film, "Talk");
+        drag(&mut film, end, 0., 10.);
+        assert_eq!(value.get()[0], event("Talk", 5, (9, 40), (10, 45)));
+        // One shorter than a step is never made longer by what makes it shorter.
+        tab(&mut film.ui);
+        key(&mut film.ui, "end");
+        key(&mut film.ui, "space");
+        let shift =
+            |film: &mut Film, name: &str| film.ui.key(&Key { name: name.into(), shift: true, ..Key::default() });
+        shift(&mut film, "up");
+        assert_eq!(said(&film, "Note"), "Lifted, We, 6 January 2027, 9:00 to 9:10");
+        shift(&mut film, "down");
+        assert_eq!(said(&film, "Note"), "Lifted, We, 6 January 2027, 9:00 to 9:25");
+        shift(&mut film, "up");
+        shift(&mut film, "up");
+        assert_eq!(said(&film, "Note"), "Lifted, We, 6 January 2027, 9:00 to 9:10");
+    }
+
+    #[test]
+    fn short_events_one_after_another_do_not_cover_each_other() {
+        let (mut film, _, value, _) = film(&ScheduleOptions { days: 4, ..Default::default() });
+        let names = ["Stand-up", "Triage", "Coffee", "Plan"];
+        let quarter =
+            |i: usize| event(names[i], 4, (9, 15 * i as u8), if i == 3 { (10, 0) } else { (9, 15 * i as u8 + 15) });
+        value.set(&mut film.ui, (0..4).map(quarter).collect());
+        film.rest();
+        let boxes = names.map(|name| at(&film, name));
+        for (i, a) in boxes.iter().enumerate() {
+            assert!(a.h >= LEAST - 0.5 && a.w > 30., "{a:?}");
+            for b in &boxes[i + 1..] {
+                let apart = a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 1.;
+                assert!(apart, "{a:?} {b:?}");
+            }
+        }
+        // Those of half an hour have the room.
+        value.set(&mut film.ui, vec![event("A", 4, (9, 0), (9, 30)), event("B", 4, (9, 30), (10, 0))]);
+        film.rest();
+        assert_eq!(at(&film, "A").w, at(&film, "B").w);
+        assert!((at(&film, "A").w - (86. - FREE - 1.5)).abs() < 1.);
+    }
+
+    #[test]
+    fn a_press_of_another_button_on_an_event_is_for_the_app() {
+        let heard = Log::default();
+        let log = heard.clone();
+        let week = Theme::light().week_schedule(day(4), events(), &options(), |_, _| {}).h(300.);
+        let mut film = Film::of(week.on_press(move |_, _, press| {
+            log.borrow_mut().push(press.button);
+            true
+        }));
+        film.rest();
+        let pos = on(&film, "Lunch");
+        film.ui.dispatch(organza::Event::ButtonDown { pos, button: PointerButton::Secondary });
+        assert_eq!(*heard.borrow(), [PointerButton::Secondary]);
+        click(&mut film.ui, pos);
+        assert_eq!(heard.borrow().len(), 1);
+    }
+
+    #[test]
     fn a_click_opens_and_a_drag_does_not() {
         let (mut film, _, _, log) = film(&options());
         let p = on(&film, "Call");
@@ -1421,6 +1545,43 @@ mod tests {
         drag(&mut film, p, 0., -60.);
         assert!((was - at(&film, "Lunch").y - 60.).abs() < 1., "{} {}", was, at(&film, "Lunch").y);
         assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_finger_scrolls_over_an_event_and_takes_it_after_a_moment() {
+        let (mut film, _, _, log) = film(&options());
+        film.ui.set_pointer_is_finger(true);
+        let (from, was) = (on(&film, "Review"), at(&film, "Review").y);
+        drag(&mut film, from, 0., -40.);
+        assert!((was - at(&film, "Review").y - 40.).abs() < 1., "{was} {:?}", at(&film, "Review"));
+        // Also one that rests after it has begun to scroll, and by the lower edge.
+        let from = under(&film, "Review");
+        press(&mut film.ui, from);
+        move_to(&mut film.ui, point(from.x, from.y + 20.));
+        film.go(1.);
+        move_to(&mut film.ui, point(from.x, from.y + 40.));
+        release(&mut film.ui, point(from.x, from.y + 40.));
+        film.rest();
+        assert!((at(&film, "Review").y - was).abs() < 1.);
+        assert!(log.borrow().is_empty(), "{log:?}");
+        let from = on(&film, "Review");
+        press(&mut film.ui, from);
+        film.go(0.5);
+        release(&mut film.ui, from);
+        film.rest();
+        assert!(log.borrow().is_empty(), "a finger that only rests there opens nothing: {log:?}");
+        press(&mut film.ui, from);
+        film.go(0.5);
+        move_to(&mut film.ui, point(from.x + 86., from.y + 20.));
+        move_to(&mut film.ui, point(from.x + 2. * 86., from.y + 40.));
+        release(&mut film.ui, point(from.x + 2. * 86., from.y + 40.));
+        film.rest();
+        assert_eq!(*log.borrow(), [ScheduleAct::Change(0, event("Review", 6, (10, 0), (12, 0)))]);
+        let lunch = on(&film, "Lunch");
+        click(&mut film.ui, lunch);
+        film.go(1.);
+        assert_eq!(log.borrow()[1..], [ScheduleAct::Open(2)], "a short press opens it");
+        assert_eq!(film.ui.next_wake(), None);
     }
 
     #[test]
