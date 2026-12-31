@@ -56,7 +56,7 @@ cargo(join(work, "blocks"), "test", "-q", "--offline");
 
 cpSync(join(here, "organza/assets/starter"), join(work, "starter"), { recursive: true });
 const toml = join(work, "starter/Cargo.toml");
-writeFileSync(toml, readFileSync(toml, "utf8").replace(/^(organza[\w-]*) = \{ git.*$/gm, (_, name) => crate(name)));
+writeFileSync(toml, readFileSync(toml, "utf8").replace(/^(organza[\w-]*) = ".*$/gm, (_, name) => crate(name)));
 writeFileSync(join(work, "starter/Cargo.lock"), ours);
 cargo(join(work, "starter"), "test", "-q", "--offline");
 // An app has no rustfmt.toml. Without this one, that of the repository counts when the target is inside it.

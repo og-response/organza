@@ -305,8 +305,8 @@ impl Program {
         Ok(if self.follow_pages() { Wait::Not } else { rest })
     }
 
-    /// Lets go of the windows that closed, opens those that pages asked for, and does what a page wants done on
-    /// another one. True when that gives a window something to do.
+    /// Opens the windows that pages asked for, lets go of those that closed, and does what a page wants done on another
+    /// one. True when that gives a window something to do.
     fn follow_pages(&mut self) -> bool {
         let (mut new, mut tasks) = (Vec::new(), Vec::new());
         for window in &mut self.windows {
@@ -314,10 +314,8 @@ impl Program {
             new.append(&mut ui.take_new_windows());
             tasks.append(&mut ui.take_window_tasks());
         }
-        if self.windows.iter().any(|window| window.closed) {
-            self.let_go();
-        }
         let has_more = !new.is_empty() || !tasks.is_empty();
+        // Before the closed ones go: an X server may start over when its last client leaves, and drops who comes then.
         for NewWindow { id, options, build } in new {
             let opened = self.open(options, |ui| {
                 ui.set_window_id(id);
@@ -327,6 +325,9 @@ impl Program {
                 eprintln!("organza: another window: {err}");
                 queue::close(id);
             }
+        }
+        if self.windows.iter().any(|window| window.closed) {
+            self.let_go();
         }
         for (id, task) in tasks {
             if let Some(window) = self.windows.iter_mut().find(|window| window.shell.page().window_id() == id) {

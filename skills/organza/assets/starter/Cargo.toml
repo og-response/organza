@@ -5,10 +5,10 @@ edition = "2024"
 rust-version = "1.90"
 
 [dependencies]
-organza = { git = "https://github.com/og-response/organza" }
-organza-desktop = { git = "https://github.com/og-response/organza" }
-organza-reload = { git = "https://github.com/og-response/organza" }
-organza-widgets = { git = "https://github.com/og-response/organza" }
+organza = "0.1"
+organza-desktop = "0.1"
+organza-reload = "0.1"
+organza-widgets = "0.1"
 
 # Organza draws a first frame in a debug build too, but text and layout are much faster like this.
 [profile.dev.package."*"]
