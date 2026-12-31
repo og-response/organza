@@ -22,6 +22,11 @@ impl Spring {
         Spring { now: value, aim: value, speed: 0. }
     }
 
+    /// One that sets off from `now` to `aim`.
+    pub fn from(now: f32, aim: f32) -> Spring {
+        Spring { now, aim, speed: 0. }
+    }
+
     /// Moves on by `secs`. `quick` is how fast it is, in radians a second, and `calm` is 1 without any overshoot.
     pub fn step(&mut self, secs: f32, quick: f32, calm: f32) {
         // Small steps keep it stable at any rate of frames.

@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use organza::style::{Dimension, Display};
 use organza::{
-    Canvas, Color, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, NodeId, Overlay, Role, Slot, Ui, canvas, div, point,
-    text,
+    Canvas, Color, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, NodeId, Overlay, Role, Slot, Ui, canvas, div,
+    point, text,
 };
 
+use crate::Theme;
 use crate::callout::{SIGN, Tone, sign};
 use crate::effects::follow::{Moves, Spring, run};
-use crate::Theme;
 
 /// The space between the messages and the edges of the window.
 const MARGIN: f32 = 24.;
@@ -480,7 +480,8 @@ impl Toasts {
                 canvas(move |c: &mut Canvas| sign(c, tone, ink)).access_hidden().flex_shrink_0().size(SIGN + 2.)
             })
         };
-        let title = text(toast.title).when(!toast.words.is_empty() || mark.is_some(), |el| el.font_weight(FONT_SEMIBOLD));
+        let title =
+            text(toast.title).when(!toast.words.is_empty() || mark.is_some(), |el| el.font_weight(FONT_SEMIBOLD));
         let words = text(&*toast.words).slot(&message.words).text_size(theme.text_size * 0.87).text_color(theme.muted);
         let words = words.tabular_numbers().when(toast.words.is_empty(), El::hidden);
         let said = div().flex_1().min_w_0().flex_col().gap(2.).child(title).child(words);

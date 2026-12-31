@@ -105,6 +105,7 @@ mod toast;
 mod toggle;
 mod toggle_group;
 mod tooltip;
+mod tour;
 mod tree;
 mod value;
 
@@ -146,6 +147,7 @@ pub use theme::Theme;
 pub use time::{Time, TimeOptions};
 pub use timeline::TimelineItem;
 pub use toast::{Toast, ToastTask, Toasts};
+pub use tour::{TourOptions, TourStep};
 pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
 
