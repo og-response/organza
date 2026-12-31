@@ -5,8 +5,8 @@ use std::rc::{Rc, Weak};
 
 use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{
-    AccessValue, Canvas, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, Key, Lasting, Local, Point, Rect, Role, Slot,
-    Ui, canvas, div, point, text,
+    AccessValue, Canvas, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, Key, Lasting, Local, NodeId, Point, Rect,
+    Role, Slot, Ui, canvas, div, point, text,
 };
 
 use crate::afloat::Afloat;
@@ -14,7 +14,7 @@ use crate::board::shadow;
 use crate::callback::Callback;
 use crate::effects::follow::{Moves, run};
 use crate::glance::on_width;
-use crate::rows::{FOLLOW, is_near_edge, scroll_near_edges};
+use crate::rows::{FOLLOW, HOLD, is_near_edge, scroll_by_finger, scroll_near_edges};
 use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
@@ -24,7 +24,7 @@ const HEAD: f32 = 36.;
 const INSET: f32 = 14.;
 /// The side of the corner by which a tile is made larger.
 const CORNER: f32 = 22.;
-/// How far a press moves before it lifts the tile.
+/// How far a press moves before it lifts something, or scrolls.
 const START: f32 = 4.;
 /// The most rows of a tile, and the size of one that has no place yet.
 const TALLEST: usize = 100;
@@ -256,6 +256,9 @@ struct Grid {
     lift: RefCell<Option<Lift>>,
     /// The tile, the part and the place of a press that has not moved far yet.
     pressed: RefCell<Option<(String, Part, Point)>>,
+    /// Where a finger came down on what is beside a name, and where one that scrolls was last.
+    beside: Cell<Option<Point>>,
+    scrolls: Cell<Option<Point>>,
     /// The tile that Tab goes to.
     current: RefCell<String>,
     /// Whether it looks after the edges of what it scrolls in.
@@ -430,29 +433,38 @@ impl Grid {
         }
     }
 
-    fn drag(&self, ui: &mut Ui, key: &str, part: Part, event: DragEvent) {
+    fn drag(&self, ui: &mut Ui, node: NodeId, key: &str, part: Part, event: DragEvent) {
         match event.phase {
             DragPhase::Start => {
+                self.scrolls.set(None);
                 self.make_current(ui, key);
                 // A tile that the keyboard has lifted is put down by a press.
                 self.put_down(ui, true);
                 self.pressed.replace(Some((key.to_string(), part, event.pos)));
+                if ui.pointer_is_finger() {
+                    let me = self.me.clone();
+                    ui.after(node, HOLD, move |ui, _| me.upgrade().into_iter().for_each(|me| me.grab(ui)));
+                }
             }
             DragPhase::Move => {
+                if self.scroll(ui, event.pos) {
+                    return;
+                }
                 let from = self.pressed.borrow().as_ref().map(|(.., from)| *from);
-                if let Some(from) = from
-                    && (event.pos.x - from.x).hypot(event.pos.y - from.y) > START
-                {
-                    self.pressed.take();
-                    if let Some(b) = self.piece(key).and_then(|(_, piece)| ui.drawn_bounds(piece.float.node.get()?)) {
-                        let corner = if part == Part::Whole { point(b.x, b.y) } else { point(b.x + b.w, b.y + b.h) };
-                        let grab = point(from.x - corner.x, from.y - corner.y);
-                        self.lift(ui, key, Some(Hand { part, grab, at: event.pos }));
+                if let Some(from) = from.filter(|&from| is_far(from, event.pos)) {
+                    if ui.pointer_is_finger() {
+                        ui.stop_timer(node);
+                        self.pressed.take();
+                        self.scrolls.set(Some(from));
+                        self.scroll(ui, event.pos);
+                        return;
                     }
+                    self.grab(ui);
                 }
                 self.follow(ui, Some(event.pos));
             }
             DragPhase::End => {
+                ui.stop_timer(node);
                 self.pressed.take();
                 if self.held(key).is_some() {
                     self.follow(ui, Some(event.pos));
@@ -460,6 +472,46 @@ impl Grid {
                 }
             }
         }
+    }
+
+    /// The hand takes the tile that it came down on.
+    fn grab(&self, ui: &mut Ui) {
+        let Some((key, part, from)) = self.pressed.take() else { return };
+        if let Some(b) = self.piece(&key).and_then(|(_, piece)| ui.drawn_bounds(piece.float.node.get()?)) {
+            let corner = if part == Part::Whole { point(b.x, b.y) } else { point(b.x + b.w, b.y + b.h) };
+            let grab = point(from.x - corner.x, from.y - corner.y);
+            self.lift(ui, &key, Some(Hand { part, grab, at: from }));
+        }
+    }
+
+    /// A press on what is beside a name takes no tile with it. A finger scrolls from there too, and presses nothing
+    /// then.
+    fn drag_beside(&self, ui: &mut Ui, event: DragEvent) {
+        match event.phase {
+            DragPhase::Start => {
+                self.scrolls.set(None);
+                self.beside.set(ui.pointer_is_finger().then_some(event.pos));
+            }
+            DragPhase::Move => {
+                if !self.scroll(ui, event.pos)
+                    && let Some(from) = self.beside.get().filter(|&from| is_far(from, event.pos))
+                {
+                    ui.cancel_click();
+                    self.scrolls.set(Some(from));
+                    self.scroll(ui, event.pos);
+                }
+            }
+            DragPhase::End => {}
+        }
+    }
+
+    /// Has the page go with a finger that scrolls. Returns whether there is one.
+    fn scroll(&self, ui: &mut Ui, to: Point) -> bool {
+        let Some(last) = self.scrolls.get() else { return false };
+        self.scrolls.set(Some(to));
+        let by = point(to.x - last.x, to.y - last.y);
+        self.field.get().into_iter().for_each(|field| scroll_by_finger(ui, field, by));
+        true
     }
 
     /// Takes the tile in the hand to `pos`, or to where the hand is after the page has scrolled.
@@ -599,6 +651,11 @@ impl Grid {
     }
 }
 
+/// Whether a press has moved so far that it is no click.
+pub(crate) fn is_far(from: Point, to: Point) -> bool {
+    (to.x - from.x).hypot(to.y - from.y) > START
+}
+
 /// The nearest whole number of steps in `length`, and none under 0.
 fn steps(length: f32, step: f32) -> usize {
     (length / step.max(1.)).round().max(0.) as usize
@@ -667,7 +724,8 @@ impl Theme {
     /// Tiles on a grid, such as the parts of a dashboard, that the user arranges. `places` says where each of `tiles` is
     /// and how large: give it a [`Value`] to move them from outside. A tile is moved by its head and made larger or
     /// smaller by its lower right corner. The others make room, and all of them lie as high as they can. When a tile is
-    /// put down, `on_change` is called with the new places. A tile without a place comes at the end.
+    /// put down, `on_change` is called with the new places. A tile without a place comes at the end. A finger scrolls
+    /// the page, and takes a tile once it has rested on its head or its corner for a moment.
     ///
     /// The grid is one stop of Tab. The arrow keys go from tile to tile, Space lifts one, the arrow keys move it then and
     /// with Shift change its size, Space puts it down and Escape puts it back. The grid is as wide as its parent, and as
@@ -718,6 +776,8 @@ impl Theme {
             now: RefCell::new(now.clone()),
             lift: RefCell::default(),
             pressed: RefCell::default(),
+            beside: Cell::new(None),
+            scrolls: Cell::new(None),
             current: RefCell::new(current.clone()),
             follows: Cell::new(false),
             moves: Moves::default(),
@@ -772,11 +832,13 @@ impl Theme {
     fn tile(&self, shared: &Local<Rc<Grid>>, piece: &Piece, name: &str, child: El, beside: Option<El>) -> El {
         let drag = |part: Part| {
             let (grid, key) = (shared.clone(), piece.key.clone());
-            move |ui: &mut Ui, _, event| grid.get().drag(ui, &key, part, event)
+            move |ui: &mut Ui, node, event| grid.get().drag(ui, node, &key, part, event)
         };
-        let left = (shared.clone(), piece.key.clone());
-        // What is beside the name is pressed, and does not take the tile with it.
-        let beside = beside.map(|el| div().flex_shrink_0().py(6.).on_drag(|_, _, _| {}).child(el));
+        let (left, scrolled) = ((shared.clone(), piece.key.clone()), shared.clone());
+        let beside = beside.map(|el| {
+            let place = div().flex_shrink_0().py(6.).child(el);
+            place.on_drag(move |ui, _, event| scrolled.get().drag_beside(ui, event))
+        });
         let head = div()
             .flex_shrink_0()
             .min_h(HEAD)
@@ -830,7 +892,7 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use organza::{NodeId, View};
+    use organza::View;
 
     use super::*;
     use crate::test_support::*;
@@ -985,6 +1047,60 @@ mod tests {
             let wanted = vec![place(2, 0, 2, 2), place(2, 2, 2, 4), place(0, 6, 4, 2)];
             assert_eq!((value.get(), log.borrow().as_slice()), (wanted.clone(), [wanted].as_slice()));
         }
+    }
+
+    #[test]
+    fn a_finger_scrolls_from_a_tile_and_takes_it_after_a_moment() {
+        let (view, log, clicks) = (Slot::default(), Log::default(), Log::<()>::default());
+        let menu = {
+            let clicks = clicks.clone();
+            div().size(30.).access_label("Menu").on_click(move |_, _| clicks.borrow_mut().push(()))
+        };
+        let list = NAMES.map(|name| Tile::new(name, div().h(10.)).least(1, 1));
+        let [first, second, third] = list;
+        let was = [place(0, 0, 4, 4), place(0, 4, 4, 4), place(0, 8, 4, 4)];
+        let grid = Theme::light().tiles([first, second.beside(menu), third], was.to_vec(), &options(), logging(&log));
+        let page = div().w(400.).h(300.).slot(&view).overflow_y_scroll().flex_col();
+        let mut film = Film::of(page.child(grid.flex_shrink_0()).child(div().h(400.).flex_shrink_0()));
+        film.rest();
+        let scrolled = |film: &Film| film.ui.scroll_y(view.get().unwrap()).unwrap();
+        film.ui.set_pointer_is_finger(true);
+        fn beside(film: &Film) -> Point {
+            let menu = film.ui.access_tree().into_iter().find(|n| n.label == "Menu").expect("the menu").id;
+            film.ui.drawn_bounds(menu).unwrap().center()
+        }
+        for from in [|film: &Film| head(film, 1), |film: &Film| corner(film, 0), beside] {
+            film.ui.scroll_to(view.get().unwrap(), 0.);
+            film.rest();
+            let at = from(&film);
+            drag(&mut film, at, 0., -2.);
+            assert!((scrolled(&film) - 100.).abs() < 1., "from {at:?}: {}", scrolled(&film));
+        }
+        assert!(log.borrow().is_empty() && clicks.borrow().is_empty(), "{log:?} {clicks:?}");
+        let at = beside(&film);
+        film.go(1.);
+        click(&mut film.ui, at);
+        assert_eq!(clicks.borrow().len(), 1);
+        // One that rests on the head holds the tile, and does nothing if it goes away again.
+        film.ui.scroll_to(view.get().unwrap(), 0.);
+        film.rest();
+        let at = head(&film, 0);
+        press(&mut film.ui, at);
+        film.go(0.5);
+        assert!(said(&film, 0).starts_with("Lifted"), "{}", said(&film, 0));
+        release(&mut film.ui, at);
+        film.rest();
+        assert!(log.borrow().is_empty());
+        press(&mut film.ui, at);
+        film.go(0.5);
+        move_to(&mut film.ui, point(at.x, at.y + 60.));
+        film.go(0.05);
+        move_to(&mut film.ui, point(at.x, at.y + 150.));
+        film.go(0.05);
+        release(&mut film.ui, point(at.x, at.y + 150.));
+        film.rest();
+        assert_eq!(*log.borrow(), [[place(0, 4, 4, 4), place(0, 0, 4, 4), place(0, 8, 4, 4)]]);
+        assert_eq!(film.ui.next_wake(), None);
     }
 
     #[test]

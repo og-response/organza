@@ -16,9 +16,9 @@ use crate::callback::Callback;
 use crate::effects::follow::{Moves, run};
 use crate::glance::{on_size, on_width};
 use crate::outline::{keep_focus, move_focus};
-use crate::rows::{FOLLOW, is_near_edge, scroll_near_edges};
+use crate::rows::{FOLLOW, HOLD, is_near_edge, scroll_by_finger, scroll_near_edges};
 use crate::theme::DISABLED;
-use crate::tiles::toward;
+use crate::tiles::{is_far, toward};
 use crate::value::{Given, Show};
 use crate::{CalendarOptions, Date, Theme, Time, Value};
 
@@ -37,10 +37,6 @@ const TWO_LINES: f32 = 38.;
 const THREE_LINES: f32 = 62.;
 /// The height of the lower edge by which an event is made longer.
 const EDGE: f32 = 8.;
-/// How far a press moves before it is a drag.
-const START: f32 = 4.;
-/// How long a finger rests on an event until it holds it. One that moves before scrolls the hours.
-const HOLD: Duration = Duration::from_millis(350);
 /// How far events come from when another week shows.
 const SLIDE: f32 = 28.;
 /// The size of small text as a share of the text size.
@@ -263,8 +259,8 @@ impl Lift {
 enum Pull {
     /// It adds an event on this day of those that show. It began at this minute, and goes over these.
     Adds { day: usize, from: f32, over: Option<(i32, i32)> },
-    /// A finger scrolls, also one that came down on an event: where the view was.
-    Scrolls { was: f32 },
+    /// A finger scrolls, also one that came down on an event: where it was last.
+    Scrolls { last: Point },
 }
 
 struct Week {
@@ -292,8 +288,10 @@ struct Week {
     /// Where the press began, and where the hand is.
     pressed: Cell<Option<Point>>,
     hand: Cell<Point>,
-    /// Whether the last press moved something, so that its click opens nothing.
-    has_moved: Cell<bool>,
+    /// The event that the last press was on, once that has moved something, so that its click opens nothing.
+    has_moved: Cell<Option<NodeId>>,
+    /// Whether the last press on free time went on as a pull, so that the next one there is no second press.
+    has_pulled: Cell<bool>,
     /// The event that Tab goes to.
     current: RefCell<String>,
     follows: Cell<bool>,
@@ -657,7 +655,9 @@ impl Week {
         match event.phase {
             DragPhase::Start => {
                 ui.stop_timer(node);
-                self.has_moved.set(false);
+                // The last drag has no end if its event went away meanwhile.
+                self.has_moved.set(None);
+                self.pull.set(None);
                 self.make_current(ui, key);
                 // An event that the keyboard has lifted is put down by a press.
                 self.put_down(ui, true);
@@ -673,11 +673,11 @@ impl Week {
                 if self.scroll(ui, event.pos) {
                     return;
                 }
-                if self.pressed.get().is_some_and(|from| is_far(from, event.pos)) {
+                if let Some(from) = self.pressed.get().filter(|&from| is_far(from, event.pos)) {
                     if ui.pointer_is_finger() {
                         ui.stop_timer(node);
-                        self.has_moved.set(true);
-                        self.pull.set(self.scrolls(ui));
+                        self.has_moved.set(Some(node));
+                        self.pull.set(Some(Pull::Scrolls { last: from }));
                         self.scroll(ui, event.pos);
                         return;
                     }
@@ -691,7 +691,7 @@ impl Week {
                 // The click that may follow comes at once.
                 let me = self.me.clone();
                 ui.after(node, Duration::ZERO, move |_, _| {
-                    me.upgrade().into_iter().for_each(|me| me.has_moved.set(false));
+                    me.upgrade().into_iter().for_each(|me| me.has_moved.set(None));
                 });
                 if self.lift.borrow().as_ref().is_some_and(|lift| lift.hand.is_some()) {
                     self.follow(ui);
@@ -704,8 +704,9 @@ impl Week {
     /// The hand takes the event that it came down on.
     fn grab(&self, ui: &mut Ui, key: &str, part: Part) {
         let Some(from) = self.pressed.take() else { return };
-        self.has_moved.set(true);
-        let index = self.block(key).map(|block| block.index.get());
+        let block = self.block(key);
+        self.has_moved.set(block.as_ref().and_then(|block| block.float.node.get()));
+        let index = block.map(|block| block.index.get());
         let span = index.and_then(|index| Some(self.events.get().get(index)?.span()));
         if let (Some(span), Some((_, minute))) = (span, self.under(ui, from)) {
             let edge = if part == Part::Whole { span.0 } else { span.1 };
@@ -713,15 +714,13 @@ impl Week {
         }
     }
 
-    /// What a finger does that scrolls from here on.
-    fn scrolls(&self, ui: &Ui) -> Option<Pull> {
-        self.view.get().and_then(|view| ui.scroll_y(view)).map(|was| Pull::Scrolls { was })
-    }
-
-    /// Has the hours go with a finger that scrolls. Returns whether there is one.
+    /// Has the hours go with a finger that scrolls, and the page once they are at their end. Returns whether there is
+    /// one.
     fn scroll(&self, ui: &mut Ui, to: Point) -> bool {
-        let (Some(from), Some(Pull::Scrolls { was })) = (self.pressed.get(), self.pull.get()) else { return false };
-        self.view.get().into_iter().for_each(|view| ui.scroll_to(view, was + from.y - to.y));
+        let Some(Pull::Scrolls { last }) = self.pull.get() else { return false };
+        self.pull.set(Some(Pull::Scrolls { last: to }));
+        let by = point(to.x - last.x, to.y - last.y);
+        self.field.get().into_iter().for_each(|field| scroll_by_finger(ui, field, by));
         true
     }
 
@@ -785,7 +784,7 @@ impl Week {
                 self.pressed.set(Some(event.pos));
                 let left = self.field.get().and_then(|field| ui.drawn_bounds(field)).map_or(0., |b| b.x + GUTTER);
                 let pull = if ui.pointer_is_finger() {
-                    self.scrolls(ui)
+                    Some(Pull::Scrolls { last: event.pos })
                 } else {
                     let under = self.under(ui, event.pos).filter(|_| event.pos.x > left);
                     under.map(|(day, from)| Pull::Adds { day, from, over: None })
@@ -793,7 +792,11 @@ impl Week {
                 self.pull.set(pull);
             }
             DragPhase::Move => {
-                let Some(from) = self.pressed.get().filter(|_| !self.scroll(ui, event.pos)) else { return };
+                let Some(from) = self.pressed.get() else { return };
+                self.has_pulled.set(self.has_pulled.get() || is_far(from, event.pos));
+                if self.scroll(ui, event.pos) {
+                    return;
+                }
                 if let Some(Pull::Adds { over, .. }) = self.pull.get()
                     && (over.is_some() || is_far(from, event.pos))
                 {
@@ -819,7 +822,7 @@ impl Week {
 
     /// A second press on free time adds an hour there.
     fn press_free(&self, ui: &mut Ui, press: PressEvent) -> bool {
-        let is_free = press.button == PointerButton::Primary && press.count == 2;
+        let is_free = !self.has_pulled.take() && press.button == PointerButton::Primary && press.count == 2;
         let Some((day, minute)) = self.under(ui, press.pos).filter(|_| is_free && press.local.x > GUTTER) else {
             return false;
         };
@@ -829,8 +832,8 @@ impl Week {
         true
     }
 
-    fn open(&self, ui: &mut Ui, key: &str) {
-        if let Some(block) = self.block(key).filter(|_| !self.has_moved.take()) {
+    fn open(&self, ui: &mut Ui, node: NodeId, key: &str) {
+        if let Some(block) = self.block(key).filter(|_| self.has_moved.take() != Some(node)) {
             self.events.tell(ui, &self.on_act, ScheduleAct::Open(block.index.get()));
         }
     }
@@ -922,7 +925,7 @@ impl Week {
             let node = me.block(key).and_then(|block| block.float.node.get());
             event.zip(node).into_iter().for_each(|(event, node)| me.drag(ui, node, key, Part::End, event));
         });
-        let opened = on(|me, ui, _, key, _| me.open(ui, key));
+        let opened = on(|me, ui, node, key, _| me.open(ui, node, key));
         let left = on(|me, ui, _, key, _| me.leave(ui, key));
         let small = theme.text_size * SMALL;
         let line = |words: &str| {
@@ -1008,10 +1011,6 @@ impl Block {
 
 fn show_or_hide(ui: &mut Ui, id: NodeId, shows: bool) {
     ui.set_style(id, |s| s.display = if shows { Display::Flex } else { Display::None });
-}
-
-fn is_far(from: Point, to: Point) -> bool {
-    (to.x - from.x).hypot(to.y - from.y) > START
 }
 
 /// An event with one line has its time beside its name.
@@ -1105,13 +1104,13 @@ impl Theme {
         if is_today { (self.on_accent, self.accent) } else { (self.text, Color::TRANSPARENT) }
     }
 
-    /// The days from `first` on side by side with their hours, and the events that are on them, for a calendar, a plan of
-    /// shifts or a timetable. The user pulls an event to another day or time, and its lower edge to another end. A finger
-    /// scrolls the hours, and takes an event once it has rested on it for a moment. A pull over free time, or a double
-    /// press there, asks for a new event. Events at one time stand beside each other, and so do those too short to stand
-    /// under each other. `on_act` is called with what the user did, see [`ScheduleAct`]; give a [`Value`] for the first
-    /// day to turn to another week, and one for the events to change them from outside. [`ScheduleOptions::days`] makes
-    /// it a day, or a week of work.
+    /// The days from `first` on side by side with their hours, and the events that are on them, for a calendar, a plan
+    /// of shifts or a timetable. The user pulls an event to another day or time, and its lower edge to another end. A
+    /// finger scrolls the hours and then the page, and takes an event once it has rested on it for a moment. A pull
+    /// over free time, or a double press there, asks for a new event. Events at one time stand beside each other, and
+    /// so do those too short to stand under each other. `on_act` is called with what the user did, see [`ScheduleAct`];
+    /// give a [`Value`] for the first day to turn to another week, and one for the events to change them from outside.
+    /// [`ScheduleOptions::days`] makes it a day, or a week of work.
     ///
     /// The events are one stop of Tab. The arrow keys go from one to another, Enter opens one, Space lifts it, the arrow
     /// keys move it then and with Shift its end, Space puts it down, Escape puts it back, and Delete asks to take it
@@ -1160,7 +1159,8 @@ impl Theme {
             pull: Cell::new(None),
             pressed: Cell::new(None),
             hand: Cell::new(Point::default()),
-            has_moved: Cell::new(false),
+            has_moved: Cell::new(None),
+            has_pulled: Cell::new(false),
             current: RefCell::default(),
             follows: Cell::new(false),
             moves: Moves::default(),
@@ -1545,6 +1545,52 @@ mod tests {
         drag(&mut film, p, 0., -60.);
         assert!((was - at(&film, "Lunch").y - 60.).abs() < 1., "{} {}", was, at(&film, "Lunch").y);
         assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_finger_goes_on_with_the_page_where_the_hours_end() {
+        let (view, log) = (Slot::default(), Log::default());
+        let events = vec![event("Late", 4, (22, 0), (23, 0))];
+        let options = ScheduleOptions { first_hour: 23, ..options() };
+        let week = Theme::light().week_schedule(day(4), events, &options, logging(&log)).h(300.);
+        let page = div().w(400.).h(300.).slot(&view).overflow_y_scroll().flex_col();
+        let mut film = Film::of(page.child(week.flex_shrink_0()).child(div().h(500.).flex_shrink_0()));
+        film.rest();
+        let scrolled = |film: &Film| film.ui.scroll_y(view.get().unwrap()).unwrap();
+        film.ui.set_pointer_is_finger(true);
+        let free = point(380., 250.);
+        drag(&mut film, free, 0., -80.);
+        assert!((scrolled(&film) - 80.).abs() < 1., "the hours are at their end: {}", scrolled(&film));
+        let (from, was) = (on(&film, "Late"), at(&film, "Late").y);
+        drag(&mut film, from, 0., 30.);
+        assert!((at(&film, "Late").y - was - 30.).abs() < 1. && (scrolled(&film) - 80.).abs() < 1.);
+        // At once from the same place, which is no second press.
+        drag(&mut film, from, 0., -80.);
+        assert!((scrolled(&film) - 80. - 50.).abs() < 30., "first the hours, and then the page: {}", scrolled(&film));
+        assert!(log.borrow().is_empty(), "{log:?}");
+    }
+
+    #[test]
+    fn an_event_that_goes_away_in_the_hand_leaves_nothing_behind() {
+        for finger in [false, true] {
+            let (mut film, _, value, log) = film(&options());
+            film.ui.set_pointer_is_finger(finger);
+            let from = on(&film, "Lunch");
+            press(&mut film.ui, from);
+            move_to(&mut film.ui, point(from.x, from.y - 20.));
+            let mut left = value.get();
+            left.remove(2);
+            value.set(&mut film.ui, left);
+            film.rest();
+            release(&mut film.ui, point(from.x, from.y - 20.));
+            film.ui.set_pointer_is_finger(false);
+            tab(&mut film.ui);
+            key(&mut film.ui, "enter");
+            assert_eq!(*log.borrow(), [ScheduleAct::Open(1)], "Enter is no end of that pull");
+            let from = on(&film, "Review");
+            drag(&mut film, from, 0., 40.);
+            assert_eq!(log.borrow()[1..], [ScheduleAct::Change(0, event("Review", 4, (10, 0), (12, 0)))]);
+        }
     }
 
     #[test]
