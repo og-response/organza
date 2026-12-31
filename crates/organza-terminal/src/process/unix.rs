@@ -35,6 +35,7 @@ mod numbers {
     pub const CLOSE_IN_CHILDREN: u64 = 0x2000_6601;
     pub const LEAVE_IT: i32 = 0x20;
     pub const CONTINUE: i32 = 19;
+    pub const WHOLE_LINES: u64 = 0x100;
 }
 #[cfg(not(target_vendor = "apple"))]
 mod numbers {
@@ -43,6 +44,7 @@ mod numbers {
     pub const CLOSE_IN_CHILDREN: u64 = 0x5451;
     pub const LEAVE_IT: i32 = 0x0100_0000;
     pub const CONTINUE: i32 = 18;
+    pub const WHOLE_LINES: u32 = 0x2;
 }
 /// What the system does with a signal by itself.
 const DEFAULT: usize = 0;
@@ -51,6 +53,13 @@ const KILL: i32 = 9;
 /// `waitid` waits for one process, and for its end.
 const ONE: c_int = 1;
 const ENDED: c_int = 4;
+/// More bytes than the struct of `tcgetattr` has: 72 on macOS and 60 on Linux.
+const LOOK: usize = 256;
+/// One of the four sets of flags that it starts with: for the input, the output, the line and the letters.
+#[cfg(target_vendor = "apple")]
+type Flags = u64;
+#[cfg(not(target_vendor = "apple"))]
+type Flags = u32;
 /// The line editor of the system deletes whole letters of UTF-8.
 const UTF8: u8 = 0x40;
 
@@ -66,10 +75,19 @@ unsafe extern "C" {
     fn ioctl(file: c_int, what: c_ulong, ...) -> c_int;
     fn tcgetattr(file: c_int, look: *mut c_void) -> c_int;
     fn tcsetattr(file: c_int, when: c_int, look: *const c_void) -> c_int;
+    fn tcgetpgrp(file: c_int) -> c_int;
     fn setsid() -> c_int;
     fn signal(signal: c_int, what: usize) -> usize;
     fn kill(process: c_int, signal: c_int) -> c_int;
     fn waitid(kind: c_int, process: u32, told: *mut c_void, how: c_int) -> c_int;
+}
+
+/// Whether a program gets what is typed only with the end of a line.
+fn is_whole_lines(look: &[u8; LOOK]) -> bool {
+    let start = 3 * size_of::<Flags>();
+    let mut flags = [0; size_of::<Flags>()];
+    flags.copy_from_slice(&look[start..start + size_of::<Flags>()]);
+    Flags::from_ne_bytes(flags) & numbers::WHOLE_LINES != 0
 }
 
 /// The end of a terminal that belongs to the app.
@@ -121,8 +139,8 @@ fn open(size: (usize, usize)) -> io::Result<(OwnedFd, OwnedFd)> {
         // SAFETY: the file is open, and this takes no other argument.
         unsafe { ioctl(file.as_raw_fd(), numbers::CLOSE_IN_CHILDREN as c_ulong) };
     }
-    // The struct has 72 bytes on macOS and 60 on Linux, and starts with the flags of the input.
-    let mut look = [0u8; 256];
+    // It starts with the flags of the input.
+    let mut look = [0u8; LOOK];
     // SAFETY: there is room for the struct of either system, and the file is open.
     unsafe {
         if tcgetattr(theirs.as_raw_fd(), look.as_mut_ptr().cast()) == 0 {
@@ -143,6 +161,19 @@ impl Console {
         let size = Size::of(size);
         // SAFETY: the file is open, and the call reads the size.
         unsafe { ioctl(self.ours.as_raw_fd(), numbers::SET_SIZE as c_ulong, &size) };
+    }
+
+    pub fn is_in_front(&self) -> Option<bool> {
+        let process = self.process();
+        // SAFETY: the file is open.
+        Some(process.is_some_and(|process| unsafe { tcgetpgrp(self.ours.as_raw_fd()) } == process))
+    }
+
+    pub fn takes_letters(&self) -> bool {
+        let mut look = [0u8; LOOK];
+        // SAFETY: there is room for the struct of either system, and the file is open.
+        let read = unsafe { tcgetattr(self.ours.as_raw_fd(), look.as_mut_ptr().cast()) } == 0;
+        read && !is_whole_lines(&look)
     }
 
     /// Tells the program that its terminal is gone. Returns whether it still ran.

@@ -14,6 +14,7 @@ mod parser;
 mod process;
 mod row;
 mod screen;
+mod shells;
 mod view;
 
 pub use colors::TerminalColors;

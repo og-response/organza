@@ -221,6 +221,15 @@ impl Console {
         }
     }
 
+    /// Windows does not tell which program reads.
+    pub fn is_in_front(&self) -> Option<bool> {
+        None
+    }
+
+    pub fn takes_letters(&self) -> bool {
+        false
+    }
+
     /// Closes the terminal, which the program hears of. Returns whether it still ran.
     pub fn hang_up(&self) -> bool {
         let console = self.console().take();

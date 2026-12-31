@@ -136,6 +136,40 @@ fn control_tab_leaves_it_and_tab_does_not() {
 }
 
 #[test]
+fn the_app_can_keep_a_key_for_itself() {
+    let heard: Heard<String> = Rc::default();
+    let (h, keys) = (heard.clone(), Heard::<String>::default());
+    let k = keys.clone();
+    let terminal = Terminal::new(&Theme::light())
+        .on_input(move |_, bytes| h.borrow_mut().push(String::from_utf8(bytes).unwrap()))
+        .on_key(move |_, key| {
+            k.borrow_mut().push(key.name.clone());
+            key.name == "f9"
+        });
+    let mut ui = page(&terminal);
+    terminal.focus(&mut ui);
+    assert!(press_key(&mut ui, "f9", |_| ()) && press_key(&mut ui, "f8", |_| ()));
+    assert_eq!((keys.take(), heard.take()), (vec!["f9".into(), "f8".into()], vec!["\x1b[19~".into()]));
+}
+
+#[test]
+fn it_goes_on_when_it_is_taken_from_the_page_and_put_there_again() {
+    let (mut ui, terminal, heard) = typing();
+    feed(&mut ui, &terminal, "before\r\n");
+    ui.clear_children(ui.root());
+    feed(&mut ui, &terminal, "while it is away\r\n");
+    ui.append(ui.root(), terminal.el().w(300.).h(100.));
+    ui.prepare();
+    ui.prepare();
+    assert_eq!(shown(&terminal, &ui)[..2], ["before", "while it is away"]);
+    terminal.focus(&mut ui);
+    ui.edit(EditCommand::Insert("a".into()));
+    assert_eq!(heard.take(), ["a"]);
+    feed(&mut ui, &terminal, "after");
+    assert_eq!(shown(&terminal, &ui)[2], "after");
+}
+
+#[test]
 fn a_row_that_is_read_stays_where_it_is_while_more_comes() {
     let options = TerminalOptions { scrollback: 100, ..TerminalOptions::default() };
     let (mut ui, terminal, _) = typing();
@@ -420,5 +454,110 @@ mod programs {
         ui.edit(EditCommand::Insert("exit".into()));
         press_key(&mut ui, "enter", |_| ());
         until(&mut ui, "no end", |_| !terminal.is_running());
+    }
+
+    /// A shell without the settings of the user, and a folder for it to go to.
+    #[cfg(unix)]
+    fn letters_shell(program: &str) -> Command {
+        let mut command = Command::new(program);
+        let args: &[&str] = match program {
+            "bash" => &["--norc", "--noprofile", "-i"],
+            "zsh" => &["-f", "-i"],
+            _ => &["--no-config", "-i"],
+        };
+        command.args(args).current_dir("/").env("PS1", "$ ").env_remove("PROMPT_COMMAND");
+        command
+    }
+
+    #[cfg(unix)]
+    fn type_line(ui: &mut Ui, line: &str) {
+        ui.edit(EditCommand::Insert(line.into()));
+        press_key(ui, "enter", |_| ());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_goes_to_a_folder_only_while_it_waits_for_a_command() {
+        let folder = std::env::temp_dir().join(format!("organza it's a\\b {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for program in ["bash", "zsh", "fish"] {
+            if Command::new(program).arg("--version").output().is_err() {
+                continue;
+            }
+            let terminal = Terminal::run(&Theme::light(), letters_shell(program));
+            assert!(!terminal.waits_for_command(), "it has not started");
+            let mut ui = page(&terminal);
+            let ready = |ui: &mut Ui| until(ui, program, |_| terminal.waits_for_command());
+            ready(&mut ui);
+            terminal.focus(&mut ui);
+            assert!(!terminal.runs_program());
+            assert!(!terminal.go_to_folder(&mut ui, std::path::Path::new("/a\rb")));
+
+            ui.edit(EditCommand::Insert("echo be".into()));
+            assert!(!terminal.go_to_folder(&mut ui, &folder), "{program}: a command is begun");
+            type_line(&mut ui, "gun");
+            until(&mut ui, "no answer", |_| terminal.text().contains("\nbegun"));
+            ready(&mut ui);
+
+            type_line(&mut ui, "sh -c 'echo no$((1+1))w; read a'");
+            until(&mut ui, "no program", |_| terminal.text().contains("no2w"));
+            assert!(terminal.runs_program() && !terminal.waits_for_command(), "{program}");
+            assert!(!terminal.go_to_folder(&mut ui, &folder));
+            type_line(&mut ui, "to the program");
+            ready(&mut ui);
+
+            type_line(&mut ui, "echo 'two");
+            let after = std::time::Instant::now();
+            until(&mut ui, "no time", |_| after.elapsed() > Duration::from_millis(300));
+            assert!(!terminal.waits_for_command(), "{program}: {:?}", terminal.text());
+            type_line(&mut ui, "lines'");
+            ready(&mut ui);
+
+            assert!(terminal.go_to_folder(&mut ui, &folder));
+            ready(&mut ui);
+            type_line(&mut ui, "touch here && echo ma''de");
+            until(&mut ui, "not made", |_| terminal.text().contains("made"));
+            let file = folder.join("here");
+            assert!(file.exists(), "{program}: {}", terminal.text());
+            std::fs::remove_file(file).unwrap();
+            type_line(&mut ui, "exit");
+            until(&mut ui, "no end", |_| !terminal.is_running());
+            assert!(!terminal.waits_for_command() && !terminal.runs_program());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_goes_to_a_folder_only_while_it_waits_for_a_command() {
+        let folder = std::env::temp_dir().join(format!("organza it's a {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let terminal = Terminal::run(&Theme::light(), crate::shell());
+        let mut ui = page(&terminal);
+        let ready = |ui: &mut Ui| until(ui, "it does not wait", |_| terminal.waits_for_command());
+        ready(&mut ui);
+        terminal.focus(&mut ui);
+        let type_line = |ui: &mut Ui, line: &str| {
+            ui.edit(EditCommand::Insert(line.into()));
+            press_key(ui, "enter", |_| ());
+        };
+        ui.edit(EditCommand::Insert("echo be".into()));
+        assert!(!terminal.go_to_folder(&mut ui, &folder), "a command is begun");
+        type_line(&mut ui, "gun");
+        ready(&mut ui);
+        type_line(&mut ui, "cmd /c 'echo now& set /p a='");
+        until(&mut ui, "no program", |_| terminal.text().contains("\nnow"));
+        assert!(terminal.runs_program() && !terminal.go_to_folder(&mut ui, &folder));
+        type_line(&mut ui, "to the program");
+        ready(&mut ui);
+        assert!(!terminal.runs_program());
+        assert!(terminal.go_to_folder(&mut ui, &folder));
+        ready(&mut ui);
+        type_line(&mut ui, "New-Item here.txt; echo ('ma' + 'de')");
+        until(&mut ui, "not made", |_| terminal.text().contains("\nmade"));
+        assert!(folder.join("here.txt").exists(), "{}", terminal.text());
+        type_line(&mut ui, "exit");
+        until(&mut ui, "no end", |_| !terminal.is_running());
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

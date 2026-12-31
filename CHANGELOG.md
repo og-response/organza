@@ -71,6 +71,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   macOS, Linux and Windows, and `Terminal::new` shows what the app feeds it. It has colours, the page of its own that an editor
   fills, the mouse, selecting, copying and pasting, and rows that scrolled away. `TerminalOptions` and `TerminalColors` change
   its look. New for that: `Theme::thumbed` is public.
+- A terminal knows what its shell does: `Terminal::waits_for_command`, `Terminal::runs_program`, and `Terminal::go_to_folder`,
+  which has the shell go to a folder. `Terminal::on_key` hears of a key before the program. A terminal that was taken from the
+  page goes on when its `el` is put there again.
 - `text::columns`: how many columns a character takes in a font whose letters have one width.
 - With AltGr held on Windows and Linux, a key types its character and is no shortcut with Control or Alt.
 - After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.

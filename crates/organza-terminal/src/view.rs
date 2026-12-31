@@ -25,6 +25,7 @@ use crate::keys::{self, Act, Held};
 use crate::process::Process;
 use crate::row::{Cells, Painted, Shown};
 use crate::screen::{Caret, Model, Mouse};
+use crate::shells::{self, Shell};
 
 /// The space at the left and the right of the text.
 const PAD: f32 = 8.;
@@ -68,6 +69,9 @@ impl Default for TerminalOptions {
 
 /// What the app wants to hear of. It is taken out while it runs, so what it does itself is not told to it.
 type Hear<A> = RefCell<Option<Box<dyn FnMut(&mut Ui, A)>>>;
+
+/// What the app wants to hear of before the program does. It returns whether it used it.
+type HearFirst<A> = RefCell<Option<Box<dyn FnMut(&mut Ui, &A) -> bool>>>;
 
 fn tell<A>(hear: &Hear<A>, ui: &mut Ui, what: A) {
     let Some(mut f) = hear.borrow_mut().take() else { return };
@@ -147,6 +151,8 @@ struct Row {
 }
 
 struct Rows {
+    /// What the nodes stand in.
+    body: NodeId,
     grid: VirtualGrid<Row>,
     /// The width of a letter with the space after it: whole pixels of the screen, so that lines and blocks that touch
     /// have no gap between them.
@@ -168,6 +174,10 @@ struct State {
     /// The program, until the terminal has a size.
     command: RefCell<Option<Command>>,
     process: RefCell<Option<Process>>,
+    /// The shell that runs, if it is one whose words are known.
+    shell: Option<Shell>,
+    /// Whether the user has begun to type a command.
+    begun: Cell<bool>,
     rows: RefCell<Option<Rows>>,
     size: Cell<(usize, usize)>,
     root: Slot,
@@ -199,6 +209,7 @@ struct State {
     on_exit: Hear<io::Result<ExitStatus>>,
     on_input: Hear<Vec<u8>>,
     on_resize: Hear<(usize, usize)>,
+    on_key: HearFirst<Key>,
 }
 
 impl Drop for State {
@@ -268,6 +279,8 @@ impl Terminal {
             theme: RefCell::new(theme.clone()),
             options: RefCell::new(options),
             runs: command.is_some(),
+            shell: command.as_ref().and_then(Shell::of),
+            begun: Cell::new(false),
             command: RefCell::new(command),
             process: RefCell::new(None),
             rows: RefCell::new(None),
@@ -295,6 +308,7 @@ impl Terminal {
             on_exit: RefCell::new(None),
             on_input: RefCell::new(None),
             on_resize: RefCell::new(None),
+            on_key: RefCell::new(None),
         });
         ALL.with_borrow_mut(|all| all.insert(id, Rc::downgrade(&state)));
         state.color();
@@ -340,6 +354,13 @@ impl Terminal {
     /// by itself: this is for one on another computer.
     pub fn on_resize(self, f: impl FnMut(&mut Ui, (usize, usize)) + 'static) -> Terminal {
         self.0.on_resize.replace(Some(Box::new(f)));
+        self
+    }
+
+    /// Calls `f` with each key before the program gets it. When it returns true the program does not hear of the key. This
+    /// is for the few keys that an app keeps for itself.
+    pub fn on_key(self, f: impl FnMut(&mut Ui, &Key) -> bool + 'static) -> Terminal {
+        self.0.on_key.replace(Some(Box::new(f)));
         self
     }
 
@@ -393,7 +414,9 @@ impl Terminal {
 
     /// Gives `bytes` to the program as if they were typed. A line that a shell should run ends with `\r`.
     pub fn send(&self, ui: &mut Ui, bytes: impl Into<Vec<u8>>) {
-        self.0.send(ui, bytes.into());
+        let bytes = bytes.into();
+        self.0.note(&bytes);
+        self.0.send(ui, bytes);
     }
 
     /// Pastes `text`, as the key for it does with the clipboard. Control characters are left out, and a program that
@@ -435,6 +458,29 @@ impl Terminal {
         self.0.process.borrow().is_some() || self.0.command.borrow().is_some()
     }
 
+    /// Whether the shell waits for a command of which nothing is typed yet. It is false while a program runs in it, in
+    /// the middle of a command of several lines, and for a shell that does not show it: one that takes whole lines from
+    /// the system, such as `dash`, and on Windows any but that of [`shell`](crate::shell).
+    pub fn waits_for_command(&self) -> bool {
+        self.0.waits_for_command()
+    }
+
+    /// Whether the shell runs a program, which would end with the terminal. On Windows only that of
+    /// [`shell`](crate::shell) tells.
+    pub fn runs_program(&self) -> bool {
+        self.0.runs_program()
+    }
+
+    /// Has the shell go to `folder`, as if the user had typed that, and returns whether it was told to. It is not while
+    /// [`Terminal::waits_for_command`] is false, when the shell is not a known one, and when the path has characters
+    /// that press keys.
+    pub fn go_to_folder(&self, ui: &mut Ui, folder: &std::path::Path) -> bool {
+        let command = self.0.shell.and_then(|shell| shell.go_to(folder));
+        let Some(command) = command.filter(|_| self.waits_for_command()) else { return false };
+        self.send(ui, command);
+        true
+    }
+
     /// Gives the terminal the keyboard.
     pub fn focus(&self, ui: &mut Ui) {
         ui.layout();
@@ -462,6 +508,9 @@ impl Lasting for State {
             take(&self.on_exit, &next.on_exit);
             take(&self.on_input, &next.on_input);
             take(&self.on_resize, &next.on_resize);
+            if let Some(f) = next.on_key.take() {
+                self.on_key.replace(Some(f));
+            }
             self.theme.replace(next.theme.borrow().clone());
             let options = next.options.borrow().clone();
             self.model().screen.keep(options.scrollback);
@@ -535,7 +584,7 @@ impl State {
         let letter = (own * scale).round().max(1.) / scale;
         self.widths.borrow_mut().clear();
         self.rests.set(false);
-        Some(Rows { grid: VirtualGrid::new(body, GridShape::rows(line)), letter, own, scale, rest: 0. })
+        Some(Rows { body, grid: VirtualGrid::new(body, GridShape::rows(line)), letter, own, scale, rest: 0. })
     }
 
     /// The look of letters with the marks `marks`, for measuring them.
@@ -566,7 +615,8 @@ impl State {
         {
             // While the rows change, the view tells of its new size once more.
             let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
-            if rows.is_none() {
+            if rows.as_ref().is_none_or(|rows| self.body.get() != Some(rows.body)) {
+                // Also when it was taken from the page and put there again.
                 *rows = self.furnish(ui);
             }
             let Some(rows) = rows.as_mut() else { return };
@@ -908,6 +958,42 @@ impl State {
         }
     }
 
+    /// Remembers whether a command is begun after `bytes` were typed.
+    fn note(&self, bytes: &[u8]) {
+        let Some(&last) = bytes.last() else { return };
+        // What a program gets is not for the shell.
+        self.begun.set(!matches!(last, b'\r' | b'\n' | 0x03) && !self.runs_program());
+        if bytes.contains(&b'\r')
+            && let Some(prompt) = &mut self.model().screen.prompt
+        {
+            *prompt = false;
+        }
+    }
+
+    fn runs_program(&self) -> bool {
+        let process = self.process.borrow();
+        let Some(process) = &*process else { return false };
+        match process.is_in_front() {
+            Some(in_front) => !in_front,
+            None => self.model().screen.prompt == Some(false),
+        }
+    }
+
+    fn waits_for_command(&self) -> bool {
+        let process = self.process.borrow();
+        let Some(process) = process.as_ref().filter(|_| !self.begun.get()) else { return false };
+        let in_front = process.is_in_front();
+        if in_front == Some(false) {
+            return false;
+        }
+        let model = self.model();
+        let screen = &model.screen;
+        !screen.is_over()
+            && screen.prompt.unwrap_or_else(|| {
+                in_front == Some(true) && process.takes_letters() && shells::is_first_prompt(&screen.before_caret())
+            })
+    }
+
     /// The same for what the user types: the caret comes into view, and the selection goes.
     fn typed(self: &Rc<Self>, ui: &mut Ui, bytes: Vec<u8>) {
         let selected = self.selection.take().is_some();
@@ -915,6 +1001,7 @@ impl State {
             self.refresh(ui);
         }
         if !bytes.is_empty() {
+            self.note(&bytes);
             self.send(ui, bytes);
         }
     }
@@ -934,6 +1021,15 @@ impl State {
 
     /// The keys that a program hears of by a code. The others type their letters, which come as an edit.
     fn key(self: &Rc<Self>, ui: &mut Ui, key: &Key) -> bool {
+        let first = self.on_key.take();
+        if let Some(mut f) = first {
+            let mut used = false;
+            ui.changes_view(|ui| used = f(ui, key));
+            self.on_key.borrow_mut().get_or_insert(f);
+            if used {
+                return true;
+            }
+        }
         let apple = cfg!(target_vendor = "apple");
         let name = key.name.to_lowercase();
         let held = held(key.modifiers());
