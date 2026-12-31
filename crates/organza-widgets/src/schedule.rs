@@ -706,6 +706,8 @@ impl Week {
     /// The hand takes the event that it came down on.
     fn grab(&self, ui: &mut Ui, key: &str, part: Part) {
         let Some(from) = self.pressed.take() else { return };
+        // A finger may have slipped a bit before it rested, which pulls nothing.
+        let from = if ui.pointer_is_finger() { self.hand.get() } else { from };
         let block = self.block(key);
         self.has_moved.set(block.as_ref().and_then(|block| block.float.node.get()));
         let index = block.map(|block| block.index.get());
@@ -1645,6 +1647,8 @@ mod tests {
         film.go(0.5);
         assert!(said(&film, "Review").starts_with("Lifted"), "{}", said(&film, "Review"));
         release(&mut film.ui, beside);
+        film.rest();
+        assert_eq!(*log.borrow(), [ScheduleAct::Open(0)], "the slip does not pull it");
     }
 
     #[test]
