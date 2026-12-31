@@ -1,0 +1,24 @@
+{
+  "package": "organza-desktop",
+  "example": "studio",
+  "steps": [
+    { "wait": 2 },
+    { "picture": "start" },
+    { "move": [250, 37], "wait": 1.2 },
+    { "picture": "places", "differs": "start", "in": [310, 70, 200, 200] },
+    { "click": [330, 170], "wait": 2 },
+    { "picture": "osaka", "differs": "start", "in": [170, 80, 150, 24] },
+    { "drag": [540, 270], "to": [935, 270], "wait": 1 },
+    { "picture": "moved", "differs": "osaka", "in": [380, 190, 600, 270] },
+    { "click": [602, 508], "wait": 1.2 },
+    { "picture": "render", "differs": "moved", "in": [30, 490, 620, 150] },
+    { "click": [925, 503], "wait": 1 },
+    { "drag": [822, 610], "to": [772, 610], "wait": 1 },
+    { "picture": "round", "differs": "render", "in": [690, 530, 270, 110] },
+    { "wait": 6 },
+    { "drag": [200, 508], "to": [520, 508], "wait": 1.2 },
+    { "picture": "tiles", "differs": "round", "in": [30, 490, 300, 150] },
+    { "click": [955, 36], "wait": 1.5 },
+    { "picture": "day", "differs": "tiles", "in": [500, 10, 300, 50] }
+  ]
+}

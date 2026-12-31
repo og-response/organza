@@ -12,7 +12,8 @@
 //! its work ([`Work`]) move for a reason.
 //! For every day there are boards of cards and lists that the user puts in order, ranges of days and of values, places
 //! to drop files and rows that say how they go, timelines, grids of activity and of pictures, and a switch from light to
-//! dark ([`theme_wave`]).
+//! dark ([`theme_wave`]). The larger ones are tiles that the user arranges, a week of events, a frame to crop a picture
+//! with, and a menu whose panel flows from name to name.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
@@ -46,6 +47,7 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod afloat;
 mod assistant;
 mod badge;
 mod bar;
@@ -66,6 +68,7 @@ mod code_field;
 mod color;
 mod combobox;
 mod confirm;
+mod crop;
 mod date;
 mod description;
 mod dialog;
@@ -76,6 +79,7 @@ mod empty;
 mod field;
 mod files;
 mod find;
+mod flow;
 mod glance;
 mod hover_card;
 mod kept;
@@ -97,6 +101,7 @@ mod range;
 mod rating;
 mod rolling;
 mod rows;
+mod schedule;
 mod scroll_area;
 mod section;
 mod segmented;
@@ -113,6 +118,7 @@ mod table;
 mod tabs;
 mod text_field;
 mod theme;
+mod tiles;
 mod time;
 mod timeline;
 mod toast;
@@ -146,24 +152,28 @@ pub use code::highlight::{CodeColors, highlight};
 pub use code::{CODE_FONT, CodeEditor, CodeOptions, CodePlace, Diff, DiffOptions};
 pub use color::ColorOptions;
 pub use confirm::Confirm;
+pub use crop::{CropOptions, crop_image};
 pub use date::Date;
 pub use dock::{DockLayout, DockOptions, DockPanel, NoDockLayout};
 pub use drawer::DrawerSide;
 pub use effects::Reveal;
 pub use field::Field;
 pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
+pub use flow::{FlowItem, FlowLink};
 pub use glance::{Eyes, PulseLine, RoutePlan};
 pub use live::{FlowRibbons, Globe, GlobePlace};
 pub use notices::{Notice, NoticeOptions, NoticePile};
 pub use pictures::{Picture, PictureOptions};
 pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
 pub use range::RangeOptions;
+pub use schedule::{ScheduleAct, ScheduleEvent, ScheduleOptions};
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use show::Work;
 pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
 pub use theme::Theme;
+pub use tiles::{Tile, TileOptions, TilePlace};
 pub use time::{Time, TimeOptions};
 pub use timeline::TimelineItem;
 pub use toast::{Toast, ToastTask, Toasts};
@@ -174,14 +184,15 @@ pub use wave::theme_wave;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Slot, div, point, size};
+    use organza::{Menu, Rect, Slot, div, point, size};
 
     use crate::test_support::*;
     use crate::{
-        ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout,
-        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphNode, GraphOptions,
-        Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, Series, SettingsOptions, SettingsPage,
-        ShortcutOptions, Theme, TimeOptions, TreeItem,
+        ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, CropOptions,
+        Date, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, GraphLayout,
+        GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, ScheduleEvent,
+        ScheduleOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, Tile, TileOptions, Time,
+        TimeOptions, TreeItem,
     };
 
     #[test]
@@ -287,6 +298,19 @@ mod keyboard_tests {
             )
             .child(theme.sortable([BoardCard::new("A", div())], vec![0], &BoardOptions::default(), |_, _| {}))
             .child(theme.dark_switch("Dark", false, |_, _| {}))
+            .child(theme.tiles([Tile::new("A", div())], vec![], &TileOptions::default(), |_, _| {}))
+            .child(
+                theme
+                    .week_schedule(
+                        Date::MIN,
+                        vec![ScheduleEvent::new("A", Date::MIN, Time::MIN, Time::MAX)],
+                        &ScheduleOptions::default(),
+                        |_, _| {},
+                    )
+                    .h(90.),
+            )
+            .child(theme.picture_crop(an_image(), Rect::new(0., 0., 1., 1.), &CropOptions::default(), |_, _| {}).h(60.))
+            .child(theme.flow_menu([FlowItem::new("A", div), FlowItem::link("B", |_| {})], None))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
             .child(theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).size(200.))
@@ -300,7 +324,7 @@ mod keyboard_tests {
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..81 {
+                for _ in 0..85 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

@@ -16,6 +16,8 @@ use crate::value::Given;
 
 /// How often carried rows look where the pointer is.
 pub(crate) const FOLLOW: Duration = Duration::from_millis(16);
+/// How long a finger rests on something that it can take until it holds it. One that moves before scrolls.
+pub(crate) const HOLD: Duration = Duration::from_millis(350);
 /// How near to the top or the bottom of the view carried rows make it scroll, and how far each time at most.
 const EDGE: f32 = 28.;
 const FASTEST: f32 = 14.;
@@ -451,6 +453,24 @@ pub(crate) fn scroll_near_edges(ui: &mut Ui, id: NodeId, at: Point) -> bool {
         ui.layout();
     }
     !views.is_empty()
+}
+
+/// Scrolls what `id` is in as a finger that went by `by` does. On each axis the nearest view that can go on goes alone,
+/// as with the wheel.
+pub(crate) fn scroll_by_finger(ui: &mut Ui, id: NodeId, mut by: Point) {
+    let mut up = ui.parent(id);
+    while let Some(view) = up {
+        up = ui.parent(view);
+        let (Some(x), Some(y)) = (ui.scroll_x(view), ui.scroll_y(view)) else { continue };
+        ui.scroll_to_x(view, x - by.x);
+        ui.scroll_to(view, y - by.y);
+        if ui.scroll_x(view) != Some(x) {
+            by.x = 0.;
+        }
+        if ui.scroll_y(view) != Some(y) {
+            by.y = 0.;
+        }
+    }
 }
 
 /// The view of `list`, which scrolls down. Its parent gives it a size. `now` gives the list that the nodes belong to when

@@ -4,15 +4,18 @@
 use std::time::{Duration, Instant};
 
 use organza::text::FakeText;
-use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div, point, rgb, size, text, text_input};
+use organza::{
+    Color, El, Event, Key, Menu, MenuItem, NodeId, Rect, Slot, Ui, View, div, point, rgb, size, text, text_input,
+};
 
 use crate::test_support::*;
 use crate::{
-    ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, Date, DiffOptions,
-    DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GlobePlace, GraphLayout, GraphLink,
-    GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting,
-    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TimelineItem, TreeItem,
-    Value, Voice, Work,
+    ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, CropOptions, Date,
+    DiffOptions, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, FlowLink,
+    GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask,
+    RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions,
+    SettingsPage, ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem,
+    TreeItem, Value, Voice, Work,
 };
 
 /// A generator of numbers for the random test.
@@ -50,6 +53,9 @@ struct State {
     range: (f32, f32),
     days: Option<(Date, Date)>,
     board: Vec<Vec<usize>>,
+    tiles: Vec<TilePlace>,
+    part: Option<Rect>,
+    events: Vec<ScheduleEvent>,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -369,6 +375,47 @@ fn draw_everyday(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// Tiles, a week and a frame around a part of a picture. The menu is not here, as its panel closes a while after the
+/// pointer has left. Of tiles and events there is one, as there is one card, and the week shows all of its hours.
+fn draw_larger(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let name = names[state.chosen % names.len()];
+    let tile = Tile::new(name, text("One"));
+    let tile = if state.tip { tile.beside(text("Two")) } else { tile };
+    let grid = TileOptions { columns: if state.cents { 4 } else { 6 }, ..Default::default() };
+    let hours = ScheduleOptions { days: state.options, hour: 16., halves: None, ..Default::default() };
+    let crop = CropOptions { aspect: state.on.then_some(1.), round: state.tip, ..Default::default() };
+    let rows = [
+        theme.tiles([tile], state.tiles.clone(), &grid, view.on_value(|s: &mut State, tiles| s.tiles = tiles)),
+        theme
+            .picture_crop(an_image(), state.part.unwrap_or(Rect::new(0., 0., 1., 1.)), &crop, {
+                view.on_value(|s: &mut State, part| s.part = Some(part))
+            })
+            .h(200.),
+        theme
+            .week_schedule(monday(), state.events.clone(), &hours, {
+                view.on_value(|s: &mut State, act| match act {
+                    ScheduleAct::Change(i, event) => s.events[i] = event,
+                    ScheduleAct::Remove(i) => _ = s.events.remove(i),
+                    _ => {}
+                })
+            })
+            .h(480.),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+fn monday() -> Date {
+    Date::new(2027, 1, 4).expect("a day")
+}
+
+/// Something that takes two hours.
+fn event(name: &str, day: i64, hour: u8) -> ScheduleEvent {
+    let at = |hour| Time::new(hour, 0, 0).expect("a time");
+    ScheduleEvent::new(name, monday().plus_days(day), at(hour), at(hour + 2))
+}
+
 fn seeds() -> u64 {
     std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
 }
@@ -404,6 +451,7 @@ fn told(ui: &Ui) -> Vec<String> {
 fn stops(ui: &mut Ui) -> String {
     let mut all = Vec::new();
     nodes(ui, ui.root(), &mut all);
+    ui.overlays().into_iter().for_each(|id| nodes(ui, id, &mut all));
     let mut stops = Vec::new();
     // Tab goes on from where the focus was last.
     while stops.is_empty() || stops.first() != stops.last() || stops.len() == 1 {
@@ -425,7 +473,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(19) {
+    match rng.below(22) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -446,6 +494,11 @@ fn change(s: &mut State, rng: &mut Rng) {
             s.days = [None, Some((day(3), day(9))), Some((day(30), day(30)))][rng.below(3)];
         }
         17 => s.board = [vec![vec![0]], vec![vec![], vec![0]], vec![]][rng.below(3)].clone(),
+        18 => {
+            s.tiles = [vec![], vec![TilePlace::new(1, 0, 2, 2)], vec![TilePlace::new(9, 3, 9, 1)]][rng.below(3)].clone()
+        }
+        19 => s.part = [None, Some(Rect::new(0.5, 0.5, 0.25, 0.5)), Some(Rect::new(0.9, 0., 0.5, 1.))][rng.below(3)],
+        20 => s.events = [vec![], vec![event("One", 0, 9)], vec![event("Two", 1, 21)]][rng.below(3)].clone(),
         13 => s.keys = [None, Some("f5"), Some("cmd-s")][rng.below(3)].map(|keys| keys.parse().expect("a key")),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
@@ -522,6 +575,11 @@ fn a_page_in_depth_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_everyday_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_everyday);
+}
+
+#[test]
+fn a_page_of_tiles_and_events_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_larger);
 }
 
 #[test]
@@ -737,6 +795,22 @@ fn unheard_everyday(dark: &bool, _: &View<bool>) -> El {
     div().bg(theme.background).child(page)
 }
 
+/// Those that take the most room, in the same way.
+fn unheard_larger(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let events = vec![event("One", 0, 9), event("Two", 0, 10), event("Three", 2, 14)];
+    let links = [FlowLink::new("Six", |_| {}).words("Seven"), FlowLink::new("Eight", |_| {})];
+    let menu = [FlowItem::links("One", links), FlowItem::new("Two", || text("Two")), FlowItem::link("Three", |_| {})];
+    let part = Rect::new(0.2, 0.2, 0.5, 0.5);
+    let page = div().flex_col().gap(4.).children([
+        theme.flow_menu(menu, None),
+        theme.tiles(NAMES.map(|name| Tile::new(name, text(name))), vec![], &TileOptions::default(), |_, _| {}),
+        theme.week_schedule(monday(), events, &ScheduleOptions::default(), |_, _| {}).h(260.),
+        theme.picture_crop(an_image(), part, &CropOptions::default(), |_, _| {}).h(160.),
+    ]);
+    div().bg(theme.background).child(page)
+}
+
 fn story() -> El {
     div().flex_col().child(div().h(300.)).child(Theme::light().button("Six"))
 }
@@ -744,6 +818,11 @@ fn story() -> El {
 #[test]
 fn a_page_of_everyday_widgets_drawn_again_keeps_what_the_user_did() {
     keeps_what_the_user_did(unheard_everyday);
+}
+
+#[test]
+fn a_page_of_the_largest_widgets_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_larger);
 }
 
 #[test]

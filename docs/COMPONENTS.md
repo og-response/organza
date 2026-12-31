@@ -134,5 +134,7 @@ days, a slider with two knobs, a place for files with a row for each, a timeline
 wall of photos with a viewer, a tour of the app and a switch from light to dark. Nor is a [pile of
 notifications](GUIDE.md#a-pile-of-notifications), nor are the three [for an assistant](GUIDE.md#an-assistant): a ball that
 moves with a voice, a box to ask in and the steps of its thoughts, the two [to plan on](GUIDE.md#nodes-with-links-and-a-plan-by-days):
-nodes with links and a plan by days, or the two for [data that lives](GUIDE.md#data-that-lives): a globe on which light flies between
-places, and ribbons that show how much goes from where to where.
+nodes with links and a plan by days, the two for [data that lives](GUIDE.md#data-that-lives): a globe on which light flies between
+places and ribbons that show how much goes from where to where, or the four [that are half an
+app](GUIDE.md#widgets-that-are-half-an-app): tiles to arrange, a week of events, a frame to crop a picture with, and a menu whose
+panel flows from name to name.

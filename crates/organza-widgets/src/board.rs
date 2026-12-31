@@ -716,7 +716,7 @@ fn panel_color(theme: &Theme, is_goal: bool) -> Color {
 }
 
 /// The shadow of a card that is so far lifted.
-fn shadow(lift: f32) -> Shadow {
+pub(crate) fn shadow(lift: f32) -> Shadow {
     let color = Color::BLACK.opacity(0.07 + 0.17 * lift.min(1.));
     Shadow::new(color, point(0., 1. + 13. * lift), 3. + 27. * lift, -4. * lift)
 }

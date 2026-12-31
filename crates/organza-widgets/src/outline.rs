@@ -12,6 +12,17 @@ pub(crate) fn move_focus(ui: &mut Ui, id: NodeId) {
     if ui.used_keyboard() { ui.focus_visible(id) } else { ui.focus(id) }
 }
 
+/// Gives the focus to `id`, a new node in the place of one that had it. Nothing scrolls, as the user has gone nowhere.
+pub(crate) fn keep_focus(ui: &mut Ui, id: NodeId) {
+    let over = std::iter::successors(ui.parent(id), |&id| ui.parent(id));
+    let views: Vec<_> = over.filter_map(|view| Some((view, ui.scroll_x(view)?, ui.scroll_y(view)?))).collect();
+    move_focus(ui, id);
+    for (view, x, y) in views {
+        ui.scroll_to_x(view, x);
+        ui.scroll_to(view, y);
+    }
+}
+
 /// Gives the focus to the first focusable node under `id` in tree order.
 /// Returns whether there was one.
 pub(crate) fn focus_first(ui: &mut Ui, id: NodeId) -> bool {

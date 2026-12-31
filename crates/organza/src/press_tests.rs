@@ -231,3 +231,26 @@ fn a_click_that_a_drag_cancels_is_none_and_the_drag_goes_on() {
         assert_eq!((clicks.get(), moves.get()), (if cancels { 0 } else { 2 }, 4));
     }
 }
+
+#[test]
+fn the_primary_button_is_down_from_its_press_to_its_release() {
+    let log = Log::<(&str, bool)>::default();
+    let says = |name: &'static str| {
+        let log = log.clone();
+        move |ui: &mut Ui| log.borrow_mut().push((name, ui.is_button_down()))
+    };
+    let (pressed, clicked) = (says("press"), says("click"));
+    let button = target().on_any_press(move |ui, _, _| pressed(ui)).on_click(move |ui, _| clicked(ui));
+    let mut ui = ui_with(button);
+    press(&mut ui, PointerButton::Secondary, 30., 20.);
+    assert!(!ui.is_button_down(), "nobody hears of the release of another button");
+    press(&mut ui, PointerButton::Primary, 30., 20.);
+    ui.dispatch(Event::MouseMove { pos: point(300., 200.) });
+    assert!(ui.is_button_down());
+    ui.dispatch(Event::MouseMove { pos: point(30., 20.) });
+    ui.dispatch(Event::MouseUp { pos: point(30., 20.) });
+    assert_eq!(*log.borrow(), [("press", false), ("press", true), ("click", false)]);
+    press(&mut ui, PointerButton::Primary, 30., 20.);
+    ui.dispatch(Event::MouseExit);
+    assert!(!ui.is_button_down());
+}

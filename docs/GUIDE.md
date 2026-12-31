@@ -1666,6 +1666,11 @@ The `backdrop_blur` puts the page behind the dialog out of focus. Leave it out f
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
 its owner is removed. `Ui::dismiss_on_resize` has `on_dismiss` run when the window
 changes its size too, for an overlay that stands at a point, such as a context menu.
+A press outside runs `on_dismiss` and ends there. After `Ui::let_press_through` it goes on
+to what it lands on: for a panel that has come by itself under the pointer.
+`Ui::overlay_owner` says which node an open one belongs to. One that closes when the
+pointer leaves it asks `Ui::is_button_down` first: a hand that pulls a slider on it may
+be anywhere.
 
 An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
 anchor's border box, or above it when there is no room below, and follows the
@@ -2210,6 +2215,70 @@ messages to come.
 
 None of them asks for a frame at rest, and with reduced motion everything is at its new place at once.
 `cargo run --release -p organza-desktop --example everyday` shows all of them but the sortable list on one page.
+
+### Widgets that are half an app
+
+Four larger ones, each with its own keys, gestures and state. For nodes with links between them see the
+[`node_graph`](#nodes-with-links-and-a-plan-by-days), and for a globe [data that lives](#data-that-lives).
+
+| Call | What it is |
+| --- | --- |
+| `tiles(tiles, places, options, on_change)` | The parts of a dashboard on a grid, which the user moves and makes larger or smaller |
+| `week_schedule(first, events, options, on_act)` | The days of a week with their hours, and events that are pulled to another time |
+| `picture_crop(image, area, options, on_change)` | A picture with a frame around the part to keep. `crop_image` makes a picture of the part |
+| `flow_menu(items, open)` | Names in a row that open one panel, which flows from name to name |
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::{
+    Date, ScheduleAct, ScheduleEvent, ScheduleOptions, Theme, Tile, TileOptions, TilePlace, Tone,
+};
+
+fn desk(theme: &Theme, monday: Date, events: Vec<ScheduleEvent>) -> El {
+    let week = theme.week_schedule(monday, events, &ScheduleOptions::default(), |_, act| match act {
+        ScheduleAct::Change(event, to) => println!("event {event} is at {} on {} now", to.from, to.day),
+        act => println!("{act:?}"),
+    });
+    let tiles = [
+        Tile::new("This week", week.access_label("This week").flex_1().min_h_0()).least(5, 4),
+        Tile::new("Orders", text("12,480").text_size(28.)).beside(theme.badge("+4%", Tone::Success)),
+    ];
+    let places = vec![TilePlace::new(0, 0, 8, 6), TilePlace::new(8, 0, 4, 2)];
+    let tiles = theme.tiles(tiles, places, &TileOptions::default(), |_, places| {
+        // Where each tile is now: keep it.
+        println!("{places:?}");
+    });
+    div().size_full().overflow_y_scroll().p(24.).child(tiles)
+}
+```
+
+**Tiles.** A tile is moved by its head and changes its size by its corner. The others make room, and all lie as high as
+they can. A tile is known by its name, so give each one of its own. What is on a tile and is to fill it takes
+`flex_1().min_h_0()`. For a narrow window give other places, on a grid of fewer `TileOptions::columns`. A finger scrolls
+the page, and takes a tile once it has rested on its head or its corner for a moment.
+
+**A week.** The events are the app's: `on_act` says what the user did as a `ScheduleAct`. A moved event stays where it
+was put. A new one shows once the app adds it, and one to be removed goes once the app takes it away.
+`ScheduleOptions::calendar` has the names of the days and the day of today, `now` the time for the line in it, and
+`days` makes it a single day or a week of work. The schedule has no clock and knows no time zones. An event goes by
+whole steps from the time that it had, so one at 9:10 stays at 9:10 on another day. A finger scrolls the hours
+and, where they end, the page. It takes an event once it has rested on it for a moment. For a menu on an event chain
+`on_press` to the schedule: a press of the right button gets there from events and from free time.
+
+**Cropping.** The part is in shares of the picture, so it stays right for a larger copy of it. `CropOptions::aspect`
+keeps its form, `round` shows it as a circle, and `least` is the least size in pixels. `crop_image` copies pixels: call
+it when the user saves, not on each change.
+
+**The menu.** `FlowItem::links` opens links with an icon and some words, `FlowItem::new` what the app makes for it, and
+`FlowItem::link` opens nothing and is pressed. It opens under the pointer after a short while and at once by a press,
+and stays open on the way from the name to the panel, and while a hand holds something on it. A press elsewhere, Escape
+and another size of the window close it. If the focus was in it, that goes back to the name. The list of a select or a
+popover on the panel belongs to it, and keeps it open. An open panel stays as it is when the app draws the page again,
+and its links do what they say. The panel is never wider than the window: text on it breaks, and links stand in one
+column where there is no room for two.
+
+None of them asks for a frame when nobody uses it. With reduced motion everything is at its new place at once.
+`cargo run --release -p organza-desktop --example studio` shows all four on one page, with a graph and a globe.
 
 ### Buttons with icons, and text areas
 
@@ -3878,6 +3947,9 @@ Each column of a board, and a sortable list, is a List of ListItems with their p
 help. A range slider is a Group of two Sliders, a place for files is a Button, and the row of a file a ListItem with how it goes as
 its value. A timeline is a List in which the item of now is selected, a grid of activity an Image whose value is the day that the
 keys are on, and the switch from light to dark a Switch. A tour and a viewer of pictures are Dialogs.
+Tiles and a schedule are Lists of ListItems too: the value of a tile is its place, and that of an event its day and
+time. A picture that is cropped is an Image, with the part that is chosen as the value. A flowing menu is a Group of
+PopUpButtons and Links.
 A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 

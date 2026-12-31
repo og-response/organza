@@ -339,13 +339,16 @@ def pixels(path):
     return (w, h), step, rows
 
 
-def changed(before, after, bar):
-    """How many pixels under the title bar are visibly other ones: by more than 8 of 255 in one of their parts."""
+def changed(before, after, part):
+    """How many pixels in a part of the picture, its left, upper, right and lower side, are visibly other ones: by more
+    than 8 of 255 in one of their parts."""
     (size, step, rows), (other, _, now) = before, after
     if size != other:
         return size[0] * size[1]
+    left, top, right, bottom = part
     return sum(any(abs(a - b) > 8 for a, b in zip(old[x:x + step], new[x:x + step]))
-               for old, new in zip(rows[bar:], now[bar:]) if old != new for x in range(0, len(old), step))
+               for old, new in zip(rows[top:bottom], now[top:bottom]) if old != new
+               for x in range(left * step, right * step, step))
 
 
 def is_blank(picture):
@@ -512,8 +515,14 @@ class Case:
             raise Failed(f"{name} has one colour")
         if step.get("differs"):
             # A picture of a screen with two pixels to a point has twice the title bar.
-            bar = round(window.page[1] * picture[0][1] / window.box[3]) if window else 0
-            count = changed(self.pictures[step["differs"]], picture, bar)
+            (wide, high), scale = picture[0], picture[0][1] / window.box[3] if window else 1
+            part = (0, round(window.page[1] * scale) if window else 0, wide, high)
+            if "in" in step:
+                (x, y, w, h), (left, top) = step["in"], window.page if window else (0, 0)
+                part = [round(side * scale) for side in (left + x, top + y, left + x + w, top + y + h)]
+                if part[2] > wide or part[3] > high:
+                    raise Failed(f"{name} is {wide} by {high} pixels, and {step['in']} is not all in it")
+            count = changed(self.pictures[step["differs"]], picture, part)
             print(f"{name}: {count} pixels are other than in {step['differs']}")
             if count < CHANGED:
                 raise Failed(f"{name} looks the same as {step['differs']}: {count} pixels changed")
