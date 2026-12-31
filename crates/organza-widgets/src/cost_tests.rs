@@ -12,9 +12,9 @@ use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm,
     CropOptions, Date, DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState,
     FlowItem, FlowLink, Globe, GlobePlace, GraphLayout, GraphLink, GraphNode, Notice, Picture, PictureOptions,
-    PlanSpan, PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions,
-    SettingsPage, ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem,
-    Tone, TourOptions, TourStep, TreeItem, Value, Voice, Work,
+    PlanSpan, PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, SearchOptions, Series, Setting,
+    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, Theme, Tile, TileOptions, TilePlace,
+    Time, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Voice, WindowBarOptions, Work,
 };
 
 /// The counts of a widget.
@@ -45,6 +45,19 @@ fn work(ui: &mut Ui, start: Instant) -> (u32, u32, u32) {
         written += stats.instances_encoded + stats.patches;
     }
     (laid_out, written, frames)
+}
+
+/// A bar with the buttons of a window, on every system.
+fn window_bar(theme: &Theme) -> El {
+    theme.window_bar(div(), &WindowBarOptions { buttons: true, ..Default::default() })
+}
+
+fn tab_strip(theme: &Theme) -> El {
+    theme.tab_strip(WORDS, 0, &StripOptions::default(), |_, _| {})
+}
+
+fn tools() -> [MenuItem; 3] {
+    WORDS.map(|word| MenuItem::new(word, |_| {}))
 }
 
 /// A globe that does not turn.
@@ -477,6 +490,10 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("sidebar rail", cost(t.sidebar_rail(places(), 0, |_, _| {}), press_on(&[1]))),
         ("toolbar", cost(t.toolbar(), |_, _| {})),
         ("status bar", cost(t.status_bar(), |_, _| {})),
+        ("window bar", cost(window_bar(&t), press_on(&[2, 1]))),
+        ("tab strip", cost(tab_strip(&t), press_on(&[0, 1, 0]))),
+        ("search field", cost(t.search_field("One", &SearchOptions::default(), |_, _| {}), press_on(&[2, 0]))),
+        ("tool row", cost(t.tool_row(tools(), "More").w(300.), press_on(&[1, 0]))),
         ("breadcrumb", cost(t.breadcrumb(&WORDS, |_, _| {}), press_on(&[0]))),
         ("pagination", cost(t.pagination(0, 20, |_, _| {}), press_on(&[3]))),
         ("stepper", cost_of_stepper(&t)),
@@ -572,7 +589,7 @@ fn every_widget_costs_what_the_table_says() {
         ("switch", budget(2, 3, 0, 16, 9)),
         ("slider", budget(5, 3, 3, 3, 1)),
         ("select", budget(3, 7, 35, 17, 1)),
-        ("tabs", budget(17, 17, 7, 12, 1)),
+        ("tabs", budget(17, 17, 7, 11, 1)),
         ("segmented", budget(9, 14, 4, 24, 11)),
         ("radio group", budget(13, 16, 0, 6, 1)),
         ("progress", budget(2, 2, 0, 0, 0)),
@@ -604,19 +621,23 @@ fn every_widget_costs_what_the_table_says() {
         ("skeleton", budget(1, 1, 0, 0, 0)),
         ("callout", budget(6, 13, 0, 0, 0)),
         ("empty state", budget(3, 6, 0, 0, 0)),
-        ("toggle button", budget(2, 5, 0, 2, 1)),
-        ("icon toggle", budget(2, 3, 0, 2, 1)),
-        ("toggle group", budget(7, 14, 0, 6, 1)),
+        ("toggle button", budget(2, 5, 0, 1, 1)),
+        ("icon toggle", budget(2, 3, 0, 1, 1)),
+        ("toggle group", budget(7, 14, 0, 3, 1)),
         ("menu button", budget(3, 7, 18, 15, 1)),
         ("split button", budget(5, 9, 0, 1, 1)),
         ("rating", budget(11, 41, 0, 5, 1)),
         ("shortcut field", budget(4, 7, 4, 18, 1)),
         ("sidebar", budget(10, 22, 0, 3, 1)),
-        ("sidebar rail", budget(10, 12, 10, 4, 1)),
+        ("sidebar rail", budget(10, 12, 1, 4, 1)),
         ("toolbar", budget(1, 2, 0, 0, 0)),
         ("status bar", budget(1, 2, 0, 0, 0)),
+        ("window bar", budget(14, 7, 0, 1, 1)),
+        ("tab strip", budget(19, 28, 0, 4, 1)),
+        ("search field", budget(8, 9, 7, 8, 1)),
+        ("tool row", budget(14, 15, 0, 1, 1)),
         ("breadcrumb", budget(8, 17, 0, 1, 1)),
-        ("pagination", budget(19, 28, 0, 10, 1)),
+        ("pagination", budget(19, 28, 0, 8, 1)),
         ("stepper", budget(18, 20, 12, 11, 1)),
         ("hover card", budget(1, 0, 3, 0, 1)),
         ("description list", budget(4, 3, 0, 0, 0)),
@@ -674,7 +695,7 @@ fn every_widget_costs_what_the_table_says() {
         ("board", budget(20, 19, 18, 84, 30)),
         ("sortable", budget(18, 27, 16, 92, 30)),
         ("dark switch", budget(2, 11, 0, 1, 1)),
-        ("photo wall", budget(11, 6, 131, 699, 35)),
+        ("photo wall", budget(11, 6, 131, 698, 35)),
         ("picture grid", budget(11, 6, 0, 0, 0)),
         ("tiles", budget(21, 21, 16, 91, 34)),
         ("week schedule", budget(97, 188, 18, 235, 21)),
@@ -692,17 +713,15 @@ fn every_widget_costs_what_the_table_says() {
         ("notice pile", budget(29, 34, 473, 1140, 44)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
-        ("dialog", budget(8, 3, 12, 3, 1)),
-        ("question", budget(14, 19, 18, 19, 1)),
+        ("dialog", budget(8, 3, 12, 27, 14)),
+        ("question", budget(14, 19, 18, 43, 14)),
         ("drawer", budget(9, 3, 13, 31, 15)),
         ("toast", budget(6, 8, 12, 45, 39)),
     ];
     let all = all();
     assert_eq!(all.iter().map(|(name, _)| *name).collect::<Vec<_>>(), table.each_ref().map(|(name, _)| *name));
     for ((name, found), (_, wanted)) in all.into_iter().zip(table) {
-        if found != wanted {
-            println!("COST {name} {found:?}");
-        }
+        assert_eq!(found, wanted, "{name}");
     }
 }
 
@@ -752,6 +771,10 @@ fn a_page_of_every_widget_rests() {
             vec![0],
             |_, _| {},
         )))
+        .child(window_bar(&t))
+        .child(tab_strip(&t))
+        .child(t.search_field("One", &SearchOptions::default(), |_, _| {}))
+        .child(t.tool_row(tools(), "More"))
         .child(t.menu_button("One", commands()))
         .child(t.split_button("One", commands(), |_, _| {}))
         .child(t.rating(1, 5, |_, _| {}))

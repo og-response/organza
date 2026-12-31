@@ -13,9 +13,9 @@ use crate::{
     ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, CropOptions, Date,
     DiffOptions, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, FlowLink,
     GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask,
-    RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions,
-    SettingsPage, ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem,
-    TreeItem, Value, Voice, Work,
+    RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, SearchOptions, Series, Setting,
+    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, StripTab, TabAct, Theme, Tile,
+    TileOptions, TilePlace, Time, TimeOptions, TimelineItem, TreeItem, Value, Voice, WindowBarOptions, Work,
 };
 
 /// A generator of numbers for the random test.
@@ -137,9 +137,23 @@ fn draw_ways(state: &State, view: &View<State>) -> El {
     } else {
         theme.sidebar(places(names, badge), state.chosen, chosen())
     };
+    let act = view.on_value(|s: &mut State, act| {
+        if let TabAct::Open(i) = act {
+            s.chosen = i;
+        }
+    });
+    // As many as have room: how far they are scrolled depends on what the user did before.
+    let tabs = names[1..].iter().map(|&name| StripTab::new(name).changed(state.tip && name == NAMES[1]));
+    let tabs = theme.tab_strip(tabs, state.chosen, &StripOptions::default(), act);
+    let tools = names.iter().map(|&name| MenuItem::new(name, |_| {}));
+    let search = SearchOptions { placeholder: badge.into(), ..Default::default() };
     let rows = [
         bar,
         folds,
+        tabs,
+        theme.window_bar(theme.button("One"), &WindowBarOptions { buttons: true, ..Default::default() }),
+        theme.tool_row(tools, "More"),
+        theme.search_field(&state.code, &search, view.on_value(|s: &mut State, words| s.code = words)),
         theme.rating(state.chosen, state.options, chosen()),
         theme.shortcut_field(state.keys.clone(), &ShortcutOptions::default(), keys),
         theme.sidebar(places(names, badge), state.chosen, chosen()),

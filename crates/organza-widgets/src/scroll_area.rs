@@ -31,6 +31,31 @@ pub(crate) fn show_in(ui: &mut Ui, row: NodeId, room: Rect, item: Rect) {
     }
 }
 
+/// Scrolls `row` as little as shows the `item` in it whole.
+pub(crate) fn reveal_in(ui: &mut Ui, row: NodeId, item: NodeId) {
+    if let (Some(room), Some(item)) = (ui.bounds(row), ui.bounds(item)) {
+        show_in(ui, row, room, item);
+    }
+}
+
+/// Makes `row` scroll sideways when it has no room for its `items`, also by the wheel of a mouse, and shows the one that
+/// `now` gives whenever the row or all that is in it gets another width.
+pub(crate) fn keeps_in_view(row: El, items: Vec<Slot>, now: impl Fn() -> usize + 'static) -> El {
+    // The widths of the row and of all in it that the item was last scrolled into view for.
+    let fitted = Local::new((0., 0.));
+    let last = fitted.clone();
+    row.local(&fitted).overflow_x_scroll().on_wheel(along).on_scroll_metrics(move |ui, row, m| {
+        // Else the user has scrolled to others.
+        let size = (m.view.w, m.content.w);
+        if last.get() != size {
+            last.set(size);
+            if let Some(item) = items.get(now()).and_then(Slot::get) {
+                reveal_in(ui, row, item);
+            }
+        }
+    })
+}
+
 impl Theme {
     /// A scroll area that shows `content` and scrolls it vertically, with a
     /// thumb at the right edge. The thumb is hidden when the content fits, its

@@ -6,6 +6,9 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- The header of a window: `Theme::window_bar`, with the room for the buttons of macOS and with buttons of its own on Windows and
+  Linux, `Theme::tab_strip` for what is open, which the user closes, adds, moves and scrolls, `Theme::search_field`, and
+  `Theme::tool_row`, whose tools go into a menu when they have no room. The example `files` shows them in one window.
 - **Controls in one line have one height.** Buttons, fields, selects, segments, toggles, dates and numbers were 28 to 42 pixels
   high side by side. All are now `Theme::control` high, a new field, which is 36. `Theme::compact` is a denser look for apps
   that show many things: controls of 28 pixels, words of 13, and lower rows in lists, menus and trees. A `Theme` that an app

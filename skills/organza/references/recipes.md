@@ -6,6 +6,7 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A page that follows from its state](#a-page-that-follows-from-its-state)
 - [Two panes](#two-panes)
 - [An app with a sidebar, a toolbar and a status bar](#an-app-with-a-sidebar-a-toolbar-and-a-status-bar)
+- [A window with tabs in its title bar](#a-window-with-tabs-in-its-title-bar)
 - [An editor with panels to move](#an-editor-with-panels-to-move)
 - [A settings page](#a-settings-page)
 - [A form with Reset](#a-form-with-reset)
@@ -156,7 +157,48 @@ fn draw(m: &Mail, view: &View<Mail>) -> El {
 }
 
 fn app() -> El {
-    View::new(Mail::default(), draw).el().size_full()
+    View::new(Mail::default(), draw).el()
+}
+```
+
+## A window with tabs in its title bar
+
+The window has no title bar of the system. `window_bar` leaves the buttons of macOS free, and draws those of Windows and Linux.
+`TabAct::apply` changes the list of what is open. The tools that have no room are in a menu behind three dots.
+
+```rust
+use organza::{El, MenuItem, View, WindowOptions, div, text};
+use organza_widgets::{SearchOptions, StripOptions, TabAct, Theme, WindowBarOptions};
+
+struct Notes {
+    open: Vec<String>,
+    chosen: usize,
+    query: String,
+}
+
+fn draw(n: &Notes, view: &View<Notes>) -> El {
+    let t = Theme::light().compact();
+    let act = view.on_value(|n: &mut Notes, act| match act {
+        TabAct::Add => n.open.push("Untitled".into()),
+        act => act.apply(&mut n.open, &mut n.chosen),
+    });
+    let tabs = t.tab_strip(n.open.clone(), n.chosen, &StripOptions::default(), act);
+    let header = t.window_bar(div().px(6.).min_w_0().flex_row().child(tabs), &WindowBarOptions::default());
+    let tools = ["Bold", "List", "Share"].map(|name| MenuItem::new(name, move |_| println!("{name}")));
+    let search = view.on_value(|n: &mut Notes, words| n.query = words);
+    let search = t.search_field(&n.query, &SearchOptions::default(), search);
+    let bar = t.toolbar().child(t.tool_row(tools, "More")).child(search).child(t.primary_button("New"));
+    let page = text(n.open.get(n.chosen).cloned().unwrap_or_default()).p(16.).text_color(t.text);
+    div().size_full().flex_col().bg(t.background).child(header).child(bar).child(page)
+}
+
+fn app() -> El {
+    View::new(Notes { open: vec!["Plan".into(), "Ideas".into()], chosen: 0, query: String::new() }, draw).el()
+}
+
+fn options() -> WindowOptions {
+    // The bar is 40 high in the compact look, and the buttons of macOS are 14 high.
+    WindowOptions { decorations: false, window_buttons: Some((14., 13.)), ..Default::default() }
 }
 ```
 
@@ -188,7 +230,7 @@ fn draw(editor: &Editor, view: &View<Editor>) -> El {
 /// `saved` is what `layout.to_string()` gave last time.
 fn app(saved: &str) -> El {
     let first = DockLayout::row([(0.25, DockLayout::tabs(["files"])), (0.75, DockLayout::tabs(["code", "terminal"]))]);
-    View::new(Editor { layout: saved.parse().unwrap_or(first) }, draw).el().size_full()
+    View::new(Editor { layout: saved.parse().unwrap_or(first) }, draw).el()
 }
 ```
 
@@ -219,7 +261,7 @@ fn draw(s: &Settings, view: &View<Settings>) -> El {
 }
 
 fn app() -> El {
-    View::new(Settings::default(), draw).el().size_full()
+    View::new(Settings::default(), draw).el()
 }
 ```
 
@@ -841,11 +883,11 @@ fn draw(load: &Load, view: &View<Load>) -> El {
         let next = (load.percent.len() * 37 % 100) as f64;
         load.percent.push(next);
     }));
-    div().flex_col().items_start().gap(12.).p(16.).child(chart).child(measure)
+    div().size_full().flex_col().items_start().gap(12.).p(16.).child(chart).child(measure)
 }
 
 fn app() -> El {
-    View::new(Load { percent: vec![12., 30., 24.] }, draw).el().size_full()
+    View::new(Load { percent: vec![12., 30., 24.] }, draw).el()
 }
 ```
 

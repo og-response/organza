@@ -354,7 +354,7 @@ impl Theme {
     }
 
     /// The arrow of a button that opens something under it.
-    fn arrow_down(&self, ink: Color) -> El {
+    pub(crate) fn arrow_down(&self, ink: Color) -> El {
         let [w, h] = ARROW;
         canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(w).h(h)
     }
