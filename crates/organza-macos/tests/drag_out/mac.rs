@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -38,6 +39,9 @@ const TAKES: (f64, f64) = (280., 150.);
 /// What the pages were told.
 static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Whether something is held over the place of a page that takes it.
+static IS_OVER: AtomicBool = AtomicBool::new(false);
+
 fn say(what: String) {
     SAID.lock().expect("no page panics").push(what);
 }
@@ -68,6 +72,7 @@ fn build(ui: &mut Ui, name: &'static str) -> Box<dyn App> {
         say(format!("{name}: {:?}", files.0));
     });
     let target = target.on_drop(move |_, _, _: &Own, _| say(format!("{name}: its own")));
+    let target = target.on_drop_over(|_, _, is_over| IS_OVER.store(is_over, Ordering::Relaxed));
     ui.append(ui.root(), div().size_full().bg(rgb(0x204060)).child(source).child(target));
     Box::new(Page)
 }
@@ -143,7 +148,19 @@ fn drag(from: CGPoint, to: CGPoint) {
         pointer(DRAGGED, CGPoint { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part });
         sleep(Duration::from_millis(20));
     }
-    sleep(Duration::from_millis(400));
+}
+
+/// Drags on to `to`, a place that takes what is dragged. The system takes its time to start a drag, more so on a busy
+/// machine, so the hand stays there and trembles until the page knows.
+fn drag_over(from: CGPoint, to: CGPoint) {
+    drag(from, to);
+    let mut aside = 0.;
+    wait("nothing is over the place", || {
+        aside = 1. - aside;
+        pointer(DRAGGED, CGPoint { x: to.x + aside, y: to.y });
+        sleep(Duration::from_millis(50));
+        IS_OVER.load(Ordering::Relaxed).then_some(())
+    });
 }
 
 /// Looks at what the pages were told since the last time, once there is as much as is expected and some time later.
@@ -170,18 +187,18 @@ fn drag_files() {
     let out = format!("{FROM}: out");
 
     hold();
-    drag(has, there);
+    drag_over(has, there);
     pointer(UP, there);
     heard(&[out.clone(), format!("{TO}: {:?}", files())]);
 
     hold();
-    drag(has, there);
-    drag(there, home);
+    drag_over(has, there);
+    drag_over(there, home);
     pointer(UP, home);
     heard(&[out.clone(), format!("{FROM}: its own")]);
 
     hold();
-    drag(has, there);
+    drag_over(has, there);
     for down in [true, false] {
         // SAFETY: as for the pointer.
         post(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), ESCAPE, down) });
@@ -195,7 +212,7 @@ fn drag_files() {
     assert!(there.x < from.x + 400. && there.y < from.y + 250., "it is over the first page");
     sleep(Duration::from_millis(500));
     hold();
-    drag(has, there);
+    drag_over(has, there);
     pointer(UP, there);
     heard(&[out, format!("{TO}: {:?}", files())]);
 }
