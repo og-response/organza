@@ -11,6 +11,7 @@
     { "picture": "moved", "differs": "days" },
     { "drag": [739, 195], "to": [700, 195], "wait": 1 },
     { "picture": "price", "differs": "moved" },
+    { "wait": 10 },
     { "click": [780, 620], "wait": 1.5 },
     { "picture": "picture", "differs": "price" },
     { "press": "escape", "wait": 1.5 },

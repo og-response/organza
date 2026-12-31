@@ -1,7 +1,7 @@
 //! A plan for a trip, of widgets that apps need every day: `cargo run -p organza-desktop --example everyday`.
 //! Move the cards, drag a range, drop files, open a picture, and press the sun for the night.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use organza::{El, FONT_SEMIBOLD, Fit, Image, ImageId, NodeId, Slot, Ui, View, WeakView, div, img, rgb, text};
@@ -218,31 +218,46 @@ fn part(theme: &Theme, title: &str, note: &str, content: El) -> El {
     div().flex_col().gap(12.).min_w_0().child(head).child(content)
 }
 
-/// Sends a file, or says that it does: a tenth of it goes every 180 ms.
-fn send(ui: &mut Ui, view: &View<State>, at: NodeId, file: &Path) {
-    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let bytes = std::fs::metadata(file).map_or(0, |data| data.len());
+/// Sends the files, or says that it does: a tenth of each goes every 180 ms.
+fn send(ui: &mut Ui, view: &View<State>, at: NodeId, files: &[PathBuf]) {
     view.update(ui, |state| {
-        state.papers.retain(|paper| paper.name != name);
-        state.papers.insert(0, Paper { name: name.clone(), bytes, state: FileState::Sending(0.) });
-        state.papers.truncate(2);
+        for file in files {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let bytes = std::fs::metadata(file).map_or(0, |data| data.len());
+            state.papers.retain(|paper| paper.name != name);
+            state.papers.insert(0, Paper { name, bytes, state: FileState::Sending(0.) });
+        }
+        // The page has room for two. None that is on its way goes.
+        let rests = |paper: &Paper| !matches!(paper.state, FileState::Sending(_));
+        while state.papers.len() > 2
+            && let Some(old) = state.papers.iter().rposition(rests)
+        {
+            state.papers.remove(old);
+        }
     });
-    go_on(ui, view.downgrade(), at, name, 1);
+    go_on(ui, view.downgrade(), at);
 }
 
-fn go_on(ui: &mut Ui, view: WeakView<State>, at: NodeId, name: String, tenths: u32) {
+/// Moves all files on that are being sent. They share a timer, as a node has only one.
+fn go_on(ui: &mut Ui, view: WeakView<State>, at: NodeId) {
     ui.after(at, Duration::from_millis(180), move |ui, at| {
         let Some(page) = view.upgrade() else { return };
-        let is_done = tenths == 10;
-        let is_there = page.update(ui, |state| {
-            let paper = state.papers.iter_mut().find(|paper| paper.name == name);
-            let state = if is_done { FileState::Done } else { FileState::Sending(tenths as f32 / 10.) };
-            paper.map(|paper| paper.state = state).is_some()
+        let mut done = Vec::new();
+        let is_sending = page.update(ui, |state| {
+            for paper in &mut state.papers {
+                if let FileState::Sending(share) = paper.state {
+                    let is_done = share > 0.85;
+                    paper.state = if is_done { FileState::Done } else { FileState::Sending(share + 0.1) };
+                    done.extend(is_done.then(|| paper.name.clone()));
+                }
+            }
+            state.papers.iter().any(|paper| matches!(paper.state, FileState::Sending(_)))
         });
-        match (is_there, is_done) {
-            (true, false) => go_on(ui, view, at, name, tenths + 1),
-            (true, true) => toasts(&page).add(ui, Toast::new("Everybody has it").words(name).tone(Tone::Success)),
-            _ => {}
+        for name in done {
+            toasts(&page).add(ui, Toast::new("Everybody has it").words(name).tone(Tone::Success));
+        }
+        if is_sending {
+            go_on(ui, view, at);
         }
     });
 }
@@ -293,7 +308,7 @@ fn papers(state: &State, theme: &Theme, view: &View<State>) -> El {
     let (zone, sender) = (state.parts[2].clone(), view.downgrade());
     let drop = theme.file_drop(&options, move |ui, files: Vec<PathBuf>| {
         let (Some(view), Some(zone)) = (sender.upgrade(), zone.get()) else { return };
-        files.iter().for_each(|file| send(ui, &view, zone, file));
+        send(ui, &view, zone, &files);
     });
     let rows = state.papers.iter().map(|paper| {
         let name = paper.name.clone();
