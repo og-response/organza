@@ -149,10 +149,10 @@ impl State {
     }
 
     /// What another program has in the clipboard, in the first of the forms `targets` that it has.
-    fn ask(&mut self, targets: [u32; 2]) -> io::Result<Option<String>> {
+    fn ask(&mut self, targets: &[u32]) -> io::Result<Option<(u32, Vec<u8>)>> {
         const SELECTION_NOTIFY: u8 = 31;
         let (clipboard, property) = (self.atoms.clipboard, self.atoms.organza);
-        for target in targets {
+        for &target in targets {
             self.convert(clipboard, target, property, 0);
             let is_answer = |event: &[u8]| {
                 u8_at(event, 0) & 0x7f == SELECTION_NOTIFY
@@ -161,18 +161,23 @@ impl State {
             };
             let Some(answer) = self.wait_for(is_answer)? else { return Ok(None) };
             if u32_at(&answer, 20) != 0 {
-                let took = self.take_property(property)?;
-                return Ok(took.map(|(kind, bytes)| text_of(&self.atoms, kind, &bytes)));
+                return self.take_property(property);
             }
         }
         Ok(None)
+    }
+
+    /// What another program has in the clipboard as text, in the first of the forms `targets` that it has.
+    fn ask_text(&mut self, targets: [u32; 2]) -> io::Result<Option<String>> {
+        let took = self.ask(&targets)?;
+        Ok(took.map(|(kind, bytes)| text_of(&self.atoms, kind, &bytes)))
     }
 
     /// The text in the clipboard.
     fn paste(&mut self) -> io::Result<Option<String>> {
         match copied::ours() {
             Some(copied) => Ok(copied.text()),
-            None => self.ask([self.atoms.utf8, self.atoms.string]),
+            None => self.ask_text([self.atoms.utf8, self.atoms.string]),
         }
     }
 
@@ -181,8 +186,17 @@ impl State {
         if let Some(copied) = copied::ours() {
             return Ok(copied.files());
         }
-        let list = self.ask([self.atoms.uri_list, self.atoms.gnome_files])?;
+        let list = self.ask_text([self.atoms.uri_list, self.atoms.gnome_files])?;
         Ok(list.map_or(Vec::new(), |list| uris::files(&list)))
+    }
+
+    /// The picture in the clipboard.
+    fn paste_picture(&mut self) -> io::Result<Option<Vec<u8>>> {
+        if let Some(copied) = copied::ours() {
+            return Ok(copied.picture());
+        }
+        let Atoms { png, jpeg, bmp, .. } = self.atoms;
+        Ok(self.ask(&[png, jpeg, bmp])?.map(|(_, bytes)| bytes))
     }
 
     /// Puts `copied` in the clipboard.
@@ -227,10 +241,11 @@ impl State {
         const CHANGE_WINDOW: u8 = 2;
         const EVENTS: u32 = 1 << 11;
         const PROPERTY_CHANGES: u32 = 1 << 22;
-        let Atoms { targets, utf8, plain, string, text: any, incr, uri_list, gnome_files, .. } = self.atoms;
+        let Atoms { targets, utf8, plain, string, text: any, incr, uri_list, gnome_files, png, .. } = self.atoms;
         let forms: &[u32] = match copied {
             Copied::Text(_) => &[utf8, plain, string, any],
             Copied::Files(_) => &[uri_list, gnome_files],
+            Copied::Picture(_) => &[png],
         };
         if target == targets {
             let list: Vec<u8> = [&[targets], forms].concat().iter().flat_map(|atom| atom.to_ne_bytes()).collect();
@@ -383,5 +398,13 @@ impl Clipboard for Pasteboard {
 
     fn write_files(&mut self, files: &[PathBuf]) {
         let _ = self.0.borrow_mut().copy(Copied::Files(files.into()));
+    }
+
+    fn read_picture(&mut self) -> Option<Vec<u8>> {
+        self.0.borrow_mut().paste_picture().ok().flatten()
+    }
+
+    fn write_picture(&mut self, png: &[u8]) {
+        let _ = self.0.borrow_mut().copy(Copied::Picture(png.into()));
     }
 }

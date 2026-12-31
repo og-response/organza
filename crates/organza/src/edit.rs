@@ -73,7 +73,7 @@ pub enum EditCommand {
     Redo,
 }
 
-/// The clipboard an input copies from and pastes to, and that an app puts files on.
+/// The clipboard an input copies from and pastes to, and that an app puts files and pictures on.
 pub trait Clipboard {
     /// The clipboard's text, or None when it holds none.
     fn read(&mut self) -> Option<String>;
@@ -85,6 +85,13 @@ pub trait Clipboard {
     }
     /// Replaces what the clipboard holds with `files`. One that can hold no files stays as it is.
     fn write_files(&mut self, _files: &[PathBuf]) {}
+    /// The picture the clipboard holds, as the bytes of a file. None when it holds something else, or can hold no pictures.
+    fn read_picture(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Replaces what the clipboard holds with a picture, the bytes of a PNG file. One that can hold no pictures stays
+    /// as it is.
+    fn write_picture(&mut self, _png: &[u8]) {}
 }
 
 /// A clipboard kept in memory. The default.
@@ -92,6 +99,7 @@ pub trait Clipboard {
 pub struct MemoryClipboard {
     text: Option<String>,
     files: Vec<PathBuf>,
+    picture: Option<Vec<u8>>,
 }
 
 impl Clipboard for MemoryClipboard {
@@ -100,7 +108,7 @@ impl Clipboard for MemoryClipboard {
     }
 
     fn write(&mut self, text: &str) {
-        *self = MemoryClipboard { text: Some(text.to_string()), files: Vec::new() };
+        *self = MemoryClipboard { text: Some(text.to_string()), ..MemoryClipboard::default() };
     }
 
     fn read_files(&mut self) -> Vec<PathBuf> {
@@ -108,7 +116,15 @@ impl Clipboard for MemoryClipboard {
     }
 
     fn write_files(&mut self, files: &[PathBuf]) {
-        *self = MemoryClipboard { text: None, files: files.to_vec() };
+        *self = MemoryClipboard { files: files.to_vec(), ..MemoryClipboard::default() };
+    }
+
+    fn read_picture(&mut self) -> Option<Vec<u8>> {
+        self.picture.clone()
+    }
+
+    fn write_picture(&mut self, png: &[u8]) {
+        *self = MemoryClipboard { picture: Some(png.to_vec()), ..MemoryClipboard::default() };
     }
 }
 

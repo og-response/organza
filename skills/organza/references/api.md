@@ -355,6 +355,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
 - `.copy_files(&mut self, files: &[PathBuf])` Puts `files` on the clipboard that copy, cut and paste use, so that they can be pasted in another program such as the Finder, the Explorer or the file manager of a Linux desktop.
 - `.copied_files(&mut self) -> Vec<PathBuf>` The files on the clipboard, copied here or in another program.
+- `.copy_picture(&mut self, png: &[u8])` Puts a picture on the clipboard, so that it can be pasted in another program.
+- `.copied_picture(&mut self) -> Option<Vec<u8>>` The picture on the clipboard as the bytes of a file, copied here or in another program.
 - `.copied_text(&mut self) -> Option<String>` The text on the clipboard that copy, cut and paste use, copied here or in another program.
 - `.edit(&mut self, command: EditCommand) -> bool` Applies `command` to the focused input.
 - `.can_undo(&self, id: NodeId) -> bool` Whether the input `id` has a step to undo.
@@ -931,12 +933,14 @@ Files from the system. Has `Default`.
 
 ### trait Clipboard
 
-The clipboard an input copies from and pastes to, and that an app puts files on.
+The clipboard an input copies from and pastes to, and that an app puts files and pictures on.
 
 - `fn read(&mut self) -> Option<String>` The clipboard's text, or None when it holds none.
 - `fn write(&mut self, text: &str)` Replaces what the clipboard holds with `text`.
 - `fn read_files(&mut self) -> Vec<PathBuf> { … }` The files the clipboard holds.
 - `fn write_files(&mut self, _files: &[PathBuf]) { … }` Replaces what the clipboard holds with `files`.
+- `fn read_picture(&mut self) -> Option<Vec<u8>> { … }` The picture the clipboard holds, as the bytes of a file.
+- `fn write_picture(&mut self, _png: &[u8]) { … }` Replaces what the clipboard holds with a picture, the bytes of a PNG file.
 
 ### EditCommand
 

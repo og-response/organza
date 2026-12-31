@@ -15,6 +15,8 @@ use super::{messages, selector};
 unsafe extern "C-unwind" {
     static NSPasteboardTypeString: &'static NSString;
     static NSPasteboardTypeFileURL: &'static NSString;
+    static NSPasteboardTypePNG: &'static NSString;
+    static NSPasteboardTypeTIFF: &'static NSString;
     static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: &'static NSString;
     static NSApplicationWillTerminateNotification: &'static NSString;
     static NSAllRomanInputSourcesLocaleIdentifier: &'static NSString;
@@ -87,6 +89,10 @@ strings! {
     pasteboard_text = NSPasteboardTypeString;
     /// The pasteboard type of a file's URL.
     pasteboard_file_url = NSPasteboardTypeFileURL;
+    /// The pasteboard type of a PNG file's bytes.
+    pasteboard_png = NSPasteboardTypePNG;
+    /// The pasteboard type of a TIFF file's bytes.
+    pasteboard_tiff = NSPasteboardTypeTIFF;
     /// Posted when the user changes the display options for accessibility, such as reduced motion.
     display_options_changed = NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
     /// Posted when the application is about to end.
@@ -711,6 +717,9 @@ messages! {
         call clear() -> isize = "clearContents";
         /// Answers whether the pasteboard took the text.
         call set_string(text: &NSString, kind: &NSString) -> bool = "setString:forType:";
+        call data(kind: &NSString) -> Option<Retained<NSData>> = "dataForType:";
+        /// Answers whether the pasteboard took the bytes.
+        call set_data(data: Option<&NSData>, kind: &NSString) -> bool = "setData:forType:";
         /// The contents as objects of `classes`, an array of classes.
         ///
         /// # Safety

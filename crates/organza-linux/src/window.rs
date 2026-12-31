@@ -348,6 +348,7 @@ impl Program {
             match &*copied {
                 Copied::Text(text) => clipboard.write(text),
                 Copied::Files(files) => clipboard.write_files(files),
+                Copied::Picture(png) => clipboard.write_picture(png),
             }
         }
     }

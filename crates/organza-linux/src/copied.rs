@@ -13,11 +13,15 @@ pub const TEXTS: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/p
 /// The names of a list of files, the best first. File managers of GNOME that are some years old know the last alone.
 pub const FILES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
 
-/// A text, or files.
+/// The names of pictures, the best first. This program gives the first alone.
+pub const PICTURES: [&str; 3] = ["image/png", "image/jpeg", "image/bmp"];
+
+/// A text, files, or a picture as the bytes of a PNG file.
 #[derive(Clone)]
 pub enum Copied {
     Text(Arc<str>),
     Files(Arc<[PathBuf]>),
+    Picture(Arc<[u8]>),
 }
 
 thread_local! {
@@ -44,6 +48,7 @@ impl Copied {
         match self {
             Copied::Text(_) => &TEXTS,
             Copied::Files(_) => &FILES,
+            Copied::Picture(_) => &PICTURES[..1],
         }
     }
 
@@ -51,6 +56,7 @@ impl Copied {
     pub fn in_form(&self, name: &str) -> Vec<u8> {
         match self {
             Copied::Text(text) => text.as_bytes().to_vec(),
+            Copied::Picture(png) => png.to_vec(),
             Copied::Files(files) if name == FILES[1] => {
                 // It says first what is to be done with them.
                 let lines: Vec<_> =
@@ -67,6 +73,10 @@ impl Copied {
 
     pub fn files(&self) -> Vec<PathBuf> {
         if let Copied::Files(files) = self { files.to_vec() } else { Vec::new() }
+    }
+
+    pub fn picture(&self) -> Option<Vec<u8>> {
+        if let Copied::Picture(png) = self { Some(png.to_vec()) } else { None }
     }
 }
 
@@ -85,6 +95,15 @@ mod tests {
         assert_eq!(seen().as_deref(), Some("two"), "the last one counts");
         drop(second);
         assert_eq!(seen(), None);
+    }
+
+    #[test]
+    fn a_picture_is_given_byte_for_byte() {
+        let png = [0x89, b'P', 0, 0xff];
+        let copied = Copied::Picture(png.as_slice().into());
+        assert_eq!((copied.forms(), copied.in_form("image/png")), (&["image/png"][..], png.to_vec()));
+        assert_eq!((copied.picture(), copied.text(), copied.files()), (Some(png.to_vec()), None, Vec::new()));
+        assert_eq!(Copied::Text("a".into()).picture(), None);
     }
 
     #[test]

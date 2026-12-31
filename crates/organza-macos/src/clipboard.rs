@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use organza::Clipboard;
 
 use crate::sys::Retained;
-use crate::sys::appkit::{NSPasteboard, pasteboard_text};
-use crate::sys::foundation::{NSArray, NSString, NSURL};
+use crate::sys::appkit::{NSPasteboard, pasteboard_png, pasteboard_text, pasteboard_tiff};
+use crate::sys::foundation::{NSArray, NSData, NSString, NSURL};
 use crate::sys::runtime::{ClassType, ObjectType};
 
 /// Text on an AppKit pasteboard, for [`Ui::set_clipboard`](organza::Ui::set_clipboard),
-/// or files, which an application copies and pastes itself.
+/// or files and pictures, which an application copies and pastes itself.
 pub struct SystemClipboard {
     pasteboard: Retained<NSPasteboard>,
     /// A private pasteboard is released when its clipboard is dropped.
@@ -97,6 +97,20 @@ impl Clipboard for SystemClipboard {
     fn write_files(&mut self, files: &[PathBuf]) {
         self.set_files(files);
     }
+
+    fn read_picture(&mut self) -> Option<Vec<u8>> {
+        // The Finder gives the icon of a copied file as a picture too.
+        if !self.files().is_empty() {
+            return None;
+        }
+        let data = |kind| self.pasteboard.data(kind);
+        data(pasteboard_png()).or_else(|| data(pasteboard_tiff())).map(|picture| picture.to_vec())
+    }
+
+    fn write_picture(&mut self, png: &[u8]) {
+        self.pasteboard.clear();
+        self.pasteboard.set_data(Some(&NSData::from_slice(png)), pasteboard_png());
+    }
 }
 
 impl Drop for SystemClipboard {
@@ -109,7 +123,10 @@ impl Drop for SystemClipboard {
 
 #[cfg(test)]
 mod tests {
+    use organza::Image;
+
     use super::*;
+    use crate::encode_png;
 
     #[test]
     fn what_is_written_to_a_private_pasteboard_is_read_back() {
@@ -133,5 +150,21 @@ mod tests {
         }
         clipboard.write("text");
         assert!(clipboard.files().is_empty());
+    }
+
+    #[test]
+    fn a_copied_picture_is_read_back_and_a_file_is_none() {
+        let mut clipboard = SystemClipboard::private();
+        assert_eq!(clipboard.read_picture(), None);
+        let pixels = Image::new(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).expect("two pixels");
+        let png = encode_png(&pixels).expect("a small picture");
+        clipboard.write_picture(&png);
+        assert_eq!((clipboard.read_picture(), clipboard.read()), (Some(png.clone()), None));
+        clipboard.pasteboard.clear();
+        clipboard.pasteboard.set_data(Some(&NSData::from_slice(b"tiff")), pasteboard_tiff());
+        assert_eq!(clipboard.read_picture().as_deref(), Some(&b"tiff"[..]));
+        clipboard.set_files(&["/tmp/a.png"]);
+        clipboard.pasteboard.set_data(Some(&NSData::from_slice(&png)), pasteboard_png());
+        assert_eq!(clipboard.read_picture(), None);
     }
 }

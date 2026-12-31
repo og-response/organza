@@ -365,6 +365,23 @@ fn files_are_copied_and_pasted() {
 
 #[test]
 #[ignore = "needs an X server"]
+fn a_picture_is_copied_and_pasted() {
+    let (mut stage, window, _, mut other) = focused();
+    let Atoms { png, utf8, .. } = other.atoms;
+    stage.ui().copy_picture(b"PNG\0one");
+    assert_eq!(other.paste(&mut stage, png), "PNG\0one");
+    assert_eq!(stage.ui().copied_picture().as_deref(), Some(&b"PNG\0one"[..]));
+    stage.ui().copy_text("a");
+    assert_eq!((other.paste(&mut stage, utf8).as_str(), stage.ui().copied_picture()), ("a", None));
+    let long = "PNG\0".repeat(5000);
+    let giver = Other::new().give(long.clone(), png, 1000);
+    stage.run_until("the picture of another program", |_| window.state.borrow().data.copied.is_none());
+    assert!(stage.ui().copied_picture().is_some_and(|picture| picture == long.as_bytes()));
+    giver.join().unwrap();
+}
+
+#[test]
+#[ignore = "needs an X server"]
 fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
     let (mut stage, _window, number) = stage(options());
     let mut other = Other::new();

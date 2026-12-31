@@ -462,6 +462,18 @@ impl Ui {
         self.clipboard.read_files()
     }
 
+    /// Puts a picture on the clipboard, so that it can be pasted in another program. Give the bytes of a PNG file.
+    pub fn copy_picture(&mut self, png: &[u8]) {
+        self.clipboard.write_picture(png);
+    }
+
+    /// The picture on the clipboard as the bytes of a file, copied here or in another program. None when it holds
+    /// something else. It is a PNG when the clipboard has one, else what the system has: a BMP on Windows, a TIFF on
+    /// macOS, a JPEG or a BMP on Linux.
+    pub fn copied_picture(&mut self) -> Option<Vec<u8>> {
+        self.clipboard.read_picture()
+    }
+
     /// The text on the clipboard that copy, cut and paste use, copied here or in another program.
     pub fn copied_text(&mut self) -> Option<String> {
         self.clipboard.read()
