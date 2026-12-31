@@ -1,5 +1,8 @@
-//! A PNG file of a picture, for an agent that looks at the page. It packs well enough for a page, whose rows are much
+//! A PNG file of a picture, for a test or an agent that looks at the page. It packs well enough for a page, whose rows are much
 //! alike, and fast: it looks at one earlier place for what repeats.
+
+use std::io;
+use std::path::Path;
 
 use organza::Image;
 
@@ -32,6 +35,17 @@ pub fn encode(image: &Image) -> Vec<u8> {
         out.extend(sum.to_be_bytes());
     }
     out
+}
+
+/// Writes `width` by `height` pixels to `path` as a PNG file. They are as the renderers give them: BGRA, premultiplied, rows
+/// packed, top first.
+pub fn write(path: &Path, mut bgra: Vec<u8>, width: usize, height: usize) -> io::Result<()> {
+    bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+    let size = u32::try_from(width).ok().zip(u32::try_from(height).ok());
+    let image = size.and_then(|(width, height)| Image::new(width, height, bgra));
+    let image =
+        image.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the pixels do not fill the picture"))?;
+    std::fs::write(path, encode(&image))
 }
 
 /// The pixel with its colours not multiplied by its alpha, as the format has them.

@@ -7,9 +7,9 @@ repository. Sizes are in logical pixels.
 The examples use these crates:
 
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
-- `organza-macos`: the window, the Metal renderer, and `App`.
-- `organza-desktop`: the same `App` in a window on Windows, Linux and macOS, and `Headless`.
-  It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's.
+- `organza-desktop`: the window that runs an `App` on Windows, Linux and macOS, and `Headless`.
+  It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's. A few examples
+  name `organza-macos`, for what `organza-desktop` does not pass on.
   The same program runs [in a browser](#in-a-browser), [on iOS](#on-ios) and [on Android](#on-android).
   On Linux it runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
@@ -30,22 +30,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-organza = { path = "../organza/crates/organza" }
-organza-macos = { path = "../organza/crates/organza-macos" }
-organza-widgets = { path = "../organza/crates/organza-widgets" }
+organza = { git = "https://github.com/og-response/organza" }
+organza-desktop = { git = "https://github.com/og-response/organza" }
+organza-widgets = { git = "https://github.com/og-response/organza" }
 ```
 
-Organza needs Rust 1.90 or newer and macOS with a Metal device.
+Organza needs Rust 1.90 or newer. What each system has to have is in the [README](../README.md#requirements).
 
 ### 2. Open an empty window
 
 ```rust
 use organza::{Ui, div, rgb};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 
 fn main() {
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
-    organza_macos::run(options, |ui: &mut Ui| {
+    organza_desktop::run(options, |ui: &mut Ui| {
         ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)));
         Box::new(())
     });
@@ -59,11 +59,11 @@ closure builds the page and returns the app. `run` never returns.
 
 ```rust
 use organza::{Ui, div, rgb, text};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 
 fn main() {
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
-    organza_macos::run(options, |ui: &mut Ui| {
+    organza_desktop::run(options, |ui: &mut Ui| {
         let page = div()
             .size_full()
             .flex_col()
@@ -84,13 +84,13 @@ and returns the new node's `NodeId`.
 
 ```rust
 use organza::{Ui, div};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 use organza_widgets::Theme;
 
 fn main() {
     let theme = Theme::light();
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    organza_macos::run(options, move |ui: &mut Ui| {
+    organza_desktop::run(options, move |ui: &mut Ui| {
         let page = div()
             .size_full()
             .flex_col()
@@ -114,13 +114,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use organza::{Slot, Ui, div, text};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 use organza_widgets::Theme;
 
 fn main() {
     let theme = Theme::light();
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    organza_macos::run(options, move |ui: &mut Ui| {
+    organza_desktop::run(options, move |ui: &mut Ui| {
         let count = Rc::new(Cell::new(0));
         let label = Slot::default();
         let page = div()
@@ -168,7 +168,7 @@ right with a `View`: you describe the page for a state, handlers change the stat
 
 ```rust
 use organza::{El, View, div, text};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 use organza_widgets::Theme;
 
 #[derive(Default)]
@@ -193,7 +193,7 @@ fn draw(state: &State, view: &View<State>) -> El {
 
 fn main() {
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
-    organza_macos::run(options, |ui| {
+    organza_desktop::run(options, |ui| {
         ui.append(ui.root(), View::new(State::default(), draw).el());
         Box::new(())
     });
@@ -1220,7 +1220,7 @@ no further. Keys that no node used reach `App::key`.
 
 ```rust
 use organza::{Key, Ui, div, rgb};
-use organza_macos::App;
+use organza_desktop::App;
 
 struct Shortcuts;
 
@@ -1765,13 +1765,13 @@ gives what was asked for, and `Ui::click_notification` clicks on it. The example
 ## Widgets and themes
 
 `organza-widgets` draws its widgets from a `Theme`. `Theme::light()` and
-`Theme::dark()` are the two built-in themes, and `organza_macos::dark_appearance()`
+`Theme::dark()` are the two built-in themes, and `organza_desktop::dark_appearance()`
 tells which one the system shows. A widget keeps the colours it was made with,
 so a new theme does not restyle the widgets already on screen.
 
 ```rust
 use organza::{Ui, div};
-use organza_macos::dark_appearance;
+use organza_desktop::dark_appearance;
 use organza_widgets::Theme;
 
 fn settings(ui: &mut Ui) {
@@ -2957,7 +2957,7 @@ drops the rest.
 
 ```rust
 use organza::{El, NodeId, Ui, VirtualList, div, text};
-use organza_macos::{App, FrameInfo};
+use organza_desktop::{App, FrameInfo};
 
 fn row(mail: &str) -> El {
     div().h(32.).px(12.).items_center().child(text(mail))
@@ -2999,7 +2999,7 @@ items: in a list of 100,000, a scroll by one row takes 4 µs of a frame, and 57 
 
 ```rust
 use organza::{FrameInfo, GridCell, GridShape, NodeId, Role, Slot, Ui, VirtualGrid, div, text};
-use organza_macos::App;
+use organza_desktop::App;
 
 struct Shelf {
     books: Vec<String>,
@@ -3373,7 +3373,7 @@ and as a service does. A real phone was not tried, nor TalkBack itself.
 
 ## Updates from other threads
 
-`organza_macos::on_main` runs a closure on the main thread with the window's `Ui`,
+`organza_desktop::on_main` runs a closure on the main thread with the window's `Ui`,
 and wakes the window so the change is drawn. Call it from any thread. Calls from
 one thread run in order. A call made before the window exists runs when it
 opens, and a call made after it closed is dropped. A `NodeId` is `Send`, so the
@@ -3389,11 +3389,11 @@ use std::thread;
 use std::time::Duration;
 
 use organza::{Ui, text};
-use organza_macos::{WindowOptions, on_main};
+use organza_desktop::{WindowOptions, on_main};
 
 fn main() {
     let options = WindowOptions { title: "Status".into(), width: 320., height: 120., ..Default::default() };
-    organza_macos::run(options, |ui: &mut Ui| {
+    organza_desktop::run(options, |ui: &mut Ui| {
         let status = ui.append(ui.root(), text("Working")).expect("the root is live");
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(2));
@@ -3418,7 +3418,7 @@ use std::thread;
 
 use organza::{Ui, text};
 use organza_files::{Watch, list};
-use organza_macos::{WindowOptions, on_main};
+use organza_desktop::{WindowOptions, on_main};
 
 fn main() -> std::io::Result<()> {
     let folder = PathBuf::from("/Applications");
@@ -3434,7 +3434,7 @@ fn main() -> std::io::Result<()> {
             });
         });
     })?;
-    organza_macos::run(WindowOptions::default(), |ui: &mut Ui| {
+    organza_desktop::run(WindowOptions::default(), |ui: &mut Ui| {
         ui.append(ui.root(), text("Install an app"));
         Box::new(())
     })
@@ -3525,7 +3525,7 @@ and only the earliest time asked for is kept, so ask for the next one in every f
 use std::time::{Duration, Instant};
 
 use organza::{Slot, Ui, div, text};
-use organza_macos::{App, FrameInfo};
+use organza_desktop::{App, FrameInfo};
 
 struct Clock {
     ticks: u32,
@@ -3662,24 +3662,25 @@ changes what the app says about a node, and `Ui::access` reads it back.
 
 `Headless` runs the app without a window. It builds the app as `run` does, and
 `frame` runs one frame, `ui` gives the `Ui` to read or change, `key` gives it a
-key, and `save` writes the current state to a PNG. `organza_macos::snapshot` does
-the same in one call. The tests of the core use `FakeText` with `Ui::new` and
-need no Metal device at all.
+key, and `save` writes the current state to a PNG. It draws on the GPU, or with the system's
+software one. The tests of the core use `FakeText` with `Ui::new` and need neither.
 
 ```rust
 use std::io;
 use std::path::Path;
 
 use organza::{Slot, Ui, div, text};
-use organza_macos::{WindowOptions, snapshot};
+use organza_desktop::{Headless, WindowOptions};
 
 fn counter_picture(path: &Path) -> io::Result<()> {
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
-    snapshot(&options, 2., 2, path, |ui: &mut Ui| {
+    let mut app = Headless::new(&options, 2., |ui: &mut Ui| {
         let label = Slot::default();
         ui.append(ui.root(), div().size_full().items_center().justify_center().child(text("0").slot(&label)));
         Box::new(())
-    })
+    })?;
+    app.frame();
+    app.save(path)
 }
 
 #[test]
@@ -3688,7 +3689,6 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
     use std::rc::Rc;
 
     use organza::{EditCommand, text_input};
-    use organza_macos::Headless;
 
     let submitted = Rc::new(RefCell::new(String::new()));
     let sink = submitted.clone();
@@ -3700,7 +3700,7 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
         ui.append(ui.root(), field);
         Box::new(())
     })
-    .expect("a Metal device");
+    .expect("a GPU, or a software one");
 
     let root = app.ui().root();
     let field = app.ui().children(root)[0];

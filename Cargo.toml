@@ -12,16 +12,16 @@ keywords = ["gui", "gpu", "retained", "macos", "metal"]
 categories = ["gui", "rendering"]
 
 [workspace.dependencies]
-organza = { path = "crates/organza" }
-organza-desktop = { path = "crates/organza-desktop" }
-organza-linux = { path = "crates/organza-linux" }
-organza-macos = { path = "crates/organza-macos" }
-organza-markdown = { path = "crates/organza-markdown" }
-organza-shaders = { path = "crates/organza-shaders" }
-organza-shell = { path = "crates/organza-shell" }
-organza-web = { path = "crates/organza-web" }
-organza-widgets = { path = "crates/organza-widgets" }
-organza-windows = { path = "crates/organza-windows" }
+organza = { path = "crates/organza", version = "0.1.0" }
+organza-desktop = { path = "crates/organza-desktop", version = "0.1.0" }
+organza-linux = { path = "crates/organza-linux", version = "0.1.0" }
+organza-macos = { path = "crates/organza-macos", version = "0.1.0" }
+organza-markdown = { path = "crates/organza-markdown", version = "0.1.0" }
+organza-shaders = { path = "crates/organza-shaders", version = "0.1.0" }
+organza-shell = { path = "crates/organza-shell", version = "0.1.0" }
+organza-web = { path = "crates/organza-web", version = "0.1.0" }
+organza-widgets = { path = "crates/organza-widgets", version = "0.1.0" }
+organza-windows = { path = "crates/organza-windows", version = "0.1.0" }
 
 [profile.release]
 debug = "line-tables-only"

@@ -14,7 +14,7 @@ A counter: a label and a button in a window.
 
 ```rust
 use organza::{El, View, div, text};
-use organza_macos::WindowOptions;
+use organza_desktop::WindowOptions;
 use organza_widgets::Theme;
 
 /// The page for a count.
@@ -27,7 +27,7 @@ fn draw(count: &i32, view: &View<i32>) -> El {
 
 fn main() {
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
-    organza_macos::run(options, |ui| {
+    organza_desktop::run(options, |ui| {
         ui.append(ui.root(), View::new(0, draw).el());
         Box::new(())
     });
@@ -37,7 +37,7 @@ fn main() {
 A click changes the count, `draw` runs again, and the one text that differs is written anew. Where a page has a single
 thing to change, `ui.set_text` and the other setters do it with no description at all.
 
-Run it with `cargo run` in a project that has the three crates below as
+Run it with `cargo run` in a project that has [the three crates](#add-it-to-a-project) as
 dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it has
@@ -145,23 +145,15 @@ Nothing was measured on Linux with a real GPU yet.
 
 ## Add it to a project
 
-Organza is not on crates.io. Depend on it by path, from a checkout:
+Organza is not on crates.io yet. Until it is, a project takes it from this repository:
 
-```toml
-[dependencies]
-organza = { path = "../organza/crates/organza" }
-organza-macos = { path = "../organza/crates/organza-macos" }
-organza-widgets = { path = "../organza/crates/organza-widgets" }
+```sh
+cargo new my-app
+cd my-app
+cargo add --git https://github.com/og-response/organza organza organza-desktop organza-widgets
 ```
 
-Or by git:
-
-```toml
-[dependencies]
-organza = { git = "https://github.com/og-response/organza" }
-organza-macos = { git = "https://github.com/og-response/organza" }
-organza-widgets = { git = "https://github.com/og-response/organza" }
-```
+Put [the example](#example) into `src/main.rs`, and `cargo run` opens its window on macOS, Windows and Linux.
 
 ## Crates
 

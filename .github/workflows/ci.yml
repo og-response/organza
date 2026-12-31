@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       # The action's own key does not see the profiles in Cargo.toml. Without
       # this, a changed profile finds the old cache, builds every dependency
       # again and never saves them.
@@ -91,6 +91,16 @@ jobs:
       - name: Test organza-linux without its renderer and text
         if: runner.os == 'Windows'
         run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests --skip the_title_is_drawn
+      - name: Build the examples of the guide and of the skill, and the starter project
+        if: ${{ !cancelled() }}
+        run: node skills/check.mjs
+      # Builds each crate from the files that crates.io would get, and uploads nothing. In a folder of its own: Cargo
+      # keeps what it has unpacked for a folder, and would build the crates of an earlier run.
+      - name: Pack the crates
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/pack-${{ github.run_id }}-${{ github.run_attempt }}
+        run: cargo package --workspace --exclude organza-perf --exclude bench-bamboo --locked
       - name: Test the Vulkan renderer under the validation layer
         if: runner.os == 'Linux' && !cancelled()
         run: sh .github/vulkan-validation.sh
