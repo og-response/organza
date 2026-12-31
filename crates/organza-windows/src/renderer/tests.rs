@@ -130,9 +130,14 @@ fn the_shortcuts_change_no_pixel() {
                 ui.prepare();
                 renderer.capture(&ui, pw, ph).unwrap()
             };
-            let without = draw(Shortcuts { backdrop: false, shader: false });
-            for shortcuts in [Shortcuts { backdrop: true, shader: false }, Shortcuts { backdrop: false, shader: true }]
-            {
+            let none = Shortcuts { backdrop: false, shader: false, floor: false };
+            let without = draw(none);
+            for shortcuts in [
+                Shortcuts { backdrop: true, ..none },
+                Shortcuts { shader: true, ..none },
+                Shortcuts { floor: true, ..none },
+                Shortcuts::default(),
+            ] {
                 let with = draw(shortcuts);
                 // Inside the window every byte is the same. A GPU may compute
                 // the coverage of the background's outermost pixels a hair
@@ -156,6 +161,50 @@ fn the_shortcuts_change_no_pixel() {
                 );
             }
         }
+    }
+}
+
+/// Cards over a page of two colours, with shadows and what lies in them and over them.
+fn cards_page() -> El {
+    let card = |left: f32, w: f32| {
+        div()
+            .absolute()
+            .left(left)
+            .top(10.3)
+            .w(w)
+            .h(200.)
+            .rounded(14.)
+            .border(1.)
+            .border_color(rgb(0xffffff).opacity(0.3))
+            .bg(rgb(0x203040))
+            .shadow(rgb(0).opacity(0.5), point(0., 3.), 14., 0.)
+    };
+    let inner = div().absolute().left(20.).top(30.).w(160.).h(140.).bg(rgb(0xf0e0d0));
+    let across = div().absolute().left(140.).top(90.).w(120.).h(60.).bg(rgb(0x3060c0).opacity(0.5));
+    div()
+        .size_full()
+        .bg_gradient(120., rgb(0x7030a0), rgb(0x3060c0))
+        .child(card(10., 200.).child(inner))
+        .child(card(219.5, 150.))
+        .child(across)
+}
+
+#[test]
+fn a_frame_without_what_lies_under_a_card_has_the_same_pixels() {
+    for scale in [1.5, 2., 3.] {
+        let (w, h) = (380., 220.);
+        let draw = |floor: bool| {
+            let mut renderer = renderer_on(true, Redraw::Whole);
+            painter(&mut renderer).shortcuts = Shortcuts { floor, ..Shortcuts::default() };
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(w, h), scale, cards_page());
+            ui.prepare();
+            renderer.capture(&ui, (w * scale) as usize, (h * scale) as usize).unwrap()
+        };
+        let (with, without) = (draw(true), draw(false));
+        let differ = with.iter().zip(&without).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+        assert_eq!(differ, 0, "scale {scale}");
+        let exact = with.iter().zip(&without).filter(|(a, b)| a != b).count();
+        assert!(exact * 1000 < with.len(), "{exact} bytes are off by one");
     }
 }
 

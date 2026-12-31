@@ -6,6 +6,7 @@ use organza::{Color, Ui};
 use organza_shell::blur::{self, Blur};
 use organza_shell::calls::{clamp_range, device_clip, meet};
 use organza_shell::damage::Px;
+use organza_shell::floor::{Floor, Floors};
 use organza_shell::partial::Damage;
 
 use super::blur::Blurs;
@@ -44,6 +45,9 @@ pub struct Painter {
     pub layers: Layers,
     pub images: Images,
     pub blurs: Blurs,
+    floors: Floors,
+    /// The memory for the parts of a frame, each with its floor.
+    parts: Vec<(Px, Option<Floor>)>,
     #[cfg(test)]
     pub shortcuts: Shortcuts,
     #[cfg(test)]
@@ -77,6 +81,8 @@ impl Painter {
             layers: Layers::default(),
             images: Images::default(),
             blurs: Blurs::default(),
+            floors: Floors::default(),
+            parts: Vec::new(),
             #[cfg(test)]
             shortcuts: Shortcuts::default(),
             #[cfg(test)]
@@ -120,13 +126,27 @@ impl Painter {
         let whole = [(0, 0, size.0 as u32, size.1 as u32)];
         let mut bound = Bound::default();
         let mut blurred = None;
+        self.floors.find(ui, size);
+        #[cfg(test)]
+        if !self.shortcuts.floor {
+            self.floors = Floors::default();
+        }
+        let mut parts = std::mem::take(&mut self.parts);
+        parts.clear();
+        // A blur reads what other parts have drawn.
+        let cuts = self.gpu.software && !blur::any(plan);
         for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
-            if target.damage.is_some() {
+            self.floors.cut(rect, cuts, &mut parts);
+        }
+        for &(rect, floor) in &parts {
+            // What lies under an opaque box is not drawn, and the clear draws the box.
+            let ground = Painter::below(target.clear, floor.map(|floor| floor.colour).or(backdrop));
+            if target.damage.is_some() || ground != below {
                 // Right before the rectangle is drawn: another may have drawn a part of it already.
                 // SAFETY: the view is of this device, and one rectangle is given.
-                unsafe { self.clears.ClearView(&raw const ***target.view, &below, &to_rect(rect), 1) };
+                unsafe { self.clears.ClearView(&raw const ***target.view, &ground, &to_rect(rect), 1) };
             }
-            for (index, item) in plan.iter().enumerate() {
+            for (index, item) in plan.iter().enumerate().skip(floor.map_or(0, |floor| floor.item)) {
                 let Some(clip) = device_clip(item.clip, scale, size).and_then(|clip| meet(clip, rect)) else {
                     continue;
                 };
@@ -148,6 +168,9 @@ impl Painter {
                 let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
                 if index == 0 && backdrop.is_some() {
                     (start, len) = (start + 1, len - 1);
+                }
+                if let Some(floor) = floor {
+                    (start, len) = floor.over(index, (start, len));
                 }
                 if let Some(damage) = target.damage {
                     let reach = damage.reach(item, scale, clip, (start, start + len));
@@ -217,6 +240,7 @@ impl Painter {
             unsafe { self.gpu.context.IASetInputLayout(self.pipelines.layout()) };
         }
         self.unbind(bound.picture.is_some());
+        self.parts = parts;
         Ok(below)
     }
 
@@ -289,11 +313,13 @@ pub struct Shortcuts {
     pub backdrop: bool,
     /// Each call is drawn by the shader with the fewest kinds.
     pub shader: bool,
+    /// A part of a frame is drawn from the uppermost box that all of it lies in.
+    pub floor: bool,
 }
 
 #[cfg(test)]
 impl Default for Shortcuts {
     fn default() -> Shortcuts {
-        Shortcuts { backdrop: true, shader: true }
+        Shortcuts { backdrop: true, shader: true, floor: true }
     }
 }

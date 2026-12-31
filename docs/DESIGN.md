@@ -207,6 +207,20 @@ What costs time depends on the device, so there are three ways (`How`):
 Random pages with random changes and scrolls are drawn in each way, and every frame has to have
 the bytes of the same frame drawn whole.
 
+## What nobody sees
+
+A page is often a colour, then a card over it, then what lies in the card. `organza_shell::floor` finds the large opaque
+boxes of a plan, at least 64 device pixels each way without their corners and borders. A rectangle of a frame that lies in
+one is cleared to its colour and drawn from the instance after it, so neither the box nor what is under it costs a pixel.
+
+On a software adapter a frame that is drawn whole is also cut at these boxes, into 24 parts at most, as each part goes over the plan
+once more. A GPU shades the pixels faster than it takes those calls, so there the frame stays in one part. A
+page with a blur is not cut, as the blur reads what the other parts have drawn. macOS needs none of this: its renderer draws the opaque boxes
+first, from the front to the back, and the depth test skips the rest.
+
+Finding the boxes reads each quad of the plan once a frame and keeps its memory. `a_frame_without_what_lies_under_a_card_has_the_same_pixels`
+compares the pixels with and without it.
+
 ## Hit testing
 
 A node is hit where it is drawn, not where its layout box is. Each node's base

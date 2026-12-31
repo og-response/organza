@@ -6,6 +6,9 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- What lies under a large opaque box is no longer drawn on Linux and Windows. Where the CPU shades the pixels, the frame is also cut
+  at such boxes: a scrolled 2560×1600 page of cards took 20 ms of CPU time instead of 28, and 32 instead of 82 with shadows
+  under the cards.
 - `Ui::copy_picture` and `Ui::copied_picture`: pictures that are copied and pasted, also with other programs. `Clipboard` has
   `read_picture` and `write_picture` for it, which do nothing unless a clipboard of your own has them.
 - Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
