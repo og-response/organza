@@ -1,0 +1,22 @@
+{
+  "package": "organza-desktop",
+  "example": "chrome",
+  "steps": [
+    { "picture": "before" },
+    { "move": [494, 18], "wait": 0.5, "on": "win32" },
+    { "move": [492, 20], "wait": 2, "on": "win32" },
+    { "picture": "layouts", "screen": true, "on": "win32" },
+    { "move": [200, 200], "wait": 1, "on": "win32" },
+    { "click": [200, 18], "button": "right", "wait": 1, "on": "win32" },
+    { "picture": "menu", "differs": "before", "on": "win32" },
+    { "press": "escape", "on": "win32" },
+    { "picture": "closed", "on": "win32" },
+    { "press": "alt-space", "wait": 1, "on": "win32" },
+    { "picture": "keys", "differs": "closed", "on": "win32" },
+    { "press": "escape", "on": "win32" },
+    { "click": [494, 18], "wait": 1 },
+    { "picture": "maximized", "screen": true },
+    { "click": [200, 18], "count": 2, "wait": 1 },
+    { "picture": "after" }
+  ]
+}

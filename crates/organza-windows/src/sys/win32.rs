@@ -331,8 +331,11 @@ pub(crate) const WM_GETOBJECT: u32 = 0x003d;
 pub(crate) const WM_DISPLAYCHANGE: u32 = 0x007e;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
+pub(crate) const WM_NCHITTEST: u32 = 0x0084;
 pub(crate) const WM_NCACTIVATE: u32 = 0x0086;
+pub(crate) const WM_NCMOUSEMOVE: u32 = 0x00a0;
 pub(crate) const WM_NCLBUTTONDOWN: u32 = 0x00a1;
+pub(crate) const WM_NCLBUTTONDBLCLK: u32 = 0x00a3;
 pub(crate) const WM_NCRBUTTONDOWN: u32 = 0x00a4;
 pub(crate) const WM_KEYDOWN: u32 = 0x0100;
 pub(crate) const WM_KEYUP: u32 = 0x0101;
@@ -360,9 +363,13 @@ pub(crate) const WM_MOUSEHWHEEL: u32 = 0x020e;
 pub(crate) const WM_ENTERMENULOOP: u32 = 0x0211;
 pub(crate) const WM_EXITMENULOOP: u32 = 0x0212;
 pub(crate) const WM_IME_SETCONTEXT: u32 = 0x0281;
+pub(crate) const WM_NCMOUSELEAVE: u32 = 0x02a2;
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02a3;
 pub(crate) const WM_DPICHANGED: u32 = 0x02e0;
 pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
+/// Shows the menu of the window at a point of the screen, as the taskbar asks for it. The headers do not
+/// name it, and every Windows has it.
+pub(crate) const WM_POPUPSYSTEMMENU: u32 = 0x0313;
 /// The first message that a window class has for itself.
 pub(crate) const WM_APP: u32 = 0x8000;
 
@@ -392,6 +399,7 @@ pub(crate) const PM_REMOVE: u32 = 1;
 // Places in a window.
 pub(crate) const HTCLIENT: u16 = 1;
 pub(crate) const HTCAPTION: u16 = 2;
+pub(crate) const HTMAXBUTTON: u16 = 9;
 pub(crate) const HTLEFT: u16 = 10;
 pub(crate) const HTRIGHT: u16 = 11;
 pub(crate) const HTTOP: u16 = 12;
@@ -499,7 +507,8 @@ pub(crate) const HCF_HIGHCONTRASTON: u32 = 1;
 /// `HKEY_CURRENT_USER`.
 pub(crate) const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
 pub(crate) const RRF_RT_REG_DWORD: u32 = 0x0010;
-pub(crate) const TME_LEAVE: u32 = 2;
+pub(crate) const TME_LEAVE: u32 = 0x02;
+pub(crate) const TME_NONCLIENT: u32 = 0x10;
 pub(crate) const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 pub(crate) const EVENT_SYSTEM_MOVESIZEEND: u32 = 0x000b;
 pub(crate) const EVENT_OBJECT_CLOAKED: u32 = 0x8017;

@@ -10,6 +10,7 @@ mod drawn;
 mod services;
 
 use super::*;
+use crate::messages::WM_TITLE_MENU;
 use crate::testing::{
     Place, in_own_program, on_hidden_desktop, on_the_users_desktop, passes_in_own_program, plain_window,
 };
@@ -197,7 +198,7 @@ impl Stage {
         opened.start(options, canvas, letters, |ui| {
             let (clicks, dropped) = (log.clone(), log.clone());
             let button = div().absolute().right(0.).top(0.).w(40.).h(30.);
-            let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
+            let button = button.window_maximize_button().on_click(move |_, _| clicks.borrow_mut().clicks += 1);
             let takes = div().w(200.).h(50.).on_drop(move |_, _, files: &Files, _| {
                 dropped.borrow_mut().dropped.extend_from_slice(&files.0);
             });
@@ -229,6 +230,11 @@ impl Stage {
                 rest => return rest,
             }
         }
+    }
+
+    /// Lets the page hear what the window knows already, and leaves the messages that wait.
+    fn steps(&self) {
+        while matches!(self.window().step(), Rest::Not) {}
     }
 
     /// Runs the loop with its sleeps until `done`, for no more than ten seconds.
@@ -678,6 +684,52 @@ fn the_pointer_leaves_the_page() {
     });
 }
 
+/// Sends a message about a part of the frame at a place of the page.
+fn send_of_frame(stage: &Stage, message: u32, place: (f32, f32)) -> isize {
+    let mut at = point_in(stage.at(place));
+    ClientToScreen(stage.handle(), &mut at);
+    stage.send(message, usize::from(HTMAXBUTTON), argument_of(at))
+}
+
+#[test]
+fn the_system_knows_the_maximize_button_of_a_page_without_decorations() {
+    on_hidden_desktop(|| {
+        for decorations in [true, false] {
+            let stage = Stage::new(WindowOptions { decorations, ..options() });
+            let part = |place| send_of_frame(&stage, WM_NCHITTEST, place);
+            let button = if decorations { HTCLIENT } else { HTMAXBUTTON };
+            assert_eq!(part(BUTTON), button as isize, "decorations: {decorations}");
+            assert_eq!(part(BAR), HTCLIENT as isize);
+        }
+    });
+}
+
+#[test]
+fn a_maximize_button_that_the_system_knows_is_hovered_and_clicked_as_any_other() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        // Without the messages that wait, by which the system says that the real pointer is not there.
+        let is_over = || {
+            stage.steps();
+            stage.ask(|ui| ui.pointer()).is_some()
+        };
+        stage.move_to(BAR, 0);
+        send_of_frame(&stage, WM_NCMOUSEMOVE, BUTTON);
+        stage.send(WM_MOUSELEAVE, 0, 0);
+        assert!(is_over(), "it left the rest of the page, and went to the button");
+        for (clicks, message) in [(1, WM_NCLBUTTONDOWN), (2, WM_NCLBUTTONDBLCLK)] {
+            send_of_frame(&stage, message, BUTTON);
+            assert_eq!(GetCapture(), stage.handle());
+            stage.send(WM_LBUTTONUP, 0, stage.at(BUTTON));
+            stage.steps();
+            assert_eq!(stage.log.borrow().clicks, clicks);
+        }
+        send_of_frame(&stage, WM_NCMOUSEMOVE, BUTTON);
+        stage.send(WM_NCMOUSELEAVE, 0, 0);
+        assert!(!is_over());
+    });
+}
+
 #[test]
 fn an_edge_of_a_window_without_decorations_has_the_shape_that_resizes() {
     on_hidden_desktop(|| {
@@ -813,6 +865,52 @@ fn the_page_is_drawn_while_the_menu_of_the_window_is_open() {
         stage.ask(Ui::request_frame);
         stage.send(WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
         assert!(inside.get() >= 5, "{} frames", inside.get());
+    });
+}
+
+/// Whether what `ask` does opens a menu, which is closed again at its first frame.
+fn opens_a_menu(stage: &Stage, ask: impl FnOnce()) -> bool {
+    let (window, seen) = (Rc::downgrade(&stage.opened.window), Rc::new(Cell::new(false)));
+    let menu = seen.clone();
+    stage.on_frame.replace(Some(Box::new(move |ui| {
+        let window = window.upgrade().expect("the window is there");
+        if in_a_menu() {
+            menu.set(true);
+            // SAFETY: the message has no arguments. It closes the menu.
+            unsafe { PostMessageW(window.handle(), WM_CANCELMODE, 0, 0) };
+        } else if !menu.get() {
+            ui.request_frame();
+        }
+    })));
+    stage.ask(Ui::request_frame);
+    ask();
+    let end = Instant::now() + Duration::from_millis(500);
+    while !seen.get() && Instant::now() < end {
+        program::dispatch();
+        stage.window().step();
+    }
+    stage.on_frame.replace(None);
+    seen.get()
+}
+
+/// Whether a press of the secondary button there asks the system for the menu of the window. On a
+/// hidden desktop it does not open for this, so the live case `chrome` looks at the menu itself.
+fn asks_for_the_menu(stage: &Stage, place: (f32, f32)) -> bool {
+    stage.move_to(place, 0);
+    stage.send(WM_RBUTTONDOWN, 0, stage.at(place));
+    stage.steps();
+    PeekMessageW(&mut MSG::default(), stage.handle(), WM_TITLE_MENU, WM_TITLE_MENU, PM_REMOVE) != 0
+}
+
+#[test]
+fn the_menu_of_the_window_opens_by_its_keys_and_by_a_press_on_the_bar() {
+    on_hidden_desktop(|| {
+        for decorations in [true, false] {
+            let stage = Stage::new(WindowOptions { activate: true, decorations, ..options() });
+            assert!(opens_a_menu(&stage, || stage.press_as(WM_SYSKEYDOWN, VK_SPACE, 0x39, &[VK_MENU])));
+            assert_eq!(asks_for_the_menu(&stage, BAR), !decorations);
+            assert!(!asks_for_the_menu(&stage, INPUT));
+        }
     });
 }
 

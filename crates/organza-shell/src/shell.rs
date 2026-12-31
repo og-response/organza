@@ -296,11 +296,23 @@ impl Shell {
     }
 
     /// Another button than the main one was pressed at the pointer's place. On
-    /// an edge that resizes the window it is not for the page.
-    pub fn other_button(&mut self, button: PointerButton) {
-        if self.edge.is_none() {
-            self.dispatch(Event::ButtonDown { pos: self.place(), button });
+    /// an edge that resizes the window it is not for the page. Returns whether
+    /// the window should show the menu of the system there: the page left the
+    /// secondary button on its title bar to it.
+    pub fn other_button(&mut self, button: PointerButton) -> bool {
+        if self.edge.is_some() {
+            return false;
         }
+        let pos = self.place();
+        let is_title = button == PointerButton::Secondary && self.edges && self.ui.moves_window(pos);
+        !self.dispatch(Event::ButtonDown { pos, button }) && is_title
+    }
+
+    /// Whether `pos`, in logical pixels of the display, is on the page's button
+    /// that maximizes the window, and not on an edge that resizes it.
+    pub fn is_maximize_button_at(&self, pos: Point) -> bool {
+        let resizes = self.edges && !self.ui.window_maximized() && edge_at(self.size, pos).is_some();
+        !resizes && self.ui.is_maximize_button_at(self.ui.window_to_page(pos))
     }
 
     /// The wheel moved. Shift turns a vertical movement sideways.
@@ -504,9 +516,9 @@ impl Shell {
         due.map_or(Turn::Wait, Turn::WaitUntil)
     }
 
-    fn dispatch(&mut self, event: Event) {
+    fn dispatch(&mut self, event: Event) -> bool {
         self.ui.advance_to(Instant::now());
-        self.ui.dispatch(event);
+        self.ui.dispatch(event)
     }
 
     fn composing(&self) -> bool {
@@ -924,6 +936,39 @@ mod tests {
         at(&mut shell, 1., 150.);
         shell.other_button(PointerButton::Secondary);
         assert_eq!(*seen.borrow(), [(PointerButton::Primary, false), (PointerButton::Secondary, true)]);
+    }
+
+    #[test]
+    fn the_secondary_button_asks_for_the_menu_of_the_system_on_a_free_place_of_the_bar_alone() {
+        let used = div().absolute().left(0.).top(0.).w(40.).h(30.).on_press(|_: &mut Ui, _, _| true);
+        let bar = div().w_full().h(30.).window_drag().child(used);
+        let mut shell = shell_with(div().size_full().child(bar), Box::new(()), Vec::new());
+        let asks = |shell: &mut Shell, x, y, button| {
+            at(shell, x, y);
+            shell.other_button(button)
+        };
+        assert!(!asks(&mut shell, 200., 15., PointerButton::Secondary), "the system draws the title bar");
+        shell.set_edges(true);
+        assert!(asks(&mut shell, 200., 15., PointerButton::Secondary));
+        assert!(!asks(&mut shell, 200., 15., PointerButton::Middle));
+        assert!(!asks(&mut shell, 200., 1., PointerButton::Secondary), "an edge");
+        assert!(!asks(&mut shell, 20., 15., PointerButton::Secondary), "the page used it");
+        assert!(!asks(&mut shell, 200., 150., PointerButton::Secondary), "below the bar");
+    }
+
+    #[test]
+    fn the_maximize_button_is_where_no_edge_resizes_the_window() {
+        let button = div().absolute().right(0.).top(0.).w(40.).h(30.).window_maximize_button();
+        let mut shell = shell_with(div().size_full().child(button), Box::new(()), Vec::new());
+        shell.set_edges(true);
+        let at = |shell: &Shell, x, y| shell.is_maximize_button_at(Point { x, y });
+        assert!(at(&shell, 380., 15.) && !at(&shell, 380., 2.) && !at(&shell, 200., 15.));
+        shell.set_maximized(true);
+        assert!(at(&shell, 380., 2.), "a maximized window has no edges");
+        shell.ui().set_zoom(2.);
+        shell.fit_page();
+        shell.ui().prepare();
+        assert!(at(&shell, 330., 40.), "it follows the zoom");
     }
 
     #[test]
