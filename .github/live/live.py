@@ -466,14 +466,16 @@ class Case:
         raise Failed("the program is gone")
 
     def sees(self, wanted):
-        """Checks what the page shows: `order` from the top, all that is `selected` or `checked`, and what is `gone`."""
+        """Checks what the page shows: `order` from the top, all that is `selected` or `checked`, what is `gone`, and the
+        words of some, `values`."""
         end = time.monotonic() + 5
         while True:
             items = [node for node in self.told() if node[0].endswith("Item")]
             have = {"order": [node[1] for node in items if node[1] in wanted.get("order", [])],
                     "selected": [node[1] for node in items if node[2]],
                     "checked": [node[1] for node in items if node[3] == "Toggled(true)"],
-                    "gone": [name for name in wanted.get("gone", []) if name not in (node[1] for node in items)]}
+                    "gone": [name for name in wanted.get("gone", []) if name not in (node[1] for node in items)],
+                    "values": {node[1]: node[3] for node in items if node[1] in wanted.get("values", {})}}
             if all(have[what] == names for what, names in wanted.items()):
                 return
             if time.monotonic() > end:

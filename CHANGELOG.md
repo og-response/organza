@@ -347,6 +347,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
   `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
   `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.
+- Two widgets to plan on, with all carried by the pointer, a finger or the keys: `Theme::node_graph` with `GraphNode`,
+  `GraphLayout`, `GraphLink` and `GraphOptions`, nodes with links between them, and `Theme::day_plan` with `PlanTask` and
+  `PlanSpan`, a plan by days. The example `boards` shows them on a page beside a `Theme::board`. New for that:
+  `Ui::cancel_click`, for a press that has become a drag, and `BoardColumn::most`, which warns of too many cards in a column.
 - Two widgets for data that lives: `Theme::globe` with `Globe` and `GlobePlace`, a globe on which light flies between places, and
   `Theme::flow_ribbons` with `FlowRibbons`, how much goes from where to where. The example `live_data` shows them on a page
   with an `activity_grid`, whose days come in as a wave, swell at the pointer and go from one colour to the next. They get smaller

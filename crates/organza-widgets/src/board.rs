@@ -40,18 +40,32 @@ const SMALL: f32 = 0.87;
 pub struct BoardColumn {
     name: String,
     tint: Option<Color>,
+    most: Option<usize>,
 }
 
 impl BoardColumn {
     /// A column with this name.
     pub fn new(name: impl Into<String>) -> BoardColumn {
-        BoardColumn { name: name.into(), tint: None }
+        BoardColumn { name: name.into(), tint: None, most: None }
     }
 
     /// Puts a dot of this colour before the name.
     pub fn tint(mut self, tint: Color) -> BoardColumn {
         self.tint = Some(tint);
         self
+    }
+
+    /// Says how many cards the column should have at most, such as the work that is done at once. It stands beside their
+    /// number, as in "2/3", which warns by its colour when there are more. The user can still put one there.
+    pub fn most(mut self, cards: usize) -> BoardColumn {
+        self.most = Some(cards);
+        self
+    }
+
+    /// The words and the colour of the number of its cards.
+    fn count(&self, theme: &Theme, cards: usize) -> (String, Color) {
+        let words = self.most.map_or(cards.to_string(), |most| format!("{cards}/{most}"));
+        (words, if self.most.is_some_and(|most| cards > most) { theme.warning } else { theme.muted })
     }
 }
 
@@ -385,9 +399,12 @@ impl<O: Order> Board<O> {
     /// Says where each card is: the counts of the columns, and the words for screen readers.
     fn say(&self, ui: &mut Ui) {
         let (cards, options, columns) = (self.cards.borrow(), self.options.get(), self.columns.get());
+        let theme = self.theme.get();
         for (c, column) in self.now.borrow().iter().enumerate() {
             if let Some(count) = self.counts.get(c).and_then(Slot::get) {
-                ui.set_text(count, &column.len().to_string());
+                let (words, color) = columns[c].count(&theme, column.len());
+                ui.set_text(count, &words);
+                ui.set_text_color(count, color);
             }
             for (row, &i) in column.iter().enumerate() {
                 let is_lifted = self.lift.borrow().as_ref().is_some_and(|lift| lift.key == cards[i].key);
@@ -823,7 +840,8 @@ impl Theme {
         let shared = Local::of(&board);
         let (keys, widened) = (shared.clone(), shared.clone());
         let panels = columns.iter().enumerate().map(|(c, column)| {
-            let count = text(now[c].len().to_string()).slot(&board.counts[c]).tabular_numbers();
+            let (words, color) = column.count(self, now[c].len());
+            let count = text(words).slot(&board.counts[c]).tabular_numbers().text_color(color);
             self.board_panel(column, count, options.width).slot(&board.panels[c])
         });
         let panels: Vec<El> = panels.collect();
@@ -888,7 +906,7 @@ impl Theme {
             .gap(8.)
             .children(dot)
             .child(text(&*column.name).truncate().text_size(small).font_weight(FONT_SEMIBOLD))
-            .child(count.flex_shrink_0().text_size(small).text_color(self.muted));
+            .child(count.flex_shrink_0().text_size(small));
         div()
             .flex_1()
             .min_w(width)
@@ -1069,6 +1087,26 @@ mod tests {
         film.rest();
         assert_eq!(value.get(), [vec![0, 2, 4], vec![3], vec![1]]);
         assert_eq!((log.borrow().len(), said(&film, 1).as_str()), (1, "Done, 1 of 1"));
+    }
+
+    #[test]
+    fn a_column_warns_when_it_has_more_cards_than_it_should() {
+        let columns = [BoardColumn::new("To do"), BoardColumn::new("Doing").most(1)];
+        let value = Value::new(vec![vec![0, 1, 2, 4], vec![3]]);
+        let options = BoardOptions { width: 100., ..Default::default() };
+        let theme = Theme::light();
+        let mut film = Film::of(theme.board(columns, cards(), &value, &options, |_, _| {}));
+        film.rest();
+        let warns = |film: &Film| !film.drawn(|i| i.color == theme.warning.pack_premul()).is_empty();
+        let count = |film: &Film| {
+            let panel = child(&film.ui, widget(&film.ui), 1);
+            let count = child(&film.ui, child(&film.ui, panel, 0), 1);
+            film.ui.text(count).map(str::to_string)
+        };
+        assert_eq!((count(&film).as_deref(), warns(&film)), (Some("1/1"), false));
+        value.set(&mut film.ui, vec![vec![1, 2, 4], vec![3, 0]]);
+        film.rest();
+        assert_eq!((count(&film).as_deref(), warns(&film)), (Some("2/1"), true));
     }
 
     #[test]

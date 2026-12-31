@@ -1,7 +1,7 @@
 //! Presses of the pointer buttons: which button, how many times in a row, with
 //! which modifier keys, where, and which node's `on_press` gets them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -205,5 +205,29 @@ fn a_handler_may_remove_its_own_node_or_the_one_around_it() {
         press(&mut ui, PointerButton::Primary, 25., 15.);
         assert_eq!(log.borrow().len(), 1 - levels, "a removed list gets no press");
         press(&mut ui, PointerButton::Primary, 25., 15.);
+    }
+}
+
+#[test]
+fn a_click_that_a_drag_cancels_is_none_and_the_drag_goes_on() {
+    for cancels in [false, true] {
+        let (clicks, moves) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (clicked, moved) = (clicks.clone(), moves.clone());
+        let el = target().on_click(move |_, _| clicked.set(clicked.get() + 1)).on_drag(move |ui, _, e| {
+            if e.phase == DragPhase::Move {
+                moved.set(moved.get() + 1);
+                if cancels {
+                    ui.cancel_click();
+                }
+            }
+        });
+        let mut ui = ui_with(el);
+        for _ in 0..2 {
+            ui.dispatch(Event::MouseDown { pos: point(25., 15.) });
+            ui.dispatch(Event::MouseMove { pos: point(28., 15.) });
+            ui.dispatch(Event::MouseMove { pos: point(25., 15.) });
+            ui.dispatch(Event::MouseUp { pos: point(25., 15.) });
+        }
+        assert_eq!((clicks.get(), moves.get()), (if cancels { 0 } else { 2 }, 4));
     }
 }

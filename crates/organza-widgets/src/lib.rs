@@ -20,6 +20,8 @@
 //! cards, drawers, tours, viewers of pictures and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
 //! the steps of its thoughts ([`ThinkingSteps`]).
+//! To plan on there are nodes with links between them ([`Theme::node_graph`]) and a plan by days ([`Theme::day_plan`]), on which
+//! all is carried by the pointer.
 //! For data that lives there are a [`Globe`] on which light flies between places, and [`FlowRibbons`] that show how much goes from where to where.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
@@ -85,6 +87,7 @@ mod outline;
 mod pagination;
 mod palette;
 mod pictures;
+mod planning;
 mod popover;
 mod progress;
 mod radio;
@@ -150,6 +153,7 @@ pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
 pub use glance::{Eyes, PulseLine, RoutePlan};
 pub use live::{FlowRibbons, Globe, GlobePlace};
 pub use pictures::{Picture, PictureOptions};
+pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
 pub use range::RangeOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
@@ -167,19 +171,24 @@ pub use wave::theme_wave;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Slot, div, size};
+    use organza::{Menu, Slot, div, point, size};
 
     use crate::test_support::*;
     use crate::{
         ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout,
-        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, RangeOptions, Series, SettingsOptions,
-        SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
+        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphNode, GraphOptions,
+        PlanSpan, PlanTask, RangeOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions,
+        TreeItem,
     };
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
         let theme = Theme::light();
         let slots: Vec<Slot> = (0..7).map(|_| Slot::default()).collect();
+        // Boards, each with one stop too.
+        let nodes = [(1, "A"), (2, "B")].map(|(id, name)| GraphNode::new(id, name, div()));
+        let layout = GraphLayout::new([(1, point(0., 0.)), (2, point(90., 0.))]);
+        let (tasks, span) = ([PlanTask::new(1, "A"), PlanTask::new(2, "B")], PlanSpan::new(1, Date::MIN, 2));
         let page = div()
             .flex_col()
             .gap(8.)
@@ -277,13 +286,15 @@ mod keyboard_tests {
             .child(theme.dark_switch("Dark", false, |_, _| {}))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
+            .child(theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).size(200.))
+            .child(theme.day_plan(Date::MIN, 7, tasks, vec![span], &CalendarOptions::default(), |_, _| {}).size(200.))
             .child(theme.globe([]).el().size(40.))
             .child(theme.flow_ribbons([("A", "B", 1.)]).el().h(40.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..78 {
+                for _ in 0..80 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }
