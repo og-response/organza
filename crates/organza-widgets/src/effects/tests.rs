@@ -1,76 +1,18 @@
 //! The effects as they are drawn: on the way, at rest, with reduced motion, and in a view that draws them again.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use organza::scene::{Instance, KIND_GLYPH, KIND_GRADIENT_GLYPH, KIND_QUAD, KIND_SHADOW};
-use organza::{Color, Cursor, El, Event, NodeId, Point, Role, Ui, View, div, point, rgb, text};
+use organza::{Color, Cursor, El, Event, NodeId, Point, Role, View, div, point, rgb, text};
 
 use super::follow::Spring;
 use super::{chance, words};
 use crate::test_support::*;
 use crate::{Reveal, Theme, Value};
 
-const FRAME: Duration = Duration::from_micros(16_667);
-
-/// A page that a clock of its own drives.
-struct Film {
-    ui: Ui,
-    now: Instant,
-}
-
-impl Film {
-    /// The clock runs before `el` is there, so each film of it is the same.
-    fn of(el: El) -> Film {
-        Film::with_motion(el, false)
-    }
-
-    fn with_motion(el: El, reduced: bool) -> Film {
-        let mut film = Film { ui: ui_with(div()), now: Instant::now() };
-        film.ui.set_reduced_motion(reduced);
-        film.go(0.);
-        let root = film.ui.root();
-        film.ui.clear_children(root);
-        film.ui.append(root, el);
-        film.go(0.);
-        film
-    }
-
-    /// Draws the frames of so many seconds, 60 in each.
-    fn go(&mut self, secs: f32) {
-        for _ in 0..=(secs * 60.) as usize {
-            self.ui.start_frame(self.now);
-            self.ui.prepare();
-            self.now += FRAME;
-        }
-    }
-
-    /// Draws until nothing moves, and returns how many frames that took.
-    fn rest(&mut self) -> usize {
-        let mut frames = 0;
-        while self.ui.wants_frame() {
-            self.go(0.);
-            frames += 1;
-            assert!(frames < 600, "it does not come to rest");
-        }
-        frames
-    }
-
-    fn point_at(&mut self, x: f32, y: f32) {
-        self.ui.dispatch(Event::MouseMove { pos: point(x, y) });
-    }
-
-    fn drawn(&self, wanted: impl Fn(&Instance) -> bool) -> Vec<Instance> {
-        let layers = (0..self.ui.layer_slots() as u32).filter(|&l| self.ui.layer_live(l));
-        let of = |l| {
-            self.ui.layer_instances(l).0.iter().filter(|i| i.rect[2] > 0. && wanted(i)).copied().collect::<Vec<_>>()
-        };
-        layers.flat_map(of).collect()
-    }
-
-    /// The letters that show at all.
-    fn letters(&self) -> Vec<Instance> {
-        self.drawn(|i| matches!(i.kind, KIND_GLYPH | KIND_GRADIENT_GLYPH) && i.color >> 24 != 0)
-    }
+/// The letters that show at all.
+fn letters(film: &Film) -> Vec<Instance> {
+    film.drawn(|i| matches!(i.kind, KIND_GLYPH | KIND_GRADIENT_GLYPH) && i.color >> 24 != 0)
 }
 
 fn theme() -> Theme {
@@ -82,7 +24,7 @@ fn at_once(el: El) -> Vec<Instance> {
     let mut film = Film::with_motion(el, true);
     film.go(0.1);
     assert!(!film.ui.wants_frame(), "nothing moves with reduced motion");
-    film.letters()
+    letters(&film)
 }
 
 /// Whether both are the same letters, to a hundredth of a pixel.
@@ -111,12 +53,12 @@ fn a_text_that_comes_ends_as_the_plain_text_and_is_that_at_once_with_reduced_mot
         assert!(same(&at_once(el()), &plain), "{name} with reduced motion");
         let mut film = Film::of(el());
         film.go(0.1);
-        assert!(!same(&film.letters(), &plain), "{name} is on its way");
+        assert!(!same(&letters(&film), &plain), "{name} is on its way");
         let label = &film.ui.access_tree()[0].label;
         assert_eq!(label, "Good morning Ada", "{name} is read as a whole from the start");
         let frames = film.rest();
         assert!((20..150).contains(&frames), "{name} took {frames} frames");
-        assert!(same(&film.letters(), &plain), "{name} at its end");
+        assert!(same(&letters(&film), &plain), "{name} at its end");
     }
 }
 
@@ -126,7 +68,7 @@ fn an_empty_text_and_one_of_spaces_rest() {
         for el in [theme().reveal_text(words, Reveal::Focus), theme().decode_text(words), theme().stream_text(words)] {
             let mut film = Film::of(el);
             film.rest();
-            assert_eq!(film.letters(), []);
+            assert_eq!(letters(&film), []);
         }
     }
 }
@@ -138,10 +80,10 @@ fn a_new_text_comes_as_the_first_one_did() {
     film.rest();
     value.set(&mut film.ui, "three".into());
     film.go(0.05);
-    let start = film.letters().len();
-    assert!(start == 0 || !same(&film.letters(), &at_once(text("three"))));
+    let start = letters(&film).len();
+    assert!(start == 0 || !same(&letters(&film), &at_once(text("three"))));
     film.rest();
-    assert!(same(&film.letters(), &at_once(text("three"))));
+    assert!(same(&letters(&film), &at_once(text("three"))));
 }
 
 #[test]
@@ -151,10 +93,10 @@ fn only_the_letters_that_differ_are_decoded() {
     film.rest();
     value.set(&mut film.ui, "AB34".into());
     film.go(0.05);
-    let muted: Vec<bool> = film.letters().iter().map(|i| i.color == t.muted.pack_premul()).collect();
+    let muted: Vec<bool> = letters(&film).iter().map(|i| i.color == t.muted.pack_premul()).collect();
     assert_eq!(muted, [false, false, true, true]);
     film.rest();
-    assert!(film.letters().iter().all(|i| i.color == t.text.pack_premul()));
+    assert!(letters(&film).iter().all(|i| i.color == t.text.pack_premul()));
 }
 
 #[test]
@@ -162,17 +104,17 @@ fn what_was_written_stays_while_the_answer_goes_on() {
     let value = Value::new("One two".to_string());
     let mut film = Film::of(theme().stream_text(&value));
     film.rest();
-    let before = film.letters();
+    let before = letters(&film);
     // The last word gets longer, and one comes.
     value.set(&mut film.ui, "One twofold three".into());
     film.go(0.);
-    let now = film.letters();
+    let now = letters(&film);
     assert!(same(&now[..6], &before), "nothing that was there moves");
     assert_eq!(now.len(), 10, "the end of the word is there, and the new word not yet");
     film.go(0.1);
-    assert!(film.letters().len() > 10);
+    assert!(letters(&film).len() > 10);
     film.rest();
-    assert!(same(&film.letters(), &at_once(text("One twofold three"))));
+    assert!(same(&letters(&film), &at_once(text("One twofold three"))));
 }
 
 #[test]
@@ -191,7 +133,7 @@ fn an_answer_that_comes_faster_than_it_is_shown_does_not_fall_behind() {
 fn the_light_runs_over_the_text_and_pauses() {
     let t = theme();
     let mut film = Film::of(t.shimmer_text_in("Thinking", Color::BLACK, t.focus));
-    let still = |film: &Film| film.letters().iter().all(|i| i.color == Color::BLACK.pack_premul());
+    let still = |film: &Film| letters(film).iter().all(|i| i.color == Color::BLACK.pack_premul());
     film.go(0.7);
     assert!(!still(&film), "the light is over it");
     let mut paused = false;
@@ -208,12 +150,12 @@ fn the_light_runs_over_the_text_and_pauses() {
 #[test]
 fn letters_grow_under_the_pointer_and_sink_back() {
     let mut film = Film::of(theme().lens_text("Point at me").text_size(20.).line_height(30.));
-    let rest = film.letters();
+    let rest = letters(&film);
     film.rest();
     film.point_at(25., 15.);
     let frames = film.rest();
     assert!(frames > 5, "it moves on a spring");
-    let near = film.letters();
+    let near = letters(&film);
     // The third letter is at the pointer, and the last one far from it.
     assert!(near[2].rect != rest[2].rect && near[2].color != rest[2].color);
     assert_eq!((near[8].rect[1], near[8].color), (rest[8].rect[1], rest[8].color));
@@ -221,11 +163,11 @@ fn letters_grow_under_the_pointer_and_sink_back() {
     assert!(places(&near).is_sorted(), "no letter passes another one");
     film.point_at(25., 200.);
     film.rest();
-    assert!(same(&film.letters(), &rest));
+    assert!(same(&letters(&film), &rest));
     film.ui.set_reduced_motion(true);
     film.point_at(25., 15.);
     film.go(0.);
-    assert!(same(&film.letters(), &near) && !film.ui.wants_frame(), "at once with reduced motion");
+    assert!(same(&letters(&film), &near) && !film.ui.wants_frame(), "at once with reduced motion");
 }
 
 #[test]
@@ -233,17 +175,17 @@ fn letters_that_both_texts_have_glide_and_the_text_ends_as_the_plain_one() {
     let value = Value::new("cat".to_string());
     let mut film = Film::of(theme().morph_text(&value));
     film.rest();
-    let old = film.letters();
+    let old = letters(&film);
     assert!(same(&old, &at_once(text("cat"))));
     value.set(&mut film.ui, "a cat".into());
     film.go(0.);
     // The first frame draws the letters where they were.
-    let first = film.letters();
+    let first = letters(&film);
     assert!(old.iter().all(|old| first.iter().any(|i| (i.rect[0] - old.rect[0]).abs() < 0.01)));
     film.go(0.2);
-    let on_the_way = film.letters().iter().map(|i| i.rect[0]).fold(0., f32::max);
+    let on_the_way = letters(&film).iter().map(|i| i.rect[0]).fold(0., f32::max);
     film.rest();
-    let end = film.letters();
+    let end = letters(&film);
     assert!(same(&end, &at_once(text("a cat"))));
     let (from, to) = (old[2].rect[0], end[3].rect[0]);
     assert!(from < on_the_way && on_the_way < to, "{from} {on_the_way} {to}");
@@ -257,7 +199,7 @@ fn a_change_in_the_middle_of_another_one_goes_on_from_where_the_letters_are() {
     let mut film = Film::of(theme().morph_text(&value).text_size(20.));
     value.set(&mut film.ui, "          x".into());
     film.go(0.35);
-    let place = |film: &Film| film.letters()[0].rect[0];
+    let place = |film: &Film| letters(film)[0].rect[0];
     let middle = place(&film);
     assert!((10. ..90.).contains(&middle), "{middle}");
     value.set(&mut film.ui, "x".into());
@@ -271,13 +213,13 @@ fn a_change_in_the_middle_of_another_one_goes_on_from_where_the_letters_are() {
 fn code_keeps_its_colours_while_it_changes() {
     let value = Value::new("fn a() {}".to_string());
     let mut film = Film::of(theme().morph_code("rust", &value).w(300.));
-    let colors = |film: &Film| film.letters().iter().map(|i| i.color).collect::<Vec<_>>();
+    let colors = |film: &Film| letters(film).iter().map(|i| i.color).collect::<Vec<_>>();
     let keyword = colors(&film)[0];
     assert_ne!(keyword, *colors(&film).last().unwrap());
     value.set(&mut film.ui, "pub fn a() {}".into());
     film.rest();
     assert_eq!(colors(&film)[3], keyword, "the `fn` after `pub`");
-    let mut plain = film.letters();
+    let mut plain = letters(&film);
     plain.truncate(4);
     assert_eq!(plain.len(), 4);
 }
@@ -427,7 +369,7 @@ fn a_view_that_draws_them_again_ends_as_a_page_made_anew() {
         film.rest();
         let mut anew = Film::of(page(words));
         anew.rest();
-        assert!(same(&film.letters(), &anew.letters()), "{words:?}");
+        assert!(same(&letters(&film), &letters(&anew)), "{words:?}");
         nodes = nodes.max(film.ui.node_count());
         assert_eq!(film.ui.node_count(), nodes, "no node is left over");
     }
@@ -442,7 +384,7 @@ fn an_effect_goes_on_when_its_view_is_drawn_again() {
     view.update(&mut film.ui, |n| *n += 1);
     film.go(0.);
     other.go(0.);
-    assert!(same(&film.letters(), &other.letters()));
+    assert!(same(&letters(&film), &letters(&other)));
 }
 
 #[test]
@@ -538,25 +480,25 @@ fn an_animation_of_the_app_on_the_same_element_stops_no_effect() {
     assert_eq!(film.drawn(|i| i.kind == KIND_SHADOW && i.color >> 24 != 0), []);
 
     let mut film = Film::of(theme().lens_text("Point at me").text_size(20.));
-    let (rest, lens) = (film.letters(), widget(&film.ui));
+    let (rest, lens) = (letters(&film), widget(&film.ui));
     film.point_at(25., 10.);
     film.go(0.05);
     film.ui.animate(lens, slow, |_, _, _| {});
     film.go(0.05);
     film.point_at(300., 200.);
     film.rest();
-    assert!(same(&film.letters(), &rest));
+    assert!(same(&letters(&film), &rest));
 
     let calls = Value::new(0.);
     let counted = calls.clone();
     let title = theme().reveal_text("Hello", Reveal::Rise);
     let mut film = Film::of(title.animate(slow, move |ui, _, _| counted.set(ui, counted.get() + 1.)));
     film.go(0.1);
-    assert!(!same(&film.letters(), &at_once(text("Hello"))), "it still comes in");
+    assert!(!same(&letters(&film), &at_once(text("Hello"))), "it still comes in");
     let title = widget(&film.ui);
     film.ui.animate(title, slow, |_, _, _| {});
     film.rest();
-    assert!(same(&film.letters(), &at_once(text("Hello"))) && calls.get() > 3.);
+    assert!(same(&letters(&film), &at_once(text("Hello"))) && calls.get() > 3.);
 }
 
 #[test]
@@ -571,8 +513,8 @@ fn another_effect_in_the_place_of_one_plays_from_its_start() {
         film.rest();
         view.update(&mut film.ui, |s| *s = n);
         film.go(0.05);
-        assert!(!same(&film.letters(), &at_once(text("Hello"))), "{n} plays");
+        assert!(!same(&letters(&film), &at_once(text("Hello"))), "{n} plays");
         film.rest();
-        assert!(same(&film.letters(), &at_once(text("Hello"))), "{n} ends");
+        assert!(same(&letters(&film), &at_once(text("Hello"))), "{n} ends");
     }
 }

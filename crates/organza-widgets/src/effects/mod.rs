@@ -1,9 +1,9 @@
 //! Effects: texts whose letters move, what follows the pointer, and widgets that stand in depth.
 
-mod cursor;
+pub(crate) mod cursor;
 mod decode;
 mod flip;
-mod follow;
+pub(crate) mod follow;
 mod gallery;
 mod lens;
 mod light;
@@ -24,15 +24,15 @@ use organza::style::Display;
 use organza::{El, NodeId, Ui};
 
 /// The corner radius of a card that stands in depth.
-const CARD_RADIUS: f32 = 16.;
+pub(crate) const CARD_RADIUS: f32 = 16.;
 
 /// `el` as the content of a card: it fills the card and has its corners.
-fn fill_card(el: El) -> El {
+pub(crate) fn fill_card(el: El) -> El {
     el.size_full().rounded(CARD_RADIUS).overflow_hidden()
 }
 
 /// Whether the node and all that hold it are shown.
-fn is_shown(ui: &Ui, id: NodeId) -> bool {
+pub(crate) fn is_shown(ui: &Ui, id: NodeId) -> bool {
     let mut at = Some(id);
     while let Some(id) = at {
         if ui.style(id).is_none_or(|s| s.display == Display::None) {
@@ -44,7 +44,7 @@ fn is_shown(ui: &Ui, id: NodeId) -> bool {
 }
 
 /// A number from 0 to 1 that looks random, and is the same for the same `seed`.
-fn chance(seed: usize) -> f32 {
+pub(crate) fn chance(seed: usize) -> f32 {
     let mut x = (seed as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -52,12 +52,12 @@ fn chance(seed: usize) -> f32 {
 }
 
 /// How far `t` has come from `from` on the way to `to`, from 0 to 1.
-fn part(t: f32, from: f32, to: f32) -> f32 {
+pub(crate) fn part(t: f32, from: f32, to: f32) -> f32 {
     ((t - from) / (to - from).max(1e-6)).clamp(0., 1.)
 }
 
 /// An ease that ends slowly.
-fn ease_out(t: f32) -> f32 {
+pub(crate) fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 

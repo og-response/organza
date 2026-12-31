@@ -2313,6 +2313,12 @@ impl Ui {
         node.children.iter().for_each(|&c| self.marked_as_wrong(c, into));
     }
 
+    /// Whether the node or one that holds it is turned off, so that the user cannot use it: for a widget that does something
+    /// a while after a press. See [`El::disabled`].
+    pub fn disabled(&self, id: NodeId) -> bool {
+        self.resolve(id).is_some_and(|n| self.is_disabled(n))
+    }
+
     /// Whether `n` or a node above it is turned off.
     pub(crate) fn is_disabled(&self, n: u32) -> bool {
         self.nearest(n, Node::disabled) != NONE

@@ -7,11 +7,11 @@ use std::time::Duration;
 use organza::{Curve, NodeId, Timing, Ui};
 
 /// The longest step of a spring, in seconds. A frame that comes later counts as this.
-const LONGEST: f32 = 0.05;
+pub(crate) const LONGEST: f32 = 0.05;
 
 /// A value on a spring, which moves to its aim.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Spring {
+pub(crate) struct Spring {
     pub now: f32,
     pub aim: f32,
     speed: f32,
@@ -42,6 +42,18 @@ impl Spring {
         rests
     }
 
+    /// Gives it a push of `speed` a second.
+    pub fn push(&mut self, speed: f32) {
+        self.speed += speed;
+    }
+
+    /// Has it jump off its aim, which is a floor, where it has fallen through that.
+    pub fn bounce(&mut self) {
+        if self.now < self.aim {
+            (self.now, self.speed) = (2. * self.aim - self.now, self.speed.abs() * 0.5);
+        }
+    }
+
     /// Goes to its aim at once.
     pub fn jump(&mut self) {
         *self = Spring::at(self.aim);
@@ -50,12 +62,12 @@ impl Spring {
 
 /// Whether something is on the move, so that what it does next needs no second clock.
 #[derive(Clone, Default)]
-pub(super) struct Moves(Rc<Cell<bool>>);
+pub(crate) struct Moves(pub Rc<Cell<bool>>);
 
 /// Calls `step` in each frame with the seconds since the last one, until it says that nothing moves any more. While it
 /// runs for `moves` already, that goes on alone. With reduced motion `step` is called once, with `None`: everything goes to
 /// its end at once.
-pub(super) fn run(
+pub(crate) fn run(
     ui: &mut Ui,
     id: NodeId,
     moves: &Moves,

@@ -45,6 +45,19 @@ fn listed(ui: &Ui, id: NodeId) -> AccessNode {
 }
 
 #[test]
+fn a_node_in_one_that_is_turned_off_is_disabled_too() {
+    let (mut ui, row, button) = row(&Log::default(), false);
+    assert!(!ui.disabled(row) && !ui.disabled(button));
+    ui.set_disabled(row, true);
+    assert!(ui.disabled(row) && ui.disabled(button));
+    ui.set_disabled(row, false);
+    ui.set_disabled(button, true);
+    assert!(!ui.disabled(row) && ui.disabled(button));
+    ui.remove(button);
+    assert!(!ui.disabled(button), "nor is one that is gone");
+}
+
+#[test]
 fn a_disabled_button_leaves_the_pointer_to_the_node_above_it() {
     let log = Log::default();
     let (mut ui, row, button) = row(&log, true);

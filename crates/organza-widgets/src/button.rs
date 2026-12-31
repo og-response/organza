@@ -95,7 +95,7 @@ fn light(color: Color) -> f32 {
 }
 
 /// The one of two inks that stands out more from `fill`.
-fn ink_on(fill: Color, inks: [Color; 2]) -> Color {
+pub(crate) fn ink_on(fill: Color, inks: [Color; 2]) -> Color {
     let contrast = |ink: Color| {
         let (a, b) = (light(fill) + 0.05, light(ink) + 0.05);
         a.max(b) / a.min(b)

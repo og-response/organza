@@ -10,6 +10,7 @@ use crate::test_support::*;
 use crate::{
     CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, RoutePlan, Series,
     Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
+    Work,
 };
 
 /// A generator of numbers for the random test.
@@ -266,6 +267,33 @@ fn draw_depth(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// Those that move for a reason. A card that opens is not here: the page of this test closes what is open by itself, and
+/// the card stays hidden for as long as it is not told.
+fn draw_show(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let work = [Work::Idle, Work::Busy, Work::Done, Work::Failed][state.chosen % 4];
+    let next = view.on(|s: &mut State| s.chosen += 1);
+    let turn = view.on_value(|s: &mut State, on| s.on = on);
+    let cover = |name: &str| div().h(60.).child(text(name));
+    let page = div().flex_col().gap(4.).items_start().children([
+        theme
+            .before_after(cover("Old"), cover("New"), state.share, view.on_value(|s: &mut State, v| s.share = v))
+            .w(200.),
+        theme.hold_button(if state.tip { "Delete" } else { "Delete all" }, view.on(|s: &mut State| s.dark = !s.dark)),
+        theme.island(text(names[0]), theme.button("Pause").on_click(|_, _| {}), state.on, turn),
+        // One icon, as Tab stops at the one that had the focus last, which is not in the state either.
+        theme.launch_bar([(names[state.chosen % names.len()], div())], view.on_value(|s: &mut State, _| s.chosen = 0)),
+        theme.wheel_picker(names, state.chosen, chosen()),
+        theme.work_button(["Save", "Saving", "Saved", if state.tip { "Again" } else { "Try again" }], work, next),
+        // All of its items are in view. Where the user has moved one that is longer is not in the state.
+        theme.endless_row(names.iter().map(|&name| theme.button(name)), if state.cents { 0. } else { 30. }).w(420.),
+        theme.busy_card(text("Three"), state.on).w(200.),
+    ]);
+    div().bg(theme.background).child(theme.confetti(page, state.chosen))
+}
+
 fn seeds() -> u64 {
     std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
 }
@@ -392,6 +420,11 @@ fn a_page_of_cards_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_in_depth_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_depth);
+}
+
+#[test]
+fn a_page_of_what_moves_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_show);
 }
 
 fn is_as_made_anew(draw: fn(&State, &View<State>) -> El) {
@@ -543,6 +576,32 @@ fn unheard_depth(dark: &bool, _: &View<bool>) -> El {
         div().relative().h(200.).child(theme.loading_screen("Files", 0.4, |_| {})),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// Those that move for a reason, in the same way.
+fn unheard_show(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let page = div().flex_col().gap(4.).items_start().children([
+        theme.before_after(div().h(60.), div().h(60.), 0.4, |_, _| {}).w(200.),
+        theme.hold_button("Delete", |_, _| {}),
+        theme.island(text("One"), theme.button("Pause").on_click(|_, _| {}), false, |_, _| {}),
+        theme.launch_bar(NAMES.map(|name| (name, div())), |_, _| {}),
+        theme.wheel_picker(&NAMES, 2, |_, _| {}),
+        theme.work_button(["Save", "Saving", "Saved", "Try again"], Work::Done, |_, _| {}),
+        theme.endless_row(NAMES.map(|name| theme.button(name).w(90.)), 30.).w(200.),
+        theme.busy_card(text("Three"), true).w(200.),
+        theme.opening_card("Four", || text("Five"), story, false, |_, _| {}).w(90.).h(60.),
+    ]);
+    div().bg(theme.background).child(theme.confetti(page, 0))
+}
+
+fn story() -> El {
+    div().flex_col().child(div().h(300.)).child(Theme::light().button("Six"))
+}
+
+#[test]
+fn a_page_of_what_moves_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_show);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use crate::test_support::*;
 use crate::{
     CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout, DockOptions, DockPanel,
     DrawerSide, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme,
-    TimeOptions, Tone, TreeItem, Value,
+    TimeOptions, Tone, TreeItem, Value, Work,
 };
 
 /// The counts of a widget.
@@ -222,6 +222,18 @@ fn key_right(ui: &mut Ui, _: NodeId) {
     ui.key(&organza::Key { name: "right".into(), ..Default::default() });
 }
 
+/// The next option, by the keyboard.
+fn key_down(ui: &mut Ui, _: NodeId) {
+    ui.focus_next();
+    ui.key(&organza::Key { name: "down".into(), ..Default::default() });
+}
+
+/// A button for work, and the work done at once.
+fn cost_of_work_button(t: &Theme) -> Cost {
+    let work = Value::new(Work::Idle);
+    cost(t.work_button(["One", "Two", "Six", "Ten"], &work, |_, _| {}), move |ui, _| work.set(ui, Work::Done))
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -344,6 +356,16 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("lens text", cost(t.lens_text("One"), |_, _| {})),
         ("lit card", cost(t.lit_card(div().h(20.)), |_, _| {})),
         ("leaning", cost(t.leaning(t.button("One")), |_, _| {})),
+        ("before and after", cost(t.before_after(div(), div(), 0.5, |_, _| {}).size(80.), press_on(&[]))),
+        ("hold button", cost(t.hold_button("One", |_, _| {}), press_on(&[]))),
+        ("island", cost(t.island(div().h(20.), div().h(40.), false, |_, _| {}), press_on(&[]))),
+        ("launch bar", cost(t.launch_bar(cards(), |_, _| {}), point_at)),
+        ("opening card", cost(t.opening_card("One", div, || div().h(20.), false, |_, _| {}).size(80.), press_on(&[]))),
+        ("wheel picker", cost(t.wheel_picker(&WORDS, 0, |_, _| {}), key_down)),
+        ("work button", cost_of_work_button(&t)),
+        ("endless row", cost(t.endless_row(cards().map(|(_, card)| card.w(40.).h(20.)), 0.), |_, _| {})),
+        ("busy card", cost(t.busy_card(div().h(20.), false), |_, _| {})),
+        ("confetti", cost(t.confetti(div().h(20.), 0), |_, _| {})),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -446,6 +468,16 @@ fn every_widget_costs_what_the_table_says() {
         ("lens text", budget(1, 3, 0, 0, 0)),
         ("lit card", budget(6, 2, 0, 0, 0)),
         ("leaning", budget(4, 5, 0, 0, 0)),
+        ("before and after", budget(8, 9, 0, 9, 1)),
+        ("hold button", budget(6, 5, 0, 1, 17)),
+        ("island", budget(6, 3, 390, 180, 60)),
+        ("launch bar", budget(11, 5, 10, 175, 35)),
+        ("opening card", budget(3, 1, 373, 150, 57)),
+        ("wheel picker", budget(9, 11, 0, 127, 44)),
+        ("work button", budget(11, 18, 0, 173, 35)),
+        ("endless row", budget(11, 0, 0, 0, 0)),
+        ("busy card", budget(6, 2, 0, 0, 0)),
+        ("confetti", budget(3, 0, 0, 0, 0)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -542,6 +574,16 @@ fn a_page_of_every_widget_rests() {
         .child(t.morph_text("One"))
         .child(t.lens_text("One"))
         .child(t.lit_card(t.leaning(t.button("One"))))
+        .child(t.before_after(div(), div(), 0.5, |_, _| {}).h(40.))
+        .child(t.hold_button("One", |_, _| {}))
+        .child(t.island(div().h(20.), div(), false, |_, _| {}))
+        .child(t.launch_bar(cards(), |_, _| {}))
+        .child(t.opening_card("One", div, div, false, |_, _| {}).h(40.))
+        .child(t.wheel_picker(&WORDS, 1, |_, _| {}))
+        .child(t.work_button(["One", "Two", "Six", "Ten"], Work::Done, |_, _| {}))
+        .child(t.endless_row(cards().map(|(_, card)| card.w(40.)), 0.))
+        .child(t.busy_card(div(), false))
+        .child(t.confetti(div(), 2))
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

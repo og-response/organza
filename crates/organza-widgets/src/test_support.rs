@@ -2,8 +2,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use organza::scene::Instance;
 use organza::text::FakeText;
 use organza::{El, Event, Icon, IconId, Key, NodeId, Point, Ui, div, icons, point, size};
 
@@ -190,7 +191,7 @@ pub(crate) fn logging<T: 'static>(log: &Log<T>) -> impl FnMut(&mut Ui, T) + 'sta
 
 /// Runs frames until every movement has ended.
 pub(crate) fn settle(ui: &mut Ui) {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     ui.advance_to(start);
     ui.prepare();
     ui.advance_to(start + Duration::from_secs(1));
@@ -199,10 +200,68 @@ pub(crate) fn settle(ui: &mut Ui) {
 }
 
 /// Runs frames at 60 a second for three seconds from `now` on, which moves on with them.
-pub(crate) fn run_on(ui: &mut Ui, now: &mut std::time::Instant) {
+pub(crate) fn run_on(ui: &mut Ui, now: &mut Instant) {
     for _ in 0..180 {
         *now += Duration::from_micros(16_667);
         ui.advance_to(*now);
         ui.prepare();
+    }
+}
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// A page that a clock of its own drives.
+pub(crate) struct Film {
+    pub ui: Ui,
+    pub now: Instant,
+}
+
+impl Film {
+    /// The clock runs before `el` is there, so each film of it is the same.
+    pub fn of(el: El) -> Film {
+        Film::with_motion(el, false)
+    }
+
+    pub fn with_motion(el: El, reduced: bool) -> Film {
+        let mut film = Film { ui: ui_with(div()), now: Instant::now() };
+        film.ui.set_reduced_motion(reduced);
+        film.go(0.);
+        let root = film.ui.root();
+        film.ui.clear_children(root);
+        film.ui.append(root, el);
+        film.go(0.);
+        film
+    }
+
+    /// Draws the frames of so many seconds, 60 in each.
+    pub fn go(&mut self, secs: f32) {
+        for _ in 0..=(secs * 60.) as usize {
+            self.ui.start_frame(self.now);
+            self.ui.prepare();
+            self.now += FRAME;
+        }
+    }
+
+    /// Draws until nothing moves, and returns how many frames that took.
+    pub fn rest(&mut self) -> usize {
+        let mut frames = 0;
+        while self.ui.wants_frame() {
+            self.go(0.);
+            frames += 1;
+            assert!(frames < 600, "it does not come to rest");
+        }
+        frames
+    }
+
+    pub fn point_at(&mut self, x: f32, y: f32) {
+        self.ui.dispatch(Event::MouseMove { pos: point(x, y) });
+    }
+
+    pub fn drawn(&self, wanted: impl Fn(&Instance) -> bool) -> Vec<Instance> {
+        let layers = (0..self.ui.layer_slots() as u32).filter(|&l| self.ui.layer_live(l));
+        let of = |l| {
+            self.ui.layer_instances(l).0.iter().filter(|i| i.rect[2] > 0. && wanted(i)).copied().collect::<Vec<_>>()
+        };
+        layers.flat_map(of).collect()
     }
 }

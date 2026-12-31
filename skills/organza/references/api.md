@@ -409,6 +409,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.
+- `.disabled(&self, id: NodeId) -> bool` Whether the node or one that holds it is turned off, so that the user cannot use it: for a widget that does something a while after a press.
 - `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
 - `.text_width(&mut self, text: &str, style: &TextStyle) -> f32` The width of `text` on one line in `style`, in logical pixels, without a node for it.
 - `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
@@ -1685,6 +1686,16 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.select(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A menu of `options` with the option `chosen` shown.
 - `.settings(&self, pages: impl IntoIterator<Item = SettingsPage>, chosen: impl Into<Value<usize>>, options: &SettingsOptions, on_change: impl FnMut(&mut Ui, usize)) -> El` A settings page: `pages` of settings in groups, the list of the pages at the left, and a search over it.
 - `.shortcut_field(&self, shortcut: impl Into<Value<Option<Key>>>, options: &ShortcutOptions, on_change: impl FnMut(&mut Ui, Option<Key>)) -> El` A field that shows a shortcut and takes another one from the keyboard.
+- `.before_after(&self, before: impl Into<El>, after: impl Into<El>, at: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two pictures of one thing on each other with a line between them, `before` on its left and `after` on its right: a photo and what was made of it, or an old page and the new one.
+- `.busy_card(&self, content: impl Into<El>, busy: impl Into<Value<bool>>) -> El` A card, as `Theme::card` is, with a light that runs round its border while it is `busy`: a model that writes an answer, or a build that goes on, where a bar would say too much.
+- `.confetti(&self, page: impl Into<El>, bursts: impl Into<Value<usize>>) -> El` `page` over which confetti flies each time that the number `bursts` grows: for the end of something long, such as the last step of a course.
+- `.endless_row(&self, items: impl IntoIterator<Item = impl Into<El>>, speed: f32) -> El` Items in a row that goes by without an end: the names of customers, the news of the day, or pictures.
+- `.hold_button(&self, label: &str, on_confirm: impl FnMut(&mut Ui, NodeId)) -> El` A button with `label` that has to be held for nine tenths of a second, for what cannot be taken back, such as Delete all.
+- `.island(&self, face: impl Into<El>, more: impl Into<El>, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A pill that shows `face`, a word or two about what goes on, and grows to show `more` at a press, Enter or Space: the song that plays and its buttons, a call, or a download.
+- `.launch_bar(&self, items: impl IntoIterator<Item = (&str, El)>, on_launch: impl FnMut(&mut Ui, usize)) -> El` A bar of icons that grow as the pointer comes near them, and push the others aside, with the name of the one under the pointer over it: for the few apps, tools or places that are used all the time.
+- `.opening_card(&self, name: &str, card: impl Fn() -> El, page: impl Fn() -> El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A card that opens to a page from where it stands, and closes to it again: a story, a photo or a product in a list, with all about it.
+- `.wheel_picker(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A drum with `options`, of which the one in front is chosen: for an hour, a size or a country, where a list would take too much of a small window.
+- `.work_button(&self, labels: [&str; 4], work: impl Into<Value<Work>>, on_press: impl FnMut(&mut Ui, NodeId)) -> El` A button in the accent colour that shows how the work goes which it starts: it closes to a circle with a turning arc while that is busy, and opens again in the colour of success with a check mark, or in that of danger with a cross.
 - `.sidebar(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` The places of an app under each other, with the `chosen` one marked.
 - `.sidebar_rail(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A narrow `Theme::sidebar` of 56 px, with the icons alone, or the first letters of a place that has none.
 - `.slider(&self, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` A slider at `value`, from 0 to 1.
@@ -1996,6 +2007,10 @@ The words of a shortcut field. Has `Default`.
 - `.empty: String` What the field says while there is no shortcut.
 - `.waiting: String` What it says while it waits for the keys.
 
+### Work
+
+How the work of a `Theme::work_button` goes. One of `Idle`, `Busy`, `Done`, `Failed`.
+
 ### SidebarItem
 
 A place in a `Theme::sidebar`.
@@ -2116,7 +2131,7 @@ Moving backgrounds for `El::bg_shader`.
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -2134,7 +2149,7 @@ An app with no window.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
 - `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
 ## organza-markdown

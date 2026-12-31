@@ -1,0 +1,25 @@
+{
+  "package": "organza-desktop",
+  "example": "motion",
+  "steps": [
+    { "wait": 2 },
+    { "picture": "start" },
+    { "move": [500, 728], "wait": 1 },
+    { "picture": "bar", "differs": "start" },
+    { "click": [500, 40], "wait": 1 },
+    { "picture": "island", "differs": "bar" },
+    { "press": "escape", "wait": 1 },
+    { "drag": [292, 303], "to": [450, 303] },
+    { "drag": [782, 293], "to": [782, 360], "wait": 1.5 },
+    { "picture": "set", "differs": "island" },
+    { "click": [313, 590], "wait": 1.5 },
+    { "picture": "opened", "differs": "set" },
+    { "click": [30, 400], "wait": 1.5 },
+    { "click": [838, 599] },
+    { "press": "enter", "wait": 1.2 },
+    { "picture": "held", "differs": "opened" },
+    { "press": "escape" },
+    { "click": [702, 598], "wait": 3 },
+    { "picture": "published", "differs": "held" }
+  ]
+}
