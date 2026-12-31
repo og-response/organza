@@ -567,3 +567,27 @@ fn a_menu_with_32_px_of_room_is_cut_to_it_and_one_with_less_lies_over_its_anchor
         assert_eq!(bounds_of(&ui, menu), expect, "window {window_h} px high");
     }
 }
+
+#[test]
+fn an_overlay_beside_its_anchor_is_at_the_right_or_at_the_left_when_it_fits_only_there() {
+    let beside = |x: f32, y: f32, h: f32| {
+        let a = Slot::default();
+        let mut ui = ui_of(page_with_anchor(x, y, &a));
+        let o = ui.open_overlay(div().w(50.).h(h), anchored(a.get().unwrap(), AnchorAlign::Beside, false));
+        ui.prepare();
+        bounds_of(&ui, o)
+    };
+    assert_eq!(beside(100., 100., 40.), Rect::new(184., 100., 50., 40.));
+    assert_eq!(beside(700., 100., 40.), Rect::new(646., 100., 50., 40.), "at the left of the anchor");
+    assert_eq!(beside(100., 580., 40.), Rect::new(184., 552., 50., 40.), "up, to be in the window");
+    assert_eq!(beside(100., 100., 900.), Rect::new(184., 8., 50., 584.), "cut to the window");
+}
+
+#[test]
+fn an_overlay_beside_an_anchor_as_wide_as_the_window_lies_over_it_in_the_window() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().w(800.).h(30.).slot(&a)));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Beside, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(742., 8., 50., 40.));
+}

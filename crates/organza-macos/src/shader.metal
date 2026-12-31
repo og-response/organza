@@ -484,6 +484,65 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
     return color * coverage;
 }
 
+// Where a box that a shader of its own fills lies. The fragment shader is an `organza::Shader`, whose input this is:
+// `Fill` in organza-shaders says what each field means. The two instances of the box are the halves of what it is told.
+struct FillOut {
+    float4 pos [[position]];
+    float2 at [[user(loc0)]];
+    float4 box [[user(loc1), flat]];
+    float4 moment [[user(loc2), flat]];
+    float4 params [[user(loc3), flat]];
+    float4 color0 [[user(loc4), flat]];
+    float4 color1 [[user(loc5), flat]];
+    float4 color2 [[user(loc6), flat]];
+    float4 color3 [[user(loc7), flat]];
+    float4 cut [[user(loc8), flat]];
+    float opacity [[user(loc9), flat]];
+};
+
+vertex FillOut vs_fill(uint vid [[vertex_id]], const device Instance* halves [[buffer(0)]],
+                       constant Uniforms& u [[buffer(1)]]) {
+    Instance i = halves[0];
+    Instance more = halves[1];
+    float2 corner = float2(float(vid & 1), float(vid >> 1));
+    float zoom = u.b.w;
+    // How much a transform scales the box.
+    float scale = more.border;
+    float2 size = i.rect.zw;
+    float4 cut = float4(-1e7, -1e7, 1e7, 1e7);
+    float2 local, p;
+    if (u.turn.z > 0.0) {
+        // The edges do not lie along the pixels, so the smoothed half of one is outside of the box.
+        float pad = any(size <= 0.0) ? 0.0 : 1.0 / (u.b.x * zoom);
+        local = corner * (size + 2.0 * pad) - pad;
+        p = device_position(i.rect.xy + local, u);
+        cut = float4(max(i.clip.xy, u.cut.xy), min(i.clip.zw, u.cut.zw));
+    } else {
+        float2 lo = (u.a.zw + i.rect.xy * zoom) * u.b.x;
+        float2 hi = (u.a.zw + (i.rect.xy + size) * zoom) * u.b.x;
+        // The clip cuts the box here, to the pixels with their centre inside it.
+        float4 clip = ceil((u.a.zwzw + i.clip * zoom) * u.b.x - 0.5);
+        float2 whole = mix(lo, hi, corner);
+        p = min(max(whole, clip.xy), max(clip.zw, clip.xy));
+        local = corner * size + (p - whole) / (u.b.x * zoom);
+    }
+    FillOut o;
+    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, depth_of(0, u), 1.0);
+    o.at = local / scale;
+    o.box = float4(size / scale, i.border, u.b.x * zoom * scale);
+    // One number holds how near the pointer is, from 0 to 255, and half the opacity.
+    float near = floor(i.data.w);
+    o.moment = float4(i.data.xyz, near / 255.0);
+    o.params = more.data;
+    o.color0 = unpack_unorm4x8_to_float(i.color);
+    o.color1 = unpack_unorm4x8_to_float(i.border_color);
+    o.color2 = unpack_unorm4x8_to_float(more.color);
+    o.color3 = unpack_unorm4x8_to_float(more.border_color);
+    o.cut = (cut - i.rect.xyxy) / scale;
+    o.opacity = (i.data.w - near) * 2.0 * u.c.z;
+    return o;
+}
+
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
 static inline float cut_coverage(VOut in, constant Uniforms& u) {

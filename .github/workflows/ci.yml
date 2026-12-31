@@ -20,8 +20,28 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  checked:
+    name: checked before
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      same: ${{ steps.files.outputs.same }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/checked.sh ci
+
   fmt:
     name: rustfmt
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +52,8 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +100,8 @@ jobs:
 
   docs:
     name: docs
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     runs-on: ubuntu-24.04
     env:
       RUSTDOCFLAGS: -D warnings
@@ -89,9 +113,28 @@ jobs:
 
   msrv:
     name: MSRV (1.90)
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.90
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --lib --locked
+
+  remember:
+    name: remember what was checked
+    needs: [fmt, test, docs, msrv]
+    if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.fmt.result == 'success' && needs.test.result == 'success' && needs.docs.result == 'success' && needs.msrv.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - id: files
+        run: sh .github/checked.sh ci
+      - run: git rev-parse 'HEAD^{tree}' > tree.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.files.outputs.name }}
+          path: tree.txt
+          retention-days: 14
+          overwrite: true

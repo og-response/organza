@@ -12,6 +12,7 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
+use crate::shader::{self, Shader};
 use crate::shadow::{Shadow, Slots, inset_instance, snap_width};
 use crate::style;
 use crate::text::{
@@ -98,8 +99,17 @@ pub const KIND_GRADIENT_GLYPH: u32 = 10;
 /// blur radius, and `color` is white at the shown opacity. It is drawn by a call of its own:
 /// see [`DrawItem::blur`].
 pub const KIND_BLUR: u32 = 11;
-/// The last kind there is.
+/// The last kind that the renderers' own shaders draw.
 pub const LAST_KIND: u32 = KIND_BLUR;
+/// The first half of a box that a shader of its own fills: `rect` is the box, `border` its corner radius, and `color`
+/// and `border_color` are the first two colours of the fill, with straight alpha. `data` holds the time in seconds,
+/// the pointer (x, y) from the corner of the box, and one number for two: its whole part is how near the pointer is,
+/// from 0 to 255, and twice the rest is the opacity. The radius and the pointer are in the pixels of the box before
+/// `border` of the second half scales it. It is drawn by a call of its own: see [`DrawItem::shader`].
+pub const KIND_SHADER: u32 = 14;
+/// The second half of a [`KIND_SHADER`], right after it: `rect` and `clip` are the same, `data` holds the numbers of
+/// the fill, `color` and `border_color` its last two colours, and `border` how much a transform scales the box.
+pub const KIND_SHADER_MORE: u32 = 15;
 
 /// For how many frames what is not used is kept, in case it is used again.
 const SPARE_FRAMES: u64 = 120;
@@ -151,6 +161,8 @@ pub(crate) enum Cmd {
     Blur { at: u32 },
     /// The draw call of the blurred picture: the instance `at`.
     Blurred { at: u32 },
+    /// The draw call of a box that `shader` fills: the instance `at`, a [`KIND_SHADER`], and the one after it.
+    Shaded { at: u32, shader: &'static Shader },
     /// A child layer. `clip` is the cut of the ancestors, in the parent layer's
     /// coordinates, and `cut` is the node's own padding box, if it clips. The
     /// root's transform moves `cut` but not `clip`. `opacity` is the product of
@@ -206,6 +218,9 @@ pub struct DrawItem {
     /// the clip, and blurs it. The second draws one [`KIND_BLUR`] with that picture. Between
     /// the two may be the shadows of the box, and nothing else.
     pub blur: Option<f32>,
+    /// The shader that fills the box of the call, whose two instances are a [`KIND_SHADER`] and a
+    /// [`KIND_SHADER_MORE`]. Both make one box: the renderer draws it once.
+    pub shader: Option<&'static Shader>,
 }
 
 impl DrawItem {
@@ -280,6 +295,7 @@ impl Ui {
         self.reveal_resized_focus();
         self.settle();
         self.step_transitions();
+        self.step_shaders();
         self.blink();
         let dirty = std::mem::take(&mut self.paint_dirty);
         for &n in &dirty {
@@ -403,7 +419,7 @@ impl Ui {
     /// and no ancestor shows opacity 0 or a scale that hides it. The node's own
     /// opacity and scale do not count, as an enter often starts from them. A
     /// node scrolled out of view is drawn.
-    fn is_drawn(&self, n: u32) -> bool {
+    pub(crate) fn is_drawn(&self, n: u32) -> bool {
         let mut at = n;
         while at != NONE {
             let node = &self.nodes[at as usize];
@@ -963,6 +979,11 @@ impl Ui {
         if let Some((at, image)) = apart.image {
             isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
         }
+        if let Some((at, shader)) = apart.shader {
+            flush(&mut enc.cmds, &mut enc.seg, at);
+            enc.cmds.push(Cmd::Shaded { at: at as u32, shader });
+            enc.seg = at as u32 + 2;
+        }
         if turns {
             flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
             enc.cmds.push(Cmd::TurnEnd);
@@ -1202,7 +1223,7 @@ impl Ui {
     }
 
     /// The box part of a node that shows `paint`, in the order its instances
-    /// must keep: outer shadows, blurred backdrop, gradient or fill, image, border, inset
+    /// must keep: outer shadows, blurred backdrop, gradient or fill, image or shader, border, inset
     /// shadows, then ring. Returns the instances that need draw calls of their own.
     fn emit_box(
         &self,
@@ -1258,7 +1279,9 @@ impl Ui {
             push_gradient(out, rect, data, clip, g, alpha);
         }
         // No state changes the image, so only the base is read.
-        let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
+        let shaded = node.paint.shader.is_some();
+        let image = node.paint.image.filter(|_| !shaded);
+        let image = image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
         let mut b = node.layout.border;
         if slots.inset > 0 {
             // An inset shadow starts where the border ends, so that edge is on a device pixel.
@@ -1267,7 +1290,7 @@ impl Ui {
         let border_visible =
             either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);
-        if uniform_border(b) && border_visible && !gradient && image.is_none() {
+        if uniform_border(b) && border_visible && !gradient && image.is_none() && !shaded {
             out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
         } else {
             if !gradient && either(|p| p.bg.is_visible()) {
@@ -1278,6 +1301,14 @@ impl Ui {
                 let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
                 out.push(image_instance(fill, size, radius, inside, alpha, clip));
                 apart.image = Some((out.len() - 1, fill.id));
+            }
+            if let Some(fill) = node.paint.shader.as_deref() {
+                // Its colours and numbers ease, and its shader does not.
+                let shown = paint.shader.as_deref().filter(|shown| shown.shader == fill.shader).unwrap_or(fill);
+                let inside = inside_border(rect, b);
+                let radius = (largest_corner(paint.radius) - widest(b)).max(0.).min(inside.w.min(inside.h) * 0.5);
+                apart.shader = Some((out.len(), fill.shader));
+                out.extend(shader::instances(shown, self.shader_moment(n), inside, radius, alpha, clip));
             }
             if border_visible {
                 push_border(out, rect, data, clip, c, b);
@@ -1590,6 +1621,7 @@ impl Ui {
                                 opacity: top,
                                 image,
                                 blur: None,
+                                shader: None,
                             },
                             apart,
                         );
@@ -1601,12 +1633,49 @@ impl Ui {
                     if let Some((clip, blur)) = self.blur_in(&layer.instances[start as usize], place) {
                         let Place { offset, zoom, turn, cut, .. } = place;
                         let len = u32::from(matches!(cmd, Cmd::Blurred { .. }));
-                        let (opacity, image, blur) = (top, None, Some(blur));
+                        let (opacity, image, blur, shader) = (top, None, Some(blur), None);
                         push_draw(
                             plan,
-                            DrawItem { layer: l, start, len, offset, zoom, turn, clip, cut, opacity, image, blur },
+                            DrawItem {
+                                layer: l,
+                                start,
+                                len,
+                                offset,
+                                zoom,
+                                turn,
+                                clip,
+                                cut,
+                                opacity,
+                                image,
+                                blur,
+                                shader,
+                            },
                             true,
                         );
+                    }
+                }
+                Cmd::Shaded { at: start, shader } => {
+                    let Place { offset, zoom, turn, clip, cut } = own.unwrap_or(at);
+                    if !clip.is_empty() {
+                        push_draw(
+                            plan,
+                            DrawItem {
+                                layer: l,
+                                start,
+                                len: 2,
+                                offset,
+                                zoom,
+                                turn,
+                                clip,
+                                cut,
+                                opacity: top,
+                                image: None,
+                                blur: None,
+                                shader: Some(shader),
+                            },
+                            true,
+                        );
+                        apart = false;
                     }
                 }
                 Cmd::TurnStart { node, origin, clip } => {
@@ -1773,7 +1842,7 @@ pub(crate) fn fade(a: f32, b: f32) -> f32 {
 
 /// Adds a draw call to the plan. A call with opacity 0 is not added. A call
 /// that goes on from the last one, with the same layer, place, cut and
-/// opacity, and no image, joins it unless it is `apart`, so a fade group that is back at 1 costs no call.
+/// opacity, and no image or shader, joins it unless it is `apart`, so a fade group that is back at 1 costs no call.
 fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem, apart: bool) {
     if item.opacity <= 0. {
         return;
@@ -1783,6 +1852,7 @@ fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem, apart: bool) {
         && item.image.is_none()
         && last.image.is_none()
         && last.blur.is_none()
+        && last.shader.is_none()
         && last.layer == item.layer
         && last.start + last.len == item.start
         && last.offset == item.offset
@@ -2108,7 +2178,7 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
     if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT | KIND_INSET_SHADOW | KIND_BLUR) {
         inst.data = inst.data.map(|r| r * s);
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW | KIND_BLUR) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW | KIND_BLUR | KIND_SHADER_MORE) {
         inst.border *= s;
     }
 }
@@ -2279,11 +2349,13 @@ struct Apart {
     blur: Option<usize>,
     /// The index of the image, and its id.
     image: Option<(usize, ImageId)>,
+    /// The index of the first of the two instances of a shader, and the shader.
+    shader: Option<(usize, &'static Shader)>,
 }
 
 impl Apart {
     fn any(&self) -> bool {
-        self.blur.is_some() || self.image.is_some()
+        self.blur.is_some() || self.image.is_some() || self.shader.is_some()
     }
 }
 

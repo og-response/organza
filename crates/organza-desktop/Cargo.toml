@@ -27,4 +27,5 @@ organza-macos.workspace = true
 organza-web.workspace = true
 
 [dev-dependencies]
+organza-shaders.workspace = true
 organza-widgets.workspace = true

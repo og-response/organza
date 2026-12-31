@@ -15,12 +15,24 @@ const ABOVE: f32 = 0.15;
 /// The most commands in view.
 const MOST: f32 = 10.;
 
+/// Puts the enabled items among `items`, and those of the menus that they open, into `out` with their titles.
+fn commands(ui: &Ui, items: Vec<MenuItem>, before: &str, out: &mut Vec<(String, MenuItem)>) {
+    for item in items.into_iter().filter(|item| !item.is_separator() && item.is_enabled(ui)) {
+        let title = format!("{before}{}", item.title());
+        match item.menu() {
+            Some(menu) => commands(ui, menu.items.clone(), &format!("{title}: "), out),
+            None => out.push((title, item)),
+        }
+    }
+}
+
 impl Theme {
     /// Opens the command palette: a field over a list of the items of `menu`,
     /// which finds those with every word that was typed. An item shows its
     /// shortcut at the right. Down, Up, Page Down and Page Up go through the
     /// list, and Enter or a press closes the palette, gives the focus back and
-    /// runs the item. What `MenuItem::enabled_when` says no to is left out.
+    /// runs the item. What `MenuItem::enabled_when` says no to is left out. The
+    /// items of a submenu are there with its title before theirs, as "Sort by: Name".
     /// Escape and a press outside close it. `hint` stands in the empty field.
     /// Returns the palette, which `Ui::close_overlay` closes from code.
     ///
@@ -36,12 +48,14 @@ impl Theme {
     /// ```
     pub fn open_palette(&self, ui: &mut Ui, menu: Menu, hint: &str) -> NodeId {
         let title = menu.title;
-        let items: Rc<[MenuItem]> =
-            menu.items.into_iter().filter(|item| !item.is_separator() && item.is_enabled(ui)).collect();
+        let mut found = Vec::new();
+        commands(ui, menu.items, "", &mut found);
+        let (titles, items): (Vec<String>, Vec<MenuItem>) = found.into_iter().unzip();
         let names = items
             .iter()
-            .map(|item| {
-                let mut name = Name::new(item.title());
+            .zip(titles)
+            .map(|(item, title)| {
+                let mut name = Name::new(&title);
                 name.key = item.key().map(|key| key.label()).unwrap_or_default();
                 name.danger = item.is_danger();
                 name
@@ -190,6 +204,25 @@ mod tests {
         key(&mut ui, "escape");
         assert!(rows(&ui).is_empty());
         assert_eq!(log.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_items_of_a_submenu_are_there_with_its_title_before_theirs() {
+        let log = Log::default();
+        let item = |name: &'static str| {
+            let log = log.clone();
+            MenuItem::new(name, move |_| log.borrow_mut().push(name))
+        };
+        let export = Menu::new("Export").item(item("PDF")).submenu(Menu::new("Picture").item(item("PNG")));
+        let sort = MenuItem::submenu(Menu::new("Sort").item(item("Name"))).enabled_when(|_| false);
+        let mut ui = ui_with(div());
+        Theme::light().open_palette(&mut ui, Menu::default().item(item("Save")).submenu(export).item(sort), "");
+        ui.prepare();
+        assert_eq!(rows(&ui), ["Save", "Export: PDF", "Export: Picture: PNG"]);
+        ui.edit(organza::EditCommand::Insert("export png".into()));
+        ui.prepare();
+        key(&mut ui, "enter");
+        assert_eq!(log.borrow().as_slice(), ["PNG"]);
     }
 
     #[test]

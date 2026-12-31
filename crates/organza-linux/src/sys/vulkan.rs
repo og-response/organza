@@ -40,6 +40,13 @@ pub struct Failed {
     pub answer: Answer,
 }
 
+impl Failed {
+    /// Whether the GPU or its memory is the reason, and not what it was given.
+    pub fn is_of_the_gpu(&self) -> bool {
+        matches!(self.answer.0, -4..=-1)
+    }
+}
+
 impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let known = match self.answer.0 {

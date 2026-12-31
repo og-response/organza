@@ -25,7 +25,11 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Frosted glass: `El::backdrop_blur` blurs what the page draws behind an element, in its box and its rounded corners, on every
   system and in a browser. A page without one costs what it did.
 - `El::text_gradient`: a text or an icon in the colours of a linear gradient.
-- `Paint` has two more fields for these, `backdrop_blur` and `text_gradient`, and `DrawItem` has `blur`: code that writes one
+- Moving backgrounds that the GPU draws: `El::bg_shader` with a `ShaderFill`, on every system and in a browser. The new crate
+  `organza-shaders` has twelve: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+  `lagoon` and `mosaic`. Colours, scale, speed and more can be set, most answer to the pointer, and none asks for a frame while
+  nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
+- `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one
   out field by field names them.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
@@ -41,6 +45,14 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
   and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
   palette are nodes only while they are in view.
+- Menus in menus and check marks, in the menu bar of macOS and in every menu of `Theme`: `Menu::submenu`,
+  `MenuItem::submenu` and `MenuItem::checked_when`. `Theme::open_palette` lists the items of a submenu with its title before
+  theirs. New for that: `AnchorAlign::Beside`, `MenuItem::menu`, `MenuItem::is_checked` and `organza::menu::item_at`.
+- Several selected rows in a table and a tree, with Command, Shift and Command-A: `Table::on_select_rows`,
+  `selected_rows` and `select_rows`, and `Tree::on_select_items`, `selected_items` and `select_items`.
+- Rows that the user drags to another place, or moves with Option and Up or Down: `Table::on_move`, and `Tree::on_move` with
+  `TreePlace` and `TreeItem::folder`.
+- Icons in rows: `Table::icon` and `TreeItem::icon`.
 - A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
   and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
   `El::rounded_corners`.

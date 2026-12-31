@@ -587,6 +587,8 @@ messages! {
         unsafe_call set_target(target: Option<&Object>) = "setTarget:";
         call tag() -> isize = "tag";
         call set_tag(tag: isize) = "setTag:";
+        /// Whether the item has a check mark: 1 with it, and 0 without.
+        call set_state(state: isize) = "setState:";
         call key_equivalent() -> Retained<NSString> = "keyEquivalent";
         call modifiers() -> NSEventModifierFlags = "keyEquivalentModifierMask";
         call set_modifiers(flags: NSEventModifierFlags) = "setKeyEquivalentModifierMask:";

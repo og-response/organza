@@ -112,7 +112,9 @@ fn menus() -> Vec<Menu> {
             command: true,
             ..Default::default()
         }));
-    vec![keys, Menu::new("Tools").item(MenuItem::new("Run", |_: &mut Ui| {}))]
+    let more = Menu::new("More").item(MenuItem::new("Deep", |_: &mut Ui| {}));
+    let tools = Menu::new("Tools").item(MenuItem::new("Run", |_: &mut Ui| {})).submenu(more);
+    vec![keys, tools.item(MenuItem::new("Last", |_: &mut Ui| {}))]
 }
 
 /// Checks the bar's order, titles, separators, tags and key equivalents.
@@ -146,6 +148,11 @@ fn check_structure(bar: &NSMenu) {
 
     let tools = bar.item_at(3).and_then(|item| item.submenu()).expect("the Tools menu");
     check(tools.item_at(0).is_some_and(|item| item.tag() == after + 4), "tags continue into the next menu");
+    let more = tools.item_at(1).expect("More");
+    check(title_of(&more) == "More", "an item that opens a menu has the title of that");
+    let deep = more.submenu().and_then(|more| more.item_at(0)).expect("Deep");
+    check(title_of(&deep) == "Deep" && deep.tag() == after + 6, "the items of a submenu follow the one that opens it");
+    check(tools.item_at(2).is_some_and(|item| item.tag() == after + 7), "tags go on after a submenu");
 }
 
 /// Sends each key press to the bar as AppKit does, and checks that the item with its tag runs.
