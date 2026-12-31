@@ -6,7 +6,7 @@
 //! needs on every system, where its [`calls`] land and the [`partial`] redraw of a
 //! frame, and for a software adapter its [`damage`] and its [`batch`]es. The setting of
 //! [`text`] is here too, but for what each system does for it, and how a picture is
-//! decoded for a box by [`covering`].
+//! decoded for a box by [`covering`] and written to a file by [`png`].
 //! No window, no GPU, no `unsafe` and no other crate, so all of it is tested headless.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -25,6 +25,7 @@ mod keys;
 pub mod layers;
 pub mod partial;
 pub mod parts;
+pub mod png;
 pub mod queue;
 pub mod ranges;
 pub mod scroll;

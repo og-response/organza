@@ -49,3 +49,7 @@ harness = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+# On another system the crate is empty, and so would its pages be.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]

@@ -9,6 +9,8 @@ All notable changes to Organza are listed here. The format follows
 The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
+- `Headless::save` writes the page to a PNG on Windows and Linux too. The starter project of the skill uses it, and did not
+  build there without it. New for a platform crate: `organza_shell::png`.
 - An app can keep its window open and ask the user about what is not saved: `App::may_close`, before the close button, Quit
   or `Ui::close_window` closes it. For a platform crate: `Shell::may_close`.
 - Files can be dragged out of the window to other applications on macOS, Windows, X11 and Wayland: `El::on_drag_out` and

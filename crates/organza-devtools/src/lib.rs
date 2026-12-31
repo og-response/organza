@@ -37,8 +37,6 @@ mod live;
 pub mod mcp;
 #[cfg(all(debug_assertions, any(windows, target_os = "linux", target_os = "macos")))]
 mod page;
-#[cfg(all(debug_assertions, any(windows, target_os = "linux", target_os = "macos")))]
-mod png;
 mod wire;
 
 /// Opens the window and runs the application until it closes, as `organza_desktop::run` does. In a debug build on

@@ -12,11 +12,11 @@ use organza::{
     AccessNode, AccessValue, App, EditCommand, Event, FileDialog, FileDialogId, FileDialogKind, Image, KEY_NAMES, Key,
     KeyModifiers, Menu, Motion, NodeId, Point, PointerButton, Rect, Role, Ui, point,
 };
-use organza_shell::{KeyName, KeyPress, Modifiers, edit_by_key};
+use organza_shell::{KeyName, KeyPress, Modifiers, edit_by_key, png};
 
+use crate::base64;
 use crate::json::{Json, object};
 use crate::page::{self, Names};
-use crate::{base64, png};
 
 /// How long an answer waits for a page that keeps moving, such as one with a spinner.
 const REST: Duration = Duration::from_millis(600);
