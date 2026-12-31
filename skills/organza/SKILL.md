@@ -144,6 +144,10 @@ of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, sh
 For an app that one talks to: `voice_bead(names, &voice, &level)` is a ball that moves with a voice, and `prompt_box("Ask", on_send)` and
 `thinking_steps("Thinking")` are handles with an `.el()`. `set_busy` the box while the answer comes, and `push` each step and `finish` them.
 
+To plan on, with all carried by the pointer or the keys: `node_graph(nodes, layout, &GraphOptions::default(), on_change)` has nodes
+with links, and `day_plan(first, days, tasks, spans, &CalendarOptions::default(), on_change)` is a plan by days. Each gives the new
+places to the app, which stores them, and needs a size.
+
 `picture_grid(pictures, &PictureOptions { wall: true, ..Default::default() })` is a wall of photos that open large, and without `wall` they
 are squares. `notice_pile(on_press)` is a handle with an `.el()` to `push` a `Notice` on, for news that stay until the user takes them away.
 

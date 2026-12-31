@@ -97,7 +97,7 @@ case of its own, a file in `.github/live/cases`:
 | `top` | Fails when the window with this title is not before the others of the program. Not on Linux |
 | `wait` | Seconds to wait. The steps above take it too, and wait half a second without it |
 | `tool` with `args` | With `"agent": true` beside `steps`, for an example that calls `organza_devtools::run`: a tool of `organza-mcp`. The step fails when the answer does not hold what `says` has. A place can then be the label of an element |
-| `sees` | With `"tells": true` beside `steps`, for an example that answers a line on its standard input with what the page shows, as `tables` does. The labels of the items: `order` from the top, all that are `selected` or `checked`, and what is `gone`. A place can then be a label, or a label and how far from its middle: `["Air", 0, 12]` |
+| `sees` | With `"tells": true` beside `steps`, for an example that answers a line on its standard input with what the page shows, as `tables` does. The labels of the items: `order` from the top, all that are `selected` or `checked`, what is `gone`, and the `values` of some, such as `{ "Air": "Text(\"5:12\")" }`. A place can then be a label, or a label and how far from its middle: `["Air", 0, 12]` |
 | `bar` | The titles on the way to an item of the menu bar of macOS, which it clicks. With `marked` it leaves the menus open, and fails when the item has a check mark and should not, or the other way round |
 
 `"on": "darwin"` or `"win32"` keeps a step to one system.

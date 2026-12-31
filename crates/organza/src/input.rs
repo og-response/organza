@@ -467,6 +467,14 @@ impl Ui {
         self.request_frame();
     }
 
+    /// Has the press that is down now click nothing when it ends: for a handler of [`crate::El::on_drag`] that has taken
+    /// what was pressed away, and with it what in it would be clicked at the release. The drag goes on.
+    pub fn cancel_click(&mut self) {
+        self.set_active_node(NONE);
+        self.pressed = NONE;
+        self.pressed_link = None;
+    }
+
     /// A press of `button` at `pos`. The overlays see it first. Then the primary
     /// button does what it does by itself, and last the `on_any_press` and the
     /// `on_press` handlers run, so what they change, such as the focus, stays.

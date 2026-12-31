@@ -133,4 +133,5 @@ button to hold, nor the [widgets for every day](GUIDE.md#widgets-for-every-day):
 days, a slider with two knobs, a place for files with a row for each, a timeline, a grid of activity, a grid of pictures or a
 wall of photos with a viewer, a tour of the app and a switch from light to dark. Nor is a [pile of
 notifications](GUIDE.md#a-pile-of-notifications), nor are the three [for an assistant](GUIDE.md#an-assistant): a ball that
-moves with a voice, a box to ask in and the steps of its thoughts.
+moves with a voice, a box to ask in and the steps of its thoughts, or the two [to plan on](GUIDE.md#nodes-with-links-and-a-plan-by-days):
+nodes with links and a plan by days.
