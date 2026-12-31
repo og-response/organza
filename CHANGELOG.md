@@ -45,6 +45,14 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
   and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
   palette are nodes only while they are in view.
+- Menus in menus and check marks, in the menu bar of macOS and in every menu of `Theme`: `Menu::submenu`,
+  `MenuItem::submenu` and `MenuItem::checked_when`. `Theme::open_palette` lists the items of a submenu with its title before
+  theirs. New for that: `AnchorAlign::Beside`, `MenuItem::menu`, `MenuItem::is_checked` and `organza::menu::item_at`.
+- Several selected rows in a table and a tree, with Command, Shift and Command-A: `Table::on_select_rows`,
+  `selected_rows` and `select_rows`, and `Tree::on_select_items`, `selected_items` and `select_items`.
+- Rows that the user drags to another place, or moves with Option and Up or Down: `Table::on_move`, and `Tree::on_move` with
+  `TreePlace` and `TreeItem::folder`.
+- Icons in rows: `Table::icon` and `TreeItem::icon`.
 - A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
   and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
   `El::rounded_corners`.
@@ -79,6 +87,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Six large widgets: `Theme::chart` with `Series` and `Theme::pie_chart`, `Theme::diff` with `DiffOptions`, `Theme::carousel`,
   `Theme::settings` with `SettingsPage` and `Setting`, `Theme::chat` with `ChatMessage`, and `Theme::dock` with `DockPanel` and
   a `DockLayout` that the app saves as a text.
+- A table, a tree and a code editor that the app keeps are as the user left them when they come back to the page, and those that
+  take turns in one place each keep their own rows, code and selection.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
 - `El::letter_effect` draws a text letter by letter, each moved, scaled, faded, blurred, in other colours or as another letter, as a
   closure says with a `Letter`. `Canvas::outline` draws a line around a rectangle with round corners, and `Canvas::glow` a soft light.
@@ -248,6 +258,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   with all that belongs to them, moved between disks and put in the Trash or the Recycle Bin, and nothing is ever
   written over. `Moved` says whether the original is gone, and `clear_unfinished` removes the copies of a program that
   was killed.
+- `copy` and `relocate` in `organza-files` copy the small files of a folder several at a time on Windows and Linux, unless
+  a disk has a head to move. On Windows `relocate` also waits for them side by side.
 - `delete` in `organza-files`: a file or a folder removed for good, with all that is in it. It says what is gone and what
   could not be removed, goes on with the rest, and stops when it is told to. It follows no link, also not one that
   another program puts in the place of a folder while it runs, so nothing outside of the folder is removed.

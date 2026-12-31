@@ -762,3 +762,59 @@ fn a_view_without_handlers_stays_as_long_as_it_is_in_the_page() {
     drop(ui);
     assert!(other.upgrade().is_none());
 }
+
+#[test]
+fn it_is_known_which_view_is_drawing() {
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let (inner, outer) = (told.clone(), told.clone());
+    let inner = View::new((), move |_: &(), _: &View<()>| {
+        inner.borrow_mut().push(crate::draw_run());
+        div()
+    });
+    let view = View::new(0, move |&n: &i32, _: &View<i32>| {
+        assert!(n < 2, "it draws no more");
+        // A view may draw another by hand too.
+        let within = View::new((), |_: &(), _: &View<()>| div());
+        outer.borrow_mut().push(crate::draw_run());
+        let _ = Ui::new(Box::new(FakeText::default()), size(9., 9.), 1., within.el());
+        outer.borrow_mut().push(crate::draw_run());
+        div().child(inner.el())
+    });
+    assert!(crate::draw_run().is_none());
+    let mut ui = ui(view.el());
+    view.update(&mut ui, |n| *n += 1);
+    ui.prepare();
+    assert!(crate::draw_run().is_none());
+    let runs: Vec<_> = told.borrow().iter().map(|run| run.clone().expect("a view draws")).collect();
+    // Two of the outer view, the one of the inner view, and two of the outer view again.
+    assert_eq!(runs.len(), 5);
+    let is_after = |later: usize, before: usize| runs[later].is_after(&runs[before]);
+    assert!(is_after(3, 0) && is_after(4, 1), "a later run");
+    assert!(!is_after(0, 3) && !is_after(0, 0) && !is_after(1, 0) && !is_after(4, 3), "none or the same one");
+    assert!(!is_after(2, 0) && !is_after(3, 2), "another view");
+    view.update(&mut ui, |n| *n += 1);
+    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ui.prepare();
+    }));
+    assert!(drawn.is_err() && crate::draw_run().is_none(), "also after a panic");
+}
+
+#[test]
+fn a_run_of_a_view_that_is_gone_is_before_no_other() {
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let draw_twice = || {
+        let runs = told.clone();
+        let view = View::new((), move |_: &(), _: &View<()>| {
+            runs.borrow_mut().extend(crate::draw_run());
+            div()
+        });
+        let mut ui = ui(view.el());
+        view.update(&mut ui, |_| ());
+        ui.prepare();
+    };
+    // A new view may well be where one was before.
+    (0..50).for_each(|_| draw_twice());
+    let runs = told.borrow();
+    assert_eq!(runs.len(), 100);
+    assert!(runs.iter().all(|run| !runs.iter().any(|before| run.is_after(before))));
+}

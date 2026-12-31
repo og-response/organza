@@ -562,6 +562,7 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
                 AnchorAlign::Start => x0,
                 AnchorAlign::Center => (x0 + x1) / 2. - w / 2.,
                 AnchorAlign::End => x1 - w,
+                AnchorAlign::Beside => unreachable!("it has a test of its own"),
             };
             assert!((b.x - across.min(win_w - EDGE - w).max(EDGE)).abs() <= e, "{here}: across");
         }

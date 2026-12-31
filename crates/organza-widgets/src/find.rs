@@ -4,10 +4,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use organza::{Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
+use organza::{
+    Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, PressEvent, Role, Slot, Ui, canvas, div, point, text,
+};
 
 use crate::Theme;
-use crate::rows::{self, Listed, Rows};
+use crate::rows::{self, Listed, Listing, Rows};
 use crate::toggle::check_mark;
 
 /// The height of a row.
@@ -127,11 +129,8 @@ impl Listed for Found {
         }
     }
 
-    fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, _: u32) {
-        let hit = self.hits.borrow().get(index).copied();
-        if let Some(hit) = hit {
-            (self.take)(ui, hit);
-        }
+    fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, _: PressEvent) {
+        self.take_row(ui, index);
     }
 }
 
@@ -157,7 +156,7 @@ impl Found {
     ) -> Rc<Found> {
         let at = marked.as_ref().and_then(|marked| marked.first()).map_or(0, |&at| at);
         let hits: Vec<usize> = (0..names.len()).collect();
-        let rows = Rows::new(theme, ROW, INSET, hits.len(), (!hits.is_empty()).then_some(at));
+        let rows = Rows::new(theme, ROW, INSET, Listing::new(hits.len(), (!hits.is_empty()).then_some(at)));
         Rc::new(Found {
             theme: theme.clone(),
             hits: RefCell::new(hits),
@@ -173,7 +172,7 @@ impl Found {
     pub fn el(self: &Rc<Self>) -> El {
         let said = text("").slot(&self.said).role(Role::Status).access_label("").absolute().size(1.).opacity(0.);
         let list = self.clone();
-        let view = rows::view(&**self, move |ui| rows::update(&list, ui));
+        let view = rows::view(&**self, move || list.clone());
         self.theme.thumbed(&self.rows.view, view).relative().child(said)
     }
 
@@ -256,7 +255,7 @@ impl Found {
         let at = self.rows.at();
         match key.name.as_str() {
             "enter" => match at {
-                Some(at) => self.press(ui, at, 1),
+                Some(at) => self.take_row(ui, at),
                 None => return false,
             },
             "down" | "up" | "pagedown" | "pageup" => {
@@ -273,6 +272,13 @@ impl Found {
             _ => return false,
         }
         true
+    }
+
+    fn take_row(&self, ui: &mut Ui, row: usize) {
+        let hit = self.hits.borrow().get(row).copied();
+        if let Some(hit) = hit {
+            (self.take)(ui, hit);
+        }
     }
 
     fn say(&self, ui: &mut Ui) {

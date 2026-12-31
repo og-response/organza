@@ -231,7 +231,8 @@ Good to know:
 - Style the element that `draw` returns. `View::el` takes only a `slot` and a `key`.
 - A view belongs to the page of one window. For two windows make two views that share their data in an `Rc`.
 - Make a handle such as `theme.toasts()` once, outside of `draw`, and clone it in. A `theme.table` or `theme.tree` may be made
-  in `draw`: it keeps the selection, the widths and its place, and shows the new rows.
+  in `draw`: it keeps the selection, the widths and its place, and shows the new rows. Make one that the app keeps, such as
+  one for each tab, outside of `draw`: then each has its own.
 - For 100,000 rows use a [list](#lists), a table or a tree. `draw` describes everything that it returns.
 
 A widget of your own that remembers something, such as whether it is open, keeps it in a `Local`. The state of the page need
@@ -1398,6 +1399,27 @@ disabled item's shortcut does nothing, and the key goes on to the page. A key
 name that Organza does not have (`organza::KEY_NAMES`, or one character) gives the item
 no shortcut.
 
+`checked_when` puts a check mark before an item that is on, and is asked at the same times. `Menu::submenu` puts a menu
+into a menu, as an item with its title. Both are in the menu bar and in the menus of `Theme`, and the command palette
+lists the items of a submenu as "Sort by: Name". `MenuItem::submenu` makes such an item for `enabled_when`, and while it is
+off the shortcuts in it are off too.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{Menu, MenuItem, Ui};
+
+fn view_menu(hidden: Rc<Cell<bool>>) -> Menu {
+    let shows = hidden.clone();
+    let turn = MenuItem::new("Show hidden files", move |_: &mut Ui| hidden.set(!hidden.get()));
+    let sort = Menu::new("Sort by")
+        .item(MenuItem::new("Name", |_: &mut Ui| println!("by name")))
+        .item(MenuItem::new("Size", |_: &mut Ui| println!("by size")));
+    Menu::new("View").item(turn.checked_when(move |_| shows.get())).submenu(sort)
+}
+```
+
 A key press is given in this order: the focused text input, which types it or
 edits with it, then the page (`Ui::key`), then `App::key`, then the enabled menu
 item whose shortcut it is. While a text input has focus, a key without Command or
@@ -1778,7 +1800,11 @@ fn note(theme: Theme, title: &'static str) -> El {
 A click, Enter, Space or the item's own key closes the menu, gives the focus back and
 runs the item. The arrows, Home, End and the first letter move the highlight, and the
 pointer moves the same one. `Key::label` is the text of a key in it: `⇧⌘N` on macOS and
-`Ctrl+Shift+N` elsewhere. A menu has no submenus and no check marks yet.
+`Ctrl+Shift+N` elsewhere.
+
+A [submenu](#menus) opens beside its item when the pointer rests there, and by a click, Enter or Right. Left and
+Escape close that one alone. It goes to the left where the window has no room at the right. When an item of the menu
+can have a check mark, all titles make room for one.
 
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
@@ -2337,7 +2363,10 @@ Windows and Linux:
 `text` and `set_text` read and replace the code, `selection`, `select` and `insert` work at a `CodePlace`, which is a line and a
 byte in it, both from 0, and `undo` and `redo` are for buttons. `text` puts the whole code together, so do not call it at each
 letter of long code. In a `View`, draw the editor with the same code again and what the user typed stays. Give it other
-code, and that takes its place.
+code, and that takes its place. To go back to the code that it began with, call `set_text`.
+
+An editor that the app keeps may leave the page and come back, as one of several tabs does. Its code, the caret, the steps to
+undo and how far it is scrolled stay. Editors that take turns in one place each have their own.
 
 `CodeOptions` turns the numbers off, makes the code `read_only`, and sets the font, the size, the colours and whether
 Tab types a tab. `Theme::code_colors` are the colours for the theme, `highlight` colours a code that is not edited, and
@@ -2457,7 +2486,50 @@ fn project(theme: &Theme) -> El {
 }
 ```
 
-`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data.
+With `on_select_rows` the user selects several rows of a table, and with `on_select_items` several items of a tree: a
+press with Command, or Control on Windows and Linux, adds one or takes it out, Shift selects up to one, also with the
+arrow keys, and Command-A selects all. `selected_rows` and `selected_items` give them, and `select_rows` and
+`select_items` set them. A table knows its rows by their number, so a press on a title leaves none selected,
+unless your function for `on_sort` selects the rows of the same things again with `select_rows`, as `examples/tables.rs` in
+`organza-desktop` does. A `refresh` keeps the numbers: do the same after one that shows another order.
+
+`Table::icon(column, icon)` puts an icon before the words of a column, given by the row, and `TreeItem::icon` one
+before the label of an item.
+
+`on_move` lets the user drag the selected rows to another place. A line shows where they go, and the rows scroll when the
+pointer is near their edge. Option (Alt) with Up and Down does the same by the keyboard, and Escape ends a drag. Your
+function moves them in your own data. In a tree they also go into an item, which has a frame then: into each that has items
+under it, and into a `TreeItem::folder`. The function gets a `TreePlace`, and gives the tree its new items with `set_items`.
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use organza::{El, IconId};
+use organza_widgets::{Column, Theme};
+
+fn songs(theme: &Theme, names: Vec<String>, note: IconId) -> El {
+    let count = names.len();
+    let names = Rc::new(RefCell::new(names));
+    let moved = names.clone();
+    let table = theme
+        .table([Column::new("Song", 240.)], count, move |row, _| names.borrow()[row].clone())
+        .icon(0, move |_| Some(note))
+        .on_select_rows(|_, rows| println!("{} selected", rows.len()))
+        .on_move(move |_, rows, before| {
+            let mut names = moved.borrow_mut();
+            let at = before - rows.iter().filter(|&&row| row < before).count();
+            let taken: Vec<String> = rows.iter().rev().map(|&row| names.remove(row)).collect();
+            names.splice(at..at, taken.into_iter().rev());
+        });
+    table.el().h(300.)
+}
+```
+
+A finger scrolls the rows and drags none of them.
+
+`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data. One that the app
+keeps may leave the page and come back: it is sorted, scrolled and open as the user left it, with the same rows selected.
 The rows scroll by themselves, so give the element a height, or `flex_1` in a column that has one.
 
 ### Charts
@@ -3200,6 +3272,10 @@ fn back_up(folder: &std::path::Path) -> std::io::Result<()> {
     })
 }
 ```
+
+On Windows and Linux the small files of a folder are copied several at a time where both disks are
+quick anywhere, as an SSD and the network are. The system writes a copy to the disk a little later,
+and `copy` does not wait for that.
 
 A copy has a hidden name until it is whole. A program that is killed leaves it there, and
 `clear_unfinished` removes it the next time.
