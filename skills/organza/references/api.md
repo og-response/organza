@@ -1726,6 +1726,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.week_schedule(&self, first: impl Into<Value<Date>>, events: impl Into<Value<Vec<ScheduleEvent>>>, options: &ScheduleOptions, on_act: impl FnMut(&mut Ui, ScheduleAct)) -> El` The days from `first` on side by side with their hours, and the events that are on them, for a calendar, a plan of shifts or a timetable.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
 - `.thumbed(&self, view: &Slot, viewport: El) -> El` Puts the thumb of a scroll area at the right of `viewport`, a box that scrolls down and whose `Slot` is `view`.
+- `.search_field(&self, words: impl Into<Value<String>>, options: &SearchOptions, on_change: impl FnMut(&mut Ui, String)) -> El` A field to search with: a `Theme::text_field` with a glass at its left and a cross at its right that empties it.
 - `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
 - `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
@@ -1748,6 +1749,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.split_row(&self, first: El, second: El, width: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts side by side with a line between them: `first` is `width` logical pixels wide and `second` takes what is left.
 - `.split_column(&self, first: El, second: El, height: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts one above the other with a line between them: `first` is `height` logical pixels high and `second` takes what is left.
 - `.stepper(&self, steps: &[&str], at: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` The titles of `steps` in a row, each with its number and a line to the next one.
+- `.tab_strip<T: Into<StripTab>>(&self, tabs: impl IntoIterator<Item = T>, chosen: impl Into<Value<usize>>, options: &StripOptions, on_act: impl FnMut(&mut Ui, TabAct)) -> El` The tabs of what is open, such as the documents of an editor or the folders of a file manager.
 - `.table(&self, columns: impl IntoIterator<Item = Column>, count: usize, cell: impl Fn(usize, usize) -> String) -> Table` A table of `count` rows.
 - `.tabs(&self, pages: impl IntoIterator<Item = (&str, El)>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Tabs: a row of titles with the page of the `chosen` one under it.
 - `.text_field(&self, initial: &str) -> El` A single-line text field with `initial` text, 200 px wide unless the app sets a width.
@@ -1764,10 +1766,12 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.toggle_button(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button with `label` that stays pressed: tinted with the accent colour while it is `on`, and as `Theme::button` while it is not.
 - `.icon_toggle(&self, picture: IconId, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A square button with an icon that stays pressed, as `Theme::toggle_button` does.
 - `.toggle_group(&self, options: &[&str], on: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` Short `options` side by side, of which any can be `on`, such as Bold, Italic and Underline, or the days of an alarm.
+- `.tool_row<T: Into<Tool>>(&self, tools: impl IntoIterator<Item = T>, more: &str) -> El` Tools side by side, for a `Theme::toolbar` or a `Theme::window_bar`, that never run out of it: those that have no room are in a menu behind three dots, which `more` names for a screen reader.
 - `.tooltip(&self, el: El, text: &str) -> El` Shows `text` in a small box when the pointer rests on `el`, or while `el` or a widget in it has the focus from the keyboard.
 - `.open_tour(&self, ui: &mut Ui, steps: impl IntoIterator<Item = TourStep>, options: &TourOptions, on_end: impl FnOnce(&mut Ui, bool)) -> Option<NodeId>` Opens a tour of the page over it, and returns that overlay.
 - `.tree(&self, items: impl IntoIterator<Item = TreeItem>) -> Tree` A tree of `items`.
 - `.dark_switch(&self, name: &str, is_dark: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button that switches the page between light and dark: a sun while it is light and a moon while it is dark.
+- `.window_bar(&self, content: impl Into<El>, options: &WindowBarOptions) -> El` The bar at the top of a window without `decorations`, with `content` in it: tabs, a search, buttons, or the name of the app.
 
 ### Value
 
@@ -2385,6 +2389,15 @@ The hours and the words of a `Theme::week_schedule`. Has `Default`.
 - `.lifted: String` What a screen reader says before the time of an event that is lifted: "Lifted".
 - `.help: String` How to move an event, for screen readers: "Press Space to lift it, the arrow keys to move it" and so on.
 
+### SearchOptions
+
+The words of a `Theme::search_field`. Has `Default`.
+
+- `.placeholder: String` What it says while it is empty, which is its name for a screen reader too: "Search".
+- `.clear: String` What a screen reader calls the cross: "Clear".
+- `.key: Option<Key>` The key that brings the user here.
+- `.field: Slot` The slot that gets the text input.
+
 ### Setting
 
 A setting on a `SettingsPage`: a title with the control that changes it.
@@ -2428,6 +2441,35 @@ A place in a `Theme::sidebar`.
 - `.icon(icon: IconId) -> SidebarItem` The icon before the title.
 - `.badge(words: impl Into<String>) -> SidebarItem` A word or a count at the right, such as "12".
 - `.section(title: impl Into<String>) -> SidebarItem` Starts a new part of the sidebar with this place, with `title` over it.
+
+### StripOptions
+
+The words of a `Theme::tab_strip`. Has `Default`.
+
+- `.add: Option<String>` What a screen reader calls the button that asks for a new tab: "New tab".
+- `.close: String` What a screen reader calls the cross: "Close".
+- `.changed: String` What a screen reader says of a tab with changes: "Not saved".
+
+### StripTab
+
+A tab of a `Theme::tab_strip`.
+
+- `StripTab::new(name: impl Into<String>) -> StripTab` A tab with `name` on it, which is cut when it is long.
+- `.icon(icon: IconId) -> StripTab` Puts a picture before the name.
+- `.hint(hint: impl Into<String>) -> StripTab` Shows more in a tooltip, such as the whole path of a file.
+- `.changed(changed: bool) -> StripTab` Shows whether it has changes that are not saved: a dot in the place of the cross, until the pointer comes.
+- `.pinned(pinned: bool) -> StripTab` Keeps it open: it has no cross, and it moves only among the other pinned ones.
+
+### TabAct
+
+What the user did on a `Theme::tab_strip`.
+
+- `TabAct::Open(usize)` Chose the tab.
+- `TabAct::Close(usize)` Asked to close the tab.
+- `TabAct::Move { from: usize, to: usize }` Moved the tab to the place `to` that it has afterwards.
+- `TabAct::Add` Asked for a new tab.
+- `TabAct::Menu(usize, Point)` Pressed the right button on the tab at this point of the window, for `Theme::open_menu`.
+- `.apply<T>(&self, tabs: &mut Vec<T>, chosen: &mut usize)` Does it to the app's own list of what is open, and to the place of the chosen one in that.
 
 ### Column
 
@@ -2544,6 +2586,13 @@ Shows short messages in the bottom right corner, such as "Saved".
 - `.add(&self, ui: &mut Ui, toast: Toast)` Shows `toast`, which may have a sign, a title with words under it and a button.
 - `.task(&self, ui: &mut Ui, title: &str) -> ToastTask` Shows a message with a spinner for something that goes on, such as an upload.
 
+### Tool
+
+A tool of a `Theme::tool_row`: an item of a menu, which stands in the row as a button while there is room.
+
+- `Tool::new(item: MenuItem) -> Tool` A tool that does what `item` does, with its title as the words on the button.
+- `.icon(icon: IconId) -> Tool` Shows a picture in place of the title, which is then in a tooltip with the key of the item.
+
 ### TourOptions
 
 The words on the buttons of a `Theme::open_tour`. Has `Default`.
@@ -2595,6 +2644,16 @@ Where the user puts items of a `Tree`, by the id of another item: see `Tree::on_
 - `TreePlace::Before(usize)` Above the item, under what holds that.
 - `TreePlace::After(usize)` Below the item and all that is under it, under what holds that.
 - `TreePlace::Into(usize)` Under the item, after those that are there.
+
+### WindowBarOptions
+
+The buttons and the words of a `Theme::window_bar`. Has `Default`.
+
+- `.buttons: bool` Whether the bar has buttons to minimize, maximize and close the window at its right.
+- `.minimize: String` What a screen reader calls the button that minimizes.
+- `.maximize: String` What it calls the one that maximizes.
+- `.restore: String` What it calls that one while the window is maximized.
+- `.close: String` What it calls the one that closes.
 
 ## organza-shaders
 

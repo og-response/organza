@@ -10,6 +10,9 @@
 //! piles of cards, cards that lean or have two sides, raised buttons and loading screens stand in depth.
 //! A bar of icons that grow, a card that opens to a page, a pill that grows, a drum, a button to hold and one that shows
 //! its work ([`Work`]) move for a reason.
+//! The header of a window has a bar with the buttons of the window ([`Theme::window_bar`]), the tabs of what is open
+//! ([`Theme::tab_strip`]), a field to search with ([`Theme::search_field`]) and tools that fold into a menu
+//! ([`Theme::tool_row`]).
 //! For every day there are boards of cards and lists that the user puts in order, ranges of days and of values, places
 //! to drop files and rows that say how they go, timelines, grids of activity and of pictures, and a switch from light to
 //! dark ([`theme_wave`]). The larger ones are tiles that the user arranges, a week of events, a frame to crop a picture
@@ -103,6 +106,7 @@ mod rolling;
 mod rows;
 mod schedule;
 mod scroll_area;
+mod search;
 mod section;
 mod segmented;
 mod select;
@@ -114,6 +118,7 @@ mod slider;
 mod split;
 mod stepper;
 mod steps;
+mod tab_strip;
 mod table;
 mod tabs;
 mod text_field;
@@ -124,11 +129,13 @@ mod timeline;
 mod toast;
 mod toggle;
 mod toggle_group;
+mod tool_row;
 mod tooltip;
 mod tour;
 mod tree;
 mod value;
 mod wave;
+mod window_bar;
 
 #[cfg(test)]
 mod access_tests;
@@ -167,32 +174,36 @@ pub use pictures::{Picture, PictureOptions};
 pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
 pub use range::RangeOptions;
 pub use schedule::{ScheduleAct, ScheduleEvent, ScheduleOptions};
+pub use search::SearchOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use show::Work;
 pub use sidebar::SidebarItem;
+pub use tab_strip::{StripOptions, StripTab, TabAct};
 pub use table::{Column, Table};
 pub use theme::Theme;
 pub use tiles::{Tile, TileOptions, TilePlace};
 pub use time::{Time, TimeOptions};
 pub use timeline::TimelineItem;
 pub use toast::{Toast, ToastTask, Toasts};
+pub use tool_row::Tool;
 pub use tour::{TourOptions, TourStep};
 pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
 pub use wave::theme_wave;
+pub use window_bar::WindowBarOptions;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Rect, Slot, div, point, size};
+    use organza::{Menu, MenuItem, Rect, Slot, div, point, size};
 
     use crate::test_support::*;
     use crate::{
         ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, CropOptions,
         Date, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, GraphLayout,
         GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, ScheduleEvent,
-        ScheduleOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, Tile, TileOptions, Time,
-        TimeOptions, TreeItem,
+        ScheduleOptions, SearchOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, StripOptions, Theme,
+        Tile, TileOptions, Time, TimeOptions, TreeItem, WindowBarOptions,
     };
 
     #[test]
@@ -242,6 +253,10 @@ mod keyboard_tests {
             .child(theme.sidebar_rail(["A", "B"], 1, |_, _| {}).h(40.))
             .child(theme.toolbar().child(theme.button("Link")))
             .child(theme.status_bar().child(theme.icon_button(an_icon(), "Close")))
+            .child(theme.window_bar(theme.button("One"), &WindowBarOptions::default()))
+            .child(theme.search_field("", &SearchOptions::default(), |_, _| {}))
+            .child(theme.tool_row([MenuItem::new("One", |_| {})], "More"))
+            .child(theme.tab_strip(["A", "B"], 1, &StripOptions { add: None, ..Default::default() }, |_, _| {}))
             .child(theme.breadcrumb(&["A", "B"], |_, _| {}))
             .child(theme.pagination(4, 20, |_, _| {}))
             .child(theme.stepper(&["A", "B"], 1, |_, _| {}))
@@ -324,7 +339,7 @@ mod keyboard_tests {
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..85 {
+                for _ in 0..89 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

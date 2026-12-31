@@ -1,21 +1,14 @@
 //! Tabs: a row of titles, of which one shows its page.
 
 use organza::style::Display;
-use organza::{Color, Cursor, El, Local, NodeId, Role, Slot, Ui, div, text};
+use organza::{Color, Cursor, El, Role, Slot, Ui, div, text};
 
 use crate::choice::Choice;
-use crate::scroll_area::{along, show_in};
+use crate::scroll_area::{keeps_in_view, reveal_in};
 use crate::{Theme, Value};
 
 /// The height of the line under the chosen title, in logical pixels.
 const LINE: f32 = 2.;
-
-/// Scrolls the row of titles as little as shows `tab` whole.
-fn reveal(ui: &mut Ui, row: NodeId, tab: NodeId) {
-    if let (Some(room), Some(tab)) = (ui.bounds(row), ui.bounds(tab)) {
-        show_in(ui, row, room, tab);
-    }
-}
 
 impl Theme {
     /// Tabs: a row of titles with the page of the `chosen` one under it. `pages`
@@ -56,7 +49,7 @@ impl Theme {
                         ui.set_style(body, |s| s.display = if on { Display::Flex } else { Display::None });
                     }
                     if let (true, Some(row), Some(tab)) = (on, row.get(), tabs[index].get()) {
-                        reveal(ui, row, tab);
+                        reveal_in(ui, row, tab);
                     }
                 }
             },
@@ -83,29 +76,12 @@ impl Theme {
                 choice.item(i, Role::Tab, tab.slot(&tabs[i]))
             })
             .collect();
-        // The widths of the row and of all its titles that the chosen one was last scrolled into view for.
-        let fitted = Local::new((0., 0.));
-        let (now, last) = (choice.clone(), fitted.clone());
-        let row = div()
-            .local(&fitted)
-            .slot(&row)
-            .role(Role::TabList)
-            .flex_row()
-            .flex_shrink_0()
-            .overflow_x_scroll()
-            .border_b(1.)
-            .border_color(self.border)
-            .on_wheel(along)
-            .on_scroll_metrics(move |ui, row, m| {
-                // Else the user has scrolled to others.
-                let size = (m.view.w, m.content.w);
-                if last.get() != size {
-                    last.set(size);
-                    if let Some(tab) = tabs.get(now.now()).and_then(Slot::get) {
-                        reveal(ui, row, tab);
-                    }
-                }
-            });
+        let row =
+            div().slot(&row).role(Role::TabList).flex_row().flex_shrink_0().border_b(1.).border_color(self.border);
+        let row = keeps_in_view(row, tabs, {
+            let choice = choice.clone();
+            move || choice.now()
+        });
         let row = choice.row(row.children(cells));
         let pages = pages.into_iter().enumerate().map(|(i, page)| {
             div()

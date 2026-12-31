@@ -98,6 +98,8 @@ case "type":
         let units = Array(String(letter).utf16)
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            // Else the system may count the Command of an earlier key as held.
+            event?.flags = []
             event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             send(event)
         }

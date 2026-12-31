@@ -100,7 +100,8 @@ case of its own, a file in `.github/live/cases`:
 | `sees` | With `"tells": true` beside `steps`, for an example that answers a line on its standard input with what the page shows, as `tables` does. The labels of the items: `order` from the top, all that are `selected` or `checked`, what is `gone`, and the `values` of some, such as `{ "Air": "Text(\"5:12\")" }`. A place can then be a label, or a label and how far from its middle: `["Air", 0, 12]` |
 | `bar` | The titles on the way to an item of the menu bar of macOS, which it clicks. With `marked` it leaves the menus open, and fails when the item has a check mark and should not, or the other way round |
 
-`"on": "darwin"` or `"win32"` keeps a step to one system.
+`"on": "darwin"` or `"win32"` keeps a step to one system. `"title_bar": false` beside `steps` is for a window without the title bar of the
+system: on macOS the page then begins at the top of it.
 
 A step takes `window`, the title of another window of the program. The pictures are artifacts of the run, and
 `git fetch origin refs/live/pr-<number>/macos-26` (or `windows-2025`) gets them too. Look at them: a case only knows that

@@ -1,0 +1,27 @@
+{
+  "package": "organza-desktop",
+  "example": "files",
+  "title_bar": false,
+  "steps": [
+    { "wait": 1 },
+    { "picture": "start" },
+    { "drag": [50, 20], "to": [300, 20], "carried": "tab-carried", "wait": 1, "on": "win32" },
+    { "drag": [130, 20], "to": [380, 20], "carried": "tab-carried", "wait": 1, "on": "darwin" },
+    { "picture": "tab-moved", "differs": "start" },
+    { "move": [170, 20], "wait": 1.5, "on": "win32" },
+    { "move": [250, 20], "wait": 1.5, "on": "darwin" },
+    { "picture": "tooltip", "differs": "tab-moved" },
+    { "click": [170, 20], "button": "right", "wait": 1, "on": "win32" },
+    { "click": [250, 20], "button": "right", "wait": 1, "on": "darwin" },
+    { "picture": "menu", "differs": "tooltip" },
+    { "press": "escape", "wait": 1 },
+    { "press": "cmd-f" },
+    { "type": "o", "wait": 1 },
+    { "picture": "found", "differs": "tab-moved", "in": [20, 170, 400, 60] },
+    { "press": "escape", "wait": 1 },
+    { "drag": [858, 300], "to": [500, 300], "wait": 1.5 },
+    { "picture": "narrow", "differs": "start" },
+    { "click": [431, 20], "wait": 1.5, "on": "win32" },
+    { "picture": "maximized", "screen": true, "on": "win32" }
+  ]
+}

@@ -1488,6 +1488,9 @@ fn title_bar(ui: &Ui) -> El {
 }
 ```
 
+`Theme::window_bar` is such a bar ready made, with the room at its left and the buttons at its right: see
+[The header of a window](#the-header-of-a-window).
+
 `El::window_maximize_button` tells the system which button of the page maximizes the window. Windows 11 then shows its
 snap layouts while the pointer rests there, as over a button of its own. The click stays the page's:
 
@@ -1951,6 +1954,7 @@ press on the last filled one empties them all, so 0 is an answer too. For a scre
 | `theme.sidebar(items, chosen, on_change)` | the places of an app under each other |
 | `theme.sidebar_rail(items, chosen, on_change)` | the same in 56 px, with the icons alone |
 | `theme.toolbar()` | a bar of controls at the top, which you chain with `child` |
+| `theme.tool_row(tools, more)` | tools for that bar, of which those without room are in a menu |
 | `theme.status_bar()` | a thin bar of small words at the bottom |
 | `theme.breadcrumb(path, on_open)` | the way to a page, such as Home › Projects › Organza |
 | `theme.pagination(page, count, on_change)` | the numbers of the pages of a long list |
@@ -1980,7 +1984,7 @@ fn mail(theme: &Theme) -> El {
         let main = div().flex_1().min_w_0().flex_col().child(tools).child(page).child(state);
         div().size_full().flex_row().child(sidebar.access_label("Places")).child(main)
     };
-    View::new(0, draw).el().size_full()
+    View::new(0, draw).el()
 }
 ```
 
@@ -2001,6 +2005,65 @@ For a screen reader it is a list, in which the step `at` is the chosen one.
 `theme.carousel(pages, page, on_change)` shows one of several pages that lie side by side, such as a tour of the app. A finger or
 a sideways wheel turns them, and they stop at a whole page. Dots and arrows under them do the same, and the keyboard too.
 Pages never turn by themselves, so nobody has to read faster.
+
+### The header of a window
+
+| Call | What it is |
+| --- | --- |
+| `theme.window_bar(content, options)` | the bar at the top of a window without the system's title bar |
+| `theme.tab_strip(tabs, chosen, options, on_act)` | the tabs of what is open, which the user closes, adds and moves |
+| `theme.search_field(words, options, on_change)` | a field with a glass and a cross that empties it |
+| `theme.tool_row(tools, more)` | tools that fold into a menu when they have no room |
+
+```sh
+cargo run -p organza-desktop --example files
+```
+
+`window_bar` needs `decorations: false`, see [A window with its own title bar](#a-window-with-its-own-title-bar). A press on a free place in it moves the
+window. On macOS give `window_buttons` too: the bar leaves their place free, and takes it back in full screen. On Windows and
+Linux it has its own buttons at the right. It is 12 px higher than the controls, so tabs in it and a toolbar
+right under it make a header without an empty gap.
+
+```rust
+use organza::{El, MenuItem, View, div};
+use organza_widgets::{SearchOptions, StripOptions, StripTab, TabAct, Theme, WindowBarOptions};
+
+struct Files {
+    open: Vec<String>,
+    chosen: usize,
+    query: String,
+}
+
+fn header(files: &Files, view: &View<Files>) -> El {
+    let theme = Theme::light().compact();
+    let tabs = files.open.iter().map(|name| StripTab::new(name.as_str()).hint(format!("/Users/ada/{name}")));
+    let act = view.on_value(|files: &mut Files, act| match act {
+        TabAct::Add => files.open.push("Home".into()),
+        act => act.apply(&mut files.open, &mut files.chosen),
+    });
+    let tabs = theme.tab_strip(tabs, files.chosen, &StripOptions::default(), act);
+    let bar = theme.window_bar(div().px(6.).min_w_0().flex_row().child(tabs), &WindowBarOptions::default());
+
+    let tools = ["Share", "Compress", "Move to folder"].map(|name| MenuItem::new(name, move |_| println!("{name}")));
+    let search = view.on_value(|files: &mut Files, words| files.query = words);
+    let search = theme.search_field(&files.query, &SearchOptions::default(), search);
+    let tools = theme.toolbar().child(theme.tool_row(tools, "More")).child(search).child(theme.primary_button("New"));
+    div().flex_col().child(bar).child(tools)
+}
+```
+
+`tab_strip` shows no pages. It tells the app what the user did as a `TabAct`, and `TabAct::apply` does that to the app's list and
+to the place of the chosen tab. A tab closes by its cross, the middle button of the mouse or Delete, and moves by a pull or by Shift with
+Left and Right. Escape puts one back that is in the hand. `StripTab::changed` puts a dot in the place of the cross until the pointer comes, and
+`pinned` keeps a tab open and before the others. `TabAct::Menu` comes with the place of the pointer, for `Theme::open_menu`.
+Many tabs get narrower and then scroll.
+
+A `Tool` is an item of a menu, so one function makes the menu bar, the context menu and the tools. With `Tool::icon` it is a picture
+with its title and key in a tooltip. One with `checked_when` stays pressed while it is on. The first tools stay longest. What must
+always show, such as the main button, stands beside the row.
+
+In a `search_field` Escape empties the field, and in an empty one it goes to the app. `SearchOptions::key` shows the key that leads there. The app
+binds that key itself and gives the focus to `SearchOptions::field`.
 
 ### A settings page
 
