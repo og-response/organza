@@ -15,4 +15,5 @@ organza.workspace = true
 organza-shell.workspace = true
 
 [dev-dependencies]
+organza-shaders.workspace = true
 organza-widgets.workspace = true

@@ -43,7 +43,7 @@ for (const file of files) {
   }
 }
 writeFileSync(join(work, "blocks/src/lib.rs"), all);
-writeFileSync(join(work, "blocks/Cargo.toml"), `[package]\nname = "blocks"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n${["organza", "organza-desktop", "organza-macos", "organza-widgets", "organza-markdown", "organza-files", "organza-terminal", "organza-reload", "organza-devtools"].map(crate).join("\n")}\n\n[workspace]\n`);
+writeFileSync(join(work, "blocks/Cargo.toml"), `[package]\nname = "blocks"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n${["organza", "organza-desktop", "organza-macos", "organza-widgets", "organza-markdown", "organza-files", "organza-shaders", "organza-terminal", "organza-reload", "organza-devtools"].map(crate).join("\n")}\n\n[workspace]\n`);
 writeFileSync(join(work, "blocks/Cargo.lock"), ours);
 cargo(join(work, "blocks"), "test", "-q", "--offline");
 

@@ -815,6 +815,55 @@ pixels, and it eases with a `transition` as other paint does. From code it is
 
 `cargo run -p organza-desktop --example glass` shows a list that scrolls under a header and a card.
 
+### Moving backgrounds
+
+`bg_shader(fill)` fills an element with what a shader draws, and that moves with the time. The crate `organza-shaders`
+has twelve that are ready: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+`lagoon` and `mosaic`.
+
+```rust
+use organza::{El, div, rgb};
+use organza_shaders::{borealis, bloom};
+
+fn welcome(words: El) -> El {
+    div().size_full().bg_shader(borealis().speed(0.6)).child(words)
+}
+
+fn cover() -> El {
+    let warm = [rgb(0xff6a3d), rgb(0xffc371), rgb(0xe0457b), rgb(0x4a2be0)];
+    div().w(320.).h(180.).rounded(16.).bg_shader(bloom().colors(warm).grain(0.3).max_fps(30.))
+}
+```
+
+It lies over the background of the element and under its border and children, and is cut to the rounded corners. Opacity,
+transforms and clips count for it as for any other paint. What can be changed:
+
+| Method | What it does |
+| --- | --- |
+| `colors` | Four colours. The doc of each background says what they are for |
+| `scale` | How large the shapes are |
+| `strength` | How strong the effect is |
+| `grain` | How much film grain lies over it, from 0 to 1 |
+| `detail` | A number that each has a use of its own for |
+| `speed` | How fast it goes. At 0 it stands still |
+| `start` | The second it begins at, so that two of a kind differ |
+| `follow_pointer` | Whether it answers to the pointer |
+| `max_fps` | The most frames in a second |
+
+With a `transition`, new colours and numbers of the same shader ease:
+`ui.set_paint(id, |p| p.shader = Some(Box::new(borealis().strength(1.4))))`.
+
+- A frame is drawn as long as any part of it is seen. Hidden, clear, scrolled out of view or in a window that nobody sees, it
+  draws none, and goes on from where it was.
+- It stands still with [reduced motion](#motion), at the time that `start` gives it.
+- The GPU works out each pixel of the box in each frame, and no other pixel. A slow background looks the same at
+  `max_fps(30.)`, for half the work or less. An app that saves the battery sets its `speed` to 0 when it is not in use.
+- Without a GPU the processor does that work: a background over a whole window is then too much for it.
+- Words on it need a colour that is far from all of its colours, or a [frosted glass](#frosted-glass) between.
+
+The README of `organza-shaders` says how to write one of your own.
+`cargo run -p organza-desktop --example backgrounds` shows all twelve.
+
 ## Motion
 
 `transition` takes a duration, which eases with `Curve::Out`, or a `Timing`. A
@@ -3565,6 +3614,7 @@ rest of the tree is left alone.
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
 | A `backdrop_blur` | no | patched | The node draws by two calls of its own. For the GPU it is one copy of the box and two passes over it for a small radius. A larger one adds a pass for each time that it doubles, and halves the size of the picture with each. When what is behind it changes, the whole box is drawn again. A change of the radius from or to 0 encodes a part of the layer. |
+| A `bg_shader` | no | patched per frame | Two instances that say the time and where the pointer is, and a draw call of its own. The GPU shades every pixel of the box in each frame, which is most of what it costs. |
 | A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |

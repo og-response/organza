@@ -1,0 +1,20 @@
+{
+  "package": "organza-desktop",
+  "example": "backgrounds",
+  "steps": [
+    { "wait": 1 },
+    { "picture": "satin" },
+    { "wait": 1 },
+    { "picture": "satin-later", "differs": "satin" },
+    { "press": "right" },
+    { "wait": 1 },
+    { "picture": "borealis", "differs": "satin-later" },
+    { "click": [308, 548] },
+    { "move": [640, 300] },
+    { "wait": 1 },
+    { "picture": "pond-with-the-pointer", "differs": "borealis" },
+    { "click": [538, 548] },
+    { "wait": 1 },
+    { "picture": "mercury" }
+  ]
+}

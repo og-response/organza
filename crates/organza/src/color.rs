@@ -53,6 +53,12 @@ impl Color {
         let a = self.a.clamp(0., 1.);
         q(self.r * a) | q(self.g * a) << 8 | q(self.b * a) << 16 | q(a) << 24
     }
+
+    /// Packs to RGBA8 with straight alpha, for a shader that mixes the colours itself.
+    pub(crate) fn pack(self) -> u32 {
+        let q = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
+        q(self.r) | q(self.g) << 8 | q(self.b) << 16 | q(self.a) << 24
+    }
 }
 
 /// The code of the colour: `#rrggbb`, or `#rrggbbaa` when it is not opaque.

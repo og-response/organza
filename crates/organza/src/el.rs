@@ -545,6 +545,9 @@ impl Paint {
             sum += g.angle;
         }
         sum += self.backdrop_blur;
+        if let Some(fill) = &self.shader {
+            sum += fill.sum();
+        }
         if sum.is_finite() {
             return false;
         }
@@ -571,6 +574,9 @@ impl Paint {
             g.angle = finite_or(g.angle, 0.);
         }
         self.backdrop_blur = finite_or(self.backdrop_blur, 0.);
+        if let Some(fill) = &mut self.shader {
+            **fill = fill.repaired();
+        }
     }
 }
 

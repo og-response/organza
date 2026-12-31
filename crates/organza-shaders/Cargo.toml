@@ -1,0 +1,18 @@
+[package]
+name = "organza-shaders"
+description = "Moving backgrounds for Organza that the GPU draws: satin, northern lights, liquid metal, waves of dots and more"
+edition.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+
+# Makes the code for each system from `src/wgsl`, which a test compares with it.
+[dev-dependencies]
+naga = { version = "30.0", default-features = false, features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out", "wgsl-out"] }
