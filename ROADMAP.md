@@ -54,6 +54,7 @@ app. Speed claims are measured.
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - A change of the code on the page of the running app, with its state (`organza-reload`)
+- An inspector, and an MCP server by which an AI agent uses the running app (`organza-devtools`)
 - Ready-made widgets: button, primary button, danger button, icon button, toggle button and group, button with a menu,
   split button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, multi select, number field, time field,

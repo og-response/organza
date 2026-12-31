@@ -17,6 +17,7 @@ The examples use these crates:
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
 - `organza-terminal`: [a terminal](#a-terminal), in which a program such as the shell of the user runs.
 - `organza-reload`: shows [a change of the code in the running app](#change-the-code-while-the-app-runs).
+- `organza-devtools`: [an inspector, and a way for an AI agent to use the running app](#tools-for-a-running-app).
 
 ## Your first app
 
@@ -3315,6 +3316,79 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
 
 The picture writes the state of the first frame, and the test runs real
 `EditCommand`s on the focused input, the same calls the keyboard makes.
+
+An app can take a picture of its own page too, in its window or without one: `ui.take_picture(|ui, picture| …)` gives an
+`Image` with the pixels that the window shows, for a button that copies or saves what is on the page. `Headless::step` runs
+what is due at a time that you give, as a window does, so an app can also run on without one.
+
+## Tools for a running app
+
+Start the app with `organza_devtools::run` where `organza_desktop::run` would stand. It opens the same window. In a debug
+build the app can then be looked into, and used by an AI agent. A release build has nothing of this: there it is
+`organza_desktop::run`, as it is on a phone and in a browser.
+
+```rust
+use organza::{WindowOptions, text};
+
+fn main() {
+    organza_devtools::run(WindowOptions::default(), |ui| {
+        ui.append(ui.root(), text("Hello"));
+        Box::new(())
+    });
+}
+```
+
+`cargo run -p organza-devtools --example tools` is such an app to try it with.
+
+### The inspector
+
+F12, or Control-Shift-I (Command-Shift-I on macOS), opens it in a window of its own, unless the app or one of its menus uses
+that key. On the left is the tree of all nodes of the page, as it is now. Select one, and it is marked on the page, and on the
+right is what there is to know about it: its place, its text, its role for a screen reader, and each property of its style and
+its paint that is not the default. With "Pick an element" the pointer chooses the node on the page, and a press there keeps
+it. The app does not feel that press. The same key closes the inspector.
+
+### An AI agent uses the app
+
+`organza-mcp` is a server of the [Model Context Protocol](https://modelcontextprotocol.io), which Claude Code, Codex, Cursor and
+others speak. With it an agent builds and starts the app, reads the page, clicks, types and looks at pictures of it. So it
+can see for itself whether what it wrote works.
+
+```sh
+cargo install --git https://github.com/og-response/organza organza-devtools
+claude mcp add organza -- organza-mcp
+```
+
+For another agent, give the command `organza-mcp` in its settings. It runs in the folder of your app and starts that with
+`cargo run`. To have it start another program, name that: `organza-mcp target/debug/my-app --demo`.
+
+| Tool | What it does |
+| --- | --- |
+| `start`, `stop` | Builds and starts the app, without a window unless it is asked for one, and closes it |
+| `page` | The page as an outline of what a screen reader finds: `- button "Add" [e2] focused` |
+| `click`, `hover`, `drag`, `scroll` | What a pointer does, to `e2` or to `Add`. A click fails when something covers the element |
+| `type`, `key` | Text for a field, and keys such as `enter` and `cmd-s` |
+| `picture` | The page, or one element, as the window draws it |
+| `inspect` | What the inspector says about a node |
+| `wait` | Until a text comes or goes |
+| `choose_files` | The answer to a file dialog, which nobody sees without a window |
+| `log` | What cargo and the app printed |
+
+An element keeps its name, `e2`, for as long as it is on the page. Each answer waits until the page is at rest and says what
+changed on it. With [`organza_reload::view!`](#change-the-code-while-the-app-runs) in the same app, a change that the agent saves
+is on the page that it uses half a second later, and the state stays.
+
+Good to know:
+
+- The agent finds what a screen reader finds. An element of your own that has no role and no label is a problem for both: see
+  [Accessibility](#accessibility).
+- Only the program that started the app can use it, over the standard input and output of the app. No port is open. The app
+  closes when the agent does.
+- What the agent does is real: a button that deletes a file deletes it, also without a window.
+- The text of a password field is in no answer. A picture shows what the window shows.
+- The agent uses the first window of the app. Without a window, the clipboard is one of the app's own, and nothing answers a
+  notification.
+- A window that is hidden or minimized may draw no picture, and may answer late.
 
 ## Memory at rest
 
