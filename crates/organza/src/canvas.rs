@@ -24,6 +24,18 @@ pub struct Canvas<'a> {
     pub(crate) out: &'a mut Vec<Instance>,
 }
 
+/// The renderers cut the edge of a [`Canvas::quad`] hard when its ends are this near to each other, from side to side.
+const UPRIGHT: f32 = 1e-4;
+
+/// The place nearest to `x` that is not in the middle of a pixel, at any usual scale. Of two shapes that share an edge
+/// there, none may fill the pixel, or both, as each rounds the place of the middle in its own way. A GPU may be off by 1/256
+/// of a pixel in that.
+fn beside_middles(x: f32) -> f32 {
+    // At a scale of quarters, steps of 1/8 are on the middle of a pixel or at least 1/32 of one away from it. This is a
+    // little to the right of each step, by more than the GPU is off and by less than that.
+    (x * 8.).round() / 8. + 0.01
+}
+
 impl Canvas<'_> {
     fn push(&mut self, rect: [f32; 4], data: [f32; 4], color: Color, kind: u32) {
         self.out.push(Instance {
@@ -148,7 +160,14 @@ impl Canvas<'_> {
     /// make a triangle. Vertical edges are not smoothed, so shapes that
     /// share one meet without a seam.
     pub fn quad(&mut self, corners: [Point; 4], color: Color) {
-        let [p0, p1, p2, p3] = corners.map(|p| self.at(p));
+        let mut at = corners.map(|p| self.at(p));
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            if (at[i].x - at[next].x).abs() < UPRIGHT {
+                (at[i].x, at[next].x) = (beside_middles(at[i].x), beside_middles(at[next].x));
+            }
+        }
+        let [p0, p1, p2, p3] = at;
         self.push([p0.x, p0.y, p1.x, p1.y], [p2.x, p2.y, p3.x, p3.y], color, KIND_POLY4);
     }
 

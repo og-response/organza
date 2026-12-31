@@ -82,6 +82,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - With AltGr held on Windows and Linux, a key types its character and is no shortcut with Control or Alt.
 - After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
 - The backgrounds of spans that touch and have one colour are one rectangle, without a seam between them.
+- Shapes of `Canvas::quad` that share an upright edge, such as the area of a chart, have no gap where that edge is in the middle of a
+  pixel.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
