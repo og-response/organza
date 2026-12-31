@@ -231,7 +231,8 @@ Good to know:
 - Style the element that `draw` returns. `View::el` takes only a `slot` and a `key`.
 - A view belongs to the page of one window. For two windows make two views that share their data in an `Rc`.
 - Make a handle such as `theme.toasts()` once, outside of `draw`, and clone it in. A `theme.table` or `theme.tree` may be made
-  in `draw`: it keeps the selection, the widths and its place, and shows the new rows.
+  in `draw`: it keeps the selection, the widths and its place, and shows the new rows. Make one that the app keeps, such as
+  one for each tab, outside of `draw`: then each has its own.
 - For 100,000 rows use a [list](#lists), a table or a tree. `draw` describes everything that it returns.
 
 A widget of your own that remembers something, such as whether it is open, keeps it in a `Local`. The state of the page need
@@ -2188,7 +2189,10 @@ Windows and Linux:
 `text` and `set_text` read and replace the code, `selection`, `select` and `insert` work at a `CodePlace`, which is a line and a
 byte in it, both from 0, and `undo` and `redo` are for buttons. `text` puts the whole code together, so do not call it at each
 letter of long code. In a `View`, draw the editor with the same code again and what the user typed stays. Give it other
-code, and that takes its place.
+code, and that takes its place. To go back to the code that it began with, call `set_text`.
+
+An editor that the app keeps may leave the page and come back, as one of several tabs does. Its code, the caret, the steps to
+undo and how far it is scrolled stay. Editors that take turns in one place each have their own.
 
 `CodeOptions` turns the numbers off, makes the code `read_only`, and sets the font, the size, the colours and whether
 Tab types a tab. `Theme::code_colors` are the colours for the theme, `highlight` colours a code that is not edited, and
@@ -2308,7 +2312,8 @@ fn project(theme: &Theme) -> El {
 }
 ```
 
-`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data.
+`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data. One that the app
+keeps may leave the page and come back: it is sorted, scrolled and open as the user left it, with the same row selected.
 The rows scroll by themselves, so give the element a height, or `flex_1` in a column that has one.
 
 ### Charts

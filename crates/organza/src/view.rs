@@ -8,10 +8,10 @@
 //! an input, a list's rows, an open menu.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash};
 use std::num::NonZeroU64;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::access::Access;
 use crate::el::{El, Parts, Refine, Slot, TextRefine, div};
@@ -66,6 +66,8 @@ impl<S: 'static> WeakView<S> {
 struct Held<S: 'static> {
     state: RefCell<S>,
     draw: RefCell<Rc<Draw<S>>>,
+    /// How often `draw` ran. See [`DrawRun`].
+    runs: Rc<Cell<u64>>,
     places: RefCell<Vec<Rc<Place>>>,
 }
 
@@ -82,6 +84,58 @@ impl Place {
     fn id(&self) -> NodeId {
         self.kept.borrow().id()
     }
+}
+
+/// One run of the `draw` of a [`View`]. A widget with a handle notes in which one it was made: what each run makes anew is
+/// told so from what the app keeps.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct DrawRun {
+    /// The count of the runs of the view. While this points to it, no other view has its own at the same address.
+    view: Weak<Cell<u64>>,
+    number: u64,
+}
+
+impl DrawRun {
+    /// Whether this is a later run of the same view, and that view is still there to draw.
+    pub fn is_after(&self, before: &DrawRun) -> bool {
+        self.view.ptr_eq(&before.view) && self.number > before.number && self.view.strong_count() > 0
+    }
+}
+
+thread_local! {
+    static RUN: RefCell<Option<DrawRun>> = const { RefCell::new(None) };
+}
+
+/// The run that goes on now: the inner one while a view draws another.
+#[doc(hidden)]
+pub fn draw_run() -> Option<DrawRun> {
+    RUN.with_borrow(Clone::clone)
+}
+
+/// Lasts as long as a view draws, also when that panics. It holds the run around this one.
+struct Drawing(Option<DrawRun>);
+
+impl Drawing {
+    fn begin(runs: &Rc<Cell<u64>>) -> Drawing {
+        runs.set(runs.get() + 1);
+        Drawing(RUN.replace(Some(DrawRun { view: Rc::downgrade(runs), number: runs.get() })))
+    }
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        RUN.set(self.0.take());
+    }
+}
+
+/// `draw`, which is known to run while it does. This is a part of what the view holds and not of the call: code that was
+/// loaded into the running app has a copy of `RUN` of its own, and that is the one that it asks.
+fn told<S: 'static>(draw: impl Fn(&S, &View<S>) -> El + 'static) -> Rc<Draw<S>> {
+    Rc::new(move |state, view| {
+        let _drawing = Drawing::begin(&view.0.runs);
+        draw(state, view)
+    })
 }
 
 /// A view without the type of its state. The page reaches the code that compares descriptions through this alone, so a
@@ -136,7 +190,8 @@ impl<S: 'static> View<S> {
     pub fn new(state: S, draw: impl Fn(&S, &View<S>) -> El + 'static) -> View<S> {
         View(Rc::new(Held {
             state: RefCell::new(state),
-            draw: RefCell::new(Rc::new(draw)),
+            draw: RefCell::new(told(draw)),
+            runs: Rc::default(),
             places: RefCell::default(),
         }))
     }
@@ -157,7 +212,7 @@ impl<S: 'static> View<S> {
     /// Has `draw` describe the view from now on, and draws it again at the next frame. The state stays, and so does each
     /// node whose kind and place are the same in both descriptions, with its focus and its scroll position.
     pub fn set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El + 'static) {
-        self.0.draw.replace(Rc::new(draw));
+        self.0.draw.replace(told(draw));
         ui.queue_view(self.0.clone());
     }
 

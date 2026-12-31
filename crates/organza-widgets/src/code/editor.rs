@@ -2,7 +2,7 @@
 //! nodes. A text input of one line lies over the line of the caret: it draws the
 //! caret, and gives the keys, the input methods and the clipboard to the editor.
 
-use std::cell::{OnceCell, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,8 +10,8 @@ use std::time::Duration;
 use organza::style::LengthPercentageAuto;
 use organza::text::{FontSpec, TextStyle, columns};
 use organza::{
-    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, Point, PointerButton,
-    PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
+    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, NodeId, Point,
+    PointerButton, PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
 };
 
 use super::CODE_FONT;
@@ -19,6 +19,7 @@ use super::buffer::{Buffer, CodePlace, Habits, Kind, Selection, column_at};
 use super::highlight::{CodeColors, Part, Syntax};
 use crate::Theme;
 use crate::callback::Callback;
+use crate::kept::{Handle, Kept, OnPage};
 use crate::theme::DISABLED;
 use crate::value::Given;
 
@@ -104,13 +105,22 @@ struct Rows {
     letter: f32,
 }
 
-struct State {
+/// What the app gave to an editor, and what the user did with it. It outlives the nodes, which are made anew for each
+/// page that the editor comes to.
+struct Source {
     theme: Given<Theme>,
     options: Given<CodeOptions>,
     lang: Given<String>,
     /// The code that the app gave at first.
     first: Given<String>,
     buffer: OnceCell<RefCell<Buffer>>,
+    /// How far the code is scrolled. None when it goes to the caret as soon as there are nodes.
+    scroll: Cell<Option<Point>>,
+    on_change: RefCell<Option<Callback<CodeEditor>>>,
+}
+
+struct State {
+    source: Rc<Kept<Source, State>>,
     rows: RefCell<Option<Rows>>,
     root: Slot,
     view: Slot,
@@ -121,7 +131,6 @@ struct State {
     gutter: Slot,
     numbers: Slot,
     drag: RefCell<Option<Drag>>,
-    on_change: RefCell<Option<Callback<CodeEditor>>>,
 }
 
 /// An editor for code. Make one with [`Theme::code_editor`], keep it in the state
@@ -142,27 +151,19 @@ struct State {
 /// assert_eq!(editor.text(), "fn main() { todo!() }\n");
 /// ```
 #[derive(Clone)]
-pub struct CodeEditor(Rc<State>);
+pub struct CodeEditor(Handle<Source, State>);
 
 impl Theme {
     /// An editor for code in the language named `lang` as after a code fence,
     /// such as `rust`, `js` or `python`, with `code` in it. See [`CodeEditor`].
     pub fn code_editor(&self, lang: &str, code: impl Into<String>) -> CodeEditor {
-        CodeEditor(Rc::new(State {
+        CodeEditor(Handle::new(Source {
             theme: Given::new(self.clone()),
             options: Given::new(CodeOptions::default()),
             lang: Given::new(lang.to_string()),
             first: Given::new(code.into()),
             buffer: OnceCell::new(),
-            rows: RefCell::new(None),
-            root: Slot::default(),
-            view: Slot::default(),
-            body: Slot::default(),
-            current: Slot::default(),
-            input: Slot::default(),
-            gutter: Slot::default(),
-            numbers: Slot::default(),
-            drag: RefCell::new(None),
+            scroll: Cell::new(Some(Point::default())),
             on_change: RefCell::new(None),
         }))
     }
@@ -177,21 +178,23 @@ impl Theme {
 impl CodeEditor {
     /// Changes how the editor looks and what its keys do. Call it before the editor is on the page.
     pub fn options(self, options: CodeOptions) -> CodeEditor {
-        self.0.options.take(&Given::new(CodeOptions { tab: options.tab.clamp(1, 16), ..options }));
+        self.0.get().options.take(&Given::new(CodeOptions { tab: options.tab.clamp(1, 16), ..options }));
         self
     }
 
     /// Calls `f` with the editor after each change of the code that the user makes. [`CodeEditor::text`] puts the whole
     /// code together, so with long code call it when the text is needed, and not at each letter.
     pub fn on_change(self, f: impl FnMut(&mut Ui, CodeEditor) + 'static) -> CodeEditor {
-        *self.0.on_change.borrow_mut() = Some(Callback::new(f));
+        *self.0.get().on_change.borrow_mut() = Some(Callback::new(f));
         self
     }
 
-    /// The editor for the page. It has one place there, and the app gives it a height.
+    /// The editor for the page. It has one place there, and the app gives it a height. An editor that leaves the page and
+    /// comes back is as the user left it.
     pub fn el(&self) -> El {
-        let (state, shared) = (&self.0, Local::of(&self.0));
-        let theme = state.theme.get();
+        let state = self.0.draw(State::new);
+        let shared = Local::of(&state);
+        let theme = self.0.get().theme.get();
         let (rows, scroll) = (shared.clone(), shared.clone());
         let (press, drag) = (shared.clone(), shared.clone());
         let view = div()
@@ -202,7 +205,7 @@ impl CodeEditor {
             .overflow_scroll()
             .cursor(Cursor::Text)
             .on_scroll_metrics(move |ui, _, _| rows.get().update(ui))
-            .on_scroll(move |ui, _| scroll.get().scroll_together(ui, true))
+            .on_scroll(move |ui, _| scroll.get().scrolled(ui))
             .on_press(move |ui, _, e| press.get().press(ui, e))
             .on_drag(move |ui, _, e| drag.get().drag(ui, e))
             .child(div().slot(&state.body).relative().flex_shrink_0().w_full().keep_children());
@@ -219,50 +222,50 @@ impl CodeEditor {
             .invalid_border_color(theme.danger)
             .disabled_opacity(DISABLED)
             .rounded(theme.radius)
-            .children(state.options.get().line_numbers.then(|| state.gutter(&shared)))
+            .children(self.0.get().options.get().line_numbers.then(|| state.gutter(&shared)))
             .child(theme.thumbed(&state.view, view).flex_1().min_w_0().min_h_0())
     }
 
     /// The code, with a newline between the lines.
     pub fn text(&self) -> String {
-        self.0.buffer().text()
+        self.0.get().buffer().text()
     }
 
     /// Replaces the code. The caret goes to the start, and the steps that could be undone are gone. It does not call
     /// `on_change`, and changes nothing when the code is the same.
     pub fn set_text(&self, ui: &mut Ui, code: &str) {
-        let same = self.0.buffer().is(code);
+        let same = self.0.get().buffer().is(code);
         if !same {
-            let new = Buffer::new(code, self.0.habits());
-            *self.0.buffer() = new;
-            self.0.refresh(ui, true);
+            let new = Buffer::new(code, self.0.get().habits());
+            *self.0.get().buffer() = new;
+            self.page(ui).refresh(ui, true);
         }
     }
 
     /// How many lines the code has: at least one.
     pub fn line_count(&self) -> usize {
-        self.0.buffer().len()
+        self.0.get().buffer().len()
     }
 
     /// The line `line`, counted from 0, without its newline. It is empty past the last line.
     pub fn line(&self, line: usize) -> String {
-        self.0.buffer().line(line).to_string()
+        self.0.get().buffer().line(line).to_string()
     }
 
     /// The selected part of the code. When it is empty, the caret stands there.
     pub fn selection(&self) -> Range<CodePlace> {
-        self.0.buffer().selection.range()
+        self.0.get().buffer().selection.range()
     }
 
     /// The selected code.
     pub fn selected_text(&self) -> String {
-        let buffer = self.0.buffer();
+        let buffer = self.0.get().buffer();
         buffer.slice(buffer.selection.range())
     }
 
     /// Selects the code in `range`, with the caret at its end, and scrolls there. An empty range moves the caret.
     pub fn select(&self, ui: &mut Ui, range: Range<CodePlace>) {
-        self.0.with(ui, |buffer| {
+        self.page(ui).with(ui, |buffer| {
             let (start, end) = (buffer.clamp(range.start), buffer.clamp(range.end));
             buffer.go(start, false);
             buffer.go(end, true);
@@ -271,7 +274,7 @@ impl CodeEditor {
 
     /// Puts `code` in the place of the selection, as one step that can be undone. It calls `on_change`.
     pub fn insert(&self, ui: &mut Ui, code: &str) {
-        self.0.change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             // Not a part of what was typed before.
             buffer.go(buffer.selection.head, true);
             buffer.insert(code, Kind::Other);
@@ -280,48 +283,67 @@ impl CodeEditor {
 
     /// Takes the last step of the user or of [`CodeEditor::insert`] back.
     pub fn undo(&self, ui: &mut Ui) {
-        self.0.change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             buffer.undo();
         });
     }
 
     /// Makes the last undone step again.
     pub fn redo(&self, ui: &mut Ui) {
-        self.0.change(ui, |buffer| {
+        self.page(ui).change(ui, |buffer| {
             buffer.redo();
         });
     }
 
     /// Gives the editor the keyboard.
     pub fn focus(&self, ui: &mut Ui) {
+        // This may put it on the page.
         ui.layout();
-        self.0.update(ui);
-        if let Some(input) = self.0.input.get() {
+        let page = self.page(ui);
+        page.update(ui);
+        if let Some(input) = page.input.get() {
             ui.focus(input);
         }
+    }
+
+    /// The nodes that show it, or some that are on no page.
+    fn page(&self, ui: &Ui) -> Rc<State> {
+        self.0.page(ui, State::new)
+    }
+}
+
+impl OnPage for State {
+    fn node(&self) -> Option<NodeId> {
+        self.view.get()
     }
 }
 
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
-        self.options.get().line_numbers == next.options.get().line_numbers
+        let (this, new) = (&self.source, &next.source);
+        this.fits(new) && this.options.get().line_numbers == new.options.get().line_numbers
     }
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        Callback::go_on_any(&self.on_change, &next.on_change);
-        let looks = self.theme.go_on(&next.theme) | self.options.go_on(&next.options);
-        let speaks = self.lang.go_on(&next.lang);
-        if looks || speaks {
-            let habits = self.habits();
-            self.buffer().set_habits(habits);
+        let (this, new) = (&self.source, &next.source);
+        if !this.go_on(self, new, next) {
+            return;
         }
-        let first = self.first.go_on(&next.first).then(|| self.first.get());
-        if let Some(code) = first.filter(|code| !self.buffer().is(code)) {
-            let new = Buffer::new(&code, self.habits());
-            *self.buffer() = new;
+        Callback::go_on_any(&this.on_change, &new.on_change);
+        let looks = this.theme.go_on(&new.theme) | this.options.go_on(&new.options);
+        let speaks = this.lang.go_on(&new.lang);
+        if looks || speaks {
+            let habits = this.habits();
+            this.buffer().set_habits(habits);
+        }
+        let first = this.first.go_on(&new.first).then(|| this.first.get());
+        if let Some(code) = first.filter(|code| !this.buffer().is(code)) {
+            let new = Buffer::new(&code, this.habits());
+            *this.buffer() = new;
         }
         if looks {
             self.renew(ui);
+            this.others(ui, self).iter().for_each(|other| other.renew(ui));
         }
         self.refresh(ui, false);
     }
@@ -423,7 +445,7 @@ impl Shown {
     }
 }
 
-impl State {
+impl Source {
     fn habits(&self) -> Habits {
         let options = self.options.get();
         Habits { syntax: Syntax::of(&self.lang.get()), tab: options.tab, tabs: options.tabs }
@@ -432,21 +454,50 @@ impl State {
     fn buffer(&self) -> RefMut<'_, Buffer> {
         self.buffer.get_or_init(|| RefCell::new(Buffer::new(&self.first.get(), self.habits()))).borrow_mut()
     }
+}
+
+impl State {
+    fn new(source: Rc<Kept<Source, State>>) -> State {
+        State {
+            source,
+            rows: RefCell::new(None),
+            root: Slot::default(),
+            view: Slot::default(),
+            body: Slot::default(),
+            current: Slot::default(),
+            input: Slot::default(),
+            gutter: Slot::default(),
+            numbers: Slot::default(),
+            drag: RefCell::new(None),
+        }
+    }
+
+    fn theme(&self) -> Rc<Theme> {
+        self.source.theme.get()
+    }
+
+    fn options(&self) -> Rc<CodeOptions> {
+        self.source.options.get()
+    }
+
+    fn buffer(&self) -> RefMut<'_, Buffer> {
+        self.source.buffer()
+    }
 
     /// The height of a line.
     fn line(&self) -> f32 {
-        (self.options.get().text_size * LINE).round()
+        (self.options().text_size * LINE).round()
     }
 
     fn style(&self) -> TextStyle {
-        let options = self.options.get();
+        let options = self.options();
         let font = FontSpec { family: Some(options.font.clone()), ..FontSpec::default() };
         TextStyle { font, size: options.text_size, ..TextStyle::default() }
     }
 
     /// The column of the line numbers. It scrolls with the code, but not sideways.
     fn gutter(&self, shared: &Local<Rc<State>>) -> El {
-        let theme = self.theme.get();
+        let theme = self.theme();
         let (scroll, press) = (shared.clone(), shared.clone());
         div()
             .slot(&self.gutter)
@@ -456,6 +507,46 @@ impl State {
             .on_press(move |ui, _, e| press.get().press_number(ui, e))
             .text_color(theme.muted)
             .child(div().slot(&self.numbers).relative().flex_shrink_0().keep_children())
+    }
+
+    /// The code was scrolled.
+    fn scrolled(&self, ui: &mut Ui) {
+        self.note_scroll(ui);
+        self.scroll_together(ui, true);
+    }
+
+    /// Notes how far the code is scrolled.
+    fn note_scroll(&self, ui: &Ui) {
+        let Some(view) = self.view.get() else { return };
+        if let (Some(x), Some(y)) = (ui.scroll_x(view), ui.scroll_y(view)) {
+            self.source.scroll.set(Some(Point { x, y }));
+        }
+    }
+
+    /// Scrolls new nodes to where the code was on the page before, or to the caret when that went elsewhere since then.
+    fn scroll_back(&self, ui: &mut Ui, rows: &mut Rows) {
+        match (self.source.scroll.get(), self.view.get()) {
+            (Some(to), Some(view)) if to != Point::default() => {
+                rows.lines.scroll_to(ui, to.y);
+                ui.scroll_to_x(view, to.x);
+            }
+            (None, _) => self.reveal(ui, rows),
+            _ => {}
+        }
+        if let (Some(numbers), Some(view)) = (rows.numbers.as_mut(), self.view.get()) {
+            let y = ui.scroll_y(view).unwrap_or(0.);
+            if y != 0. {
+                numbers.scroll_to(ui, y);
+            }
+        }
+        self.note_scroll(ui);
+    }
+
+    /// Scrolls until the caret is in view.
+    fn reveal(&self, ui: &mut Ui, rows: &mut Rows) {
+        let line = self.buffer().selection.head.line;
+        rows.lines.reveal(ui, line);
+        self.reveal_column(ui, rows.letter);
     }
 
     /// Has the numbers follow the code, or the code the numbers.
@@ -470,7 +561,7 @@ impl State {
     /// Makes the nodes in the code: the box behind the line of the caret, and the input.
     fn furnish(self: &Rc<Self>, ui: &mut Ui) -> Option<Rows> {
         let body = self.body.get()?;
-        let (theme, options, line) = (self.theme.get(), self.options.get(), self.line());
+        let (theme, options, line) = (self.theme(), self.options(), self.line());
         let current = div().slot(&self.current).absolute().left(0.).right(0.).h(line).bg(theme.hover).ignore_pointer();
         let (edits, keys, leaves) = (self.clone(), self.clone(), self.clone());
         let input = text_input("")
@@ -513,16 +604,30 @@ impl State {
 
     /// Brings the rows in line with the scroll and the size of the view.
     fn update(self: &Rc<Self>, ui: &mut Ui) {
+        // A view that waits to be drawn may show the editor again, and does so before the rows are borrowed.
+        ui.layout();
         // While the rows change, the view tells of its new size once more.
         let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
         if rows.is_none() {
+            let is_new = self.input.get().is_none();
+            if is_new {
+                // What an input method composed on the page before stays as it is.
+                self.buffer().composing = None;
+            }
             *rows = self.furnish(ui);
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
                 self.place_input(ui, true);
+                if is_new {
+                    self.scroll_back(ui, rows);
+                }
             }
         }
         let Some(rows) = rows.as_mut() else { return };
+        // The app may have changed the code in another window, which cannot reach these rows.
+        if rows.lines.count() != self.source.buffer().len() {
+            self.fit(ui, rows);
+        }
         self.draw(ui, rows);
     }
 
@@ -547,7 +652,7 @@ impl State {
     }
 
     fn draw(&self, ui: &mut Ui, rows: &mut Rows) {
-        let (theme, options) = (self.theme.get(), self.options.get());
+        let (theme, options) = (self.theme(), self.options());
         let colors = options.colors.unwrap_or_else(|| theme.code_colors());
         let (pair, selection) = {
             let mut buffer = self.buffer();
@@ -603,19 +708,28 @@ impl State {
         shown
     }
 
-    /// Shows the code, the selection and the caret as they are now. With `reveal` it scrolls to the caret.
-    fn refresh(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
-        if let Ok(mut rows) = self.rows.try_borrow_mut()
-            && let Some(rows) = rows.as_mut()
-        {
-            self.fit(ui, rows);
-            self.place_input(ui, true);
-            if reveal {
-                let line = self.buffer().selection.head.line;
-                rows.lines.reveal(ui, line);
-                self.reveal_column(ui, rows.letter);
+    /// Shows the code, the selection and the caret as they are now, wherever the editor is. With `reveal` it scrolls to the
+    /// caret here.
+    fn refresh(&self, ui: &mut Ui, reveal: bool) {
+        self.show(ui, reveal);
+        self.source.others(ui, self).iter().for_each(|other| other.show(ui, false));
+    }
+
+    /// The same in these nodes alone.
+    fn show(&self, ui: &mut Ui, reveal: bool) {
+        // As in `update`.
+        ui.layout();
+        if let Ok(mut rows) = self.rows.try_borrow_mut() {
+            if let Some(rows) = rows.as_mut() {
+                self.fit(ui, rows);
+                self.place_input(ui, true);
+                if reveal {
+                    self.reveal(ui, rows);
+                }
+                self.draw(ui, rows);
+            } else if reveal {
+                self.source.scroll.set(None);
             }
-            self.draw(ui, rows);
         }
         self.scroll_together(ui, true);
     }
@@ -623,7 +737,7 @@ impl State {
     /// Puts the input over the line of the caret, with the text of that line. With `fill` false its text stays.
     fn place_input(&self, ui: &mut Ui, fill: bool) {
         let (Some(input), Some(current)) = (self.input.get(), self.current.get()) else { return };
-        let tab = self.options.get().tab;
+        let tab = self.options().tab;
         let (line, words, at, alone, steps) = {
             let buffer = self.buffer();
             let CodePlace { line, column } = buffer.selection.head;
@@ -634,7 +748,7 @@ impl State {
         let top = LengthPercentageAuto::Length(EDGE + line as f32 * self.line());
         ui.set_style(input, |s| s.inset.top = top);
         ui.set_style(current, |s| s.inset.top = top);
-        let hover = if alone { self.theme.get().hover } else { Color::TRANSPARENT };
+        let hover = if alone { self.theme().hover } else { Color::TRANSPARENT };
         ui.set_bg(current, hover);
         ui.set_input_steps(input, steps.0, steps.1);
         if fill {
@@ -649,7 +763,7 @@ impl State {
         let column = {
             let buffer = self.buffer();
             let CodePlace { line, column } = buffer.selection.head;
-            column_at(buffer.line(line), column, self.options.get().tab).min(SHOWN)
+            column_at(buffer.line(line), column, self.options().tab).min(SHOWN)
         };
         ui.layout();
         // The caret itself says it exactly, also after letters of another width.
@@ -681,14 +795,14 @@ impl State {
     }
 
     fn tell(self: &Rc<Self>, ui: &mut Ui) {
-        if let Some(on_change) = &*self.on_change.borrow() {
-            on_change.call(ui, CodeEditor(self.clone()));
+        if let Some(on_change) = &*self.source.on_change.borrow() {
+            on_change.call(ui, CodeEditor(Handle::to(&self.source)));
         }
     }
 
     /// Where the caret goes in its line with Left or Right. The input knows it: it has the letters as they are drawn.
     fn beside(&self, ui: &mut Ui, motion: Motion) -> usize {
-        let tab = self.options.get().tab;
+        let tab = self.options().tab;
         let (text, column) = {
             let buffer = self.buffer();
             let CodePlace { line, column } = buffer.selection.head;
@@ -713,7 +827,7 @@ impl State {
 
     /// Makes an edit of the keyboard. Returns whether the input leaves it.
     fn edit(self: &Rc<Self>, ui: &mut Ui, edit: &EditCommand) -> bool {
-        let read_only = self.options.get().read_only;
+        let read_only = self.options().read_only;
         match edit {
             EditCommand::Move(motion, extend) => {
                 let at = self.stop(ui, *motion);
@@ -818,7 +932,7 @@ impl State {
         self.buffer().compose(text, selected);
         self.refresh(ui, true);
         // The input gets the line without the composed text, which it puts there by itself.
-        let tab = self.options.get().tab;
+        let tab = self.options().tab;
         let (line, from) = {
             let buffer = self.buffer();
             let start = buffer.composing.as_ref().map_or(buffer.selection.range().start, |c| c.start);
@@ -839,7 +953,7 @@ impl State {
 
     /// The keys that are no edit in other inputs, or another one. The rest comes as an edit.
     fn key(self: &Rc<Self>, ui: &mut Ui, key: &Key) -> bool {
-        let write = !self.options.get().read_only;
+        let write = !self.options().read_only;
         let name = key.name.to_lowercase();
         match (name.as_str(), key.command, key.option, key.control) {
             ("tab", false, false, false) if write => {
@@ -866,7 +980,7 @@ impl State {
 
     /// The input got the focus, or lost it. What an input method composed then stays as it is.
     fn focus_moved(self: &Rc<Self>, ui: &mut Ui, on: bool) {
-        let theme = self.theme.get();
+        let theme = self.theme();
         if let Some(root) = self.root.get() {
             let border = if on { theme.focus } else { theme.border };
             ui.set_paint(root, |p| p.border_color = border);
@@ -888,7 +1002,7 @@ impl State {
         if y >= buffer.len() as f32 {
             return Some(buffer.end());
         }
-        let (line, tab) = (y as usize, self.options.get().tab);
+        let (line, tab) = (y as usize, self.options().tab);
         let text = buffer.line(line).to_string();
         drop(buffer);
         let rows = self.rows.try_borrow().ok()?;
