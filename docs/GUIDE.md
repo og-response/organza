@@ -3242,6 +3242,8 @@ on Linux and without a window. Know these limits:
 - The corners are one radius, the largest of the four. A scroll container does not cut the glass.
 - It is light or dark by the brightness of `WindowOptions::clear`. A page that changes its look while the window is open
   says so with `Ui::set_dark_glass`.
+- A page that has no glass at first and may get it later calls `Ui::set_dark_glass` before its first frame. Windows needs
+  to know then, and shows `WindowOptions::clear` in place of the glass otherwise.
 
 `cargo run -p organza-desktop --example system_glass` shows both.
 

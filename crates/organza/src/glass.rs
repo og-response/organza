@@ -66,6 +66,9 @@ impl Ui {
 
     /// Makes the glass dark or light, to go with a page that has its own look. Without it the brightness
     /// of [`crate::WindowOptions::clear`] says which. Call it again when the page changes its look.
+    ///
+    /// A page that has no glass in its first frame, and may get it later, calls this before that frame: a window
+    /// of Windows has to be made ready for glass, and shows [`crate::WindowOptions::clear`] in its place otherwise.
     pub fn set_dark_glass(&mut self, dark: bool) {
         if self.dark_glass.replace(dark) != Some(dark) && self.native_glass {
             self.request_frame();

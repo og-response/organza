@@ -37,10 +37,10 @@ fn ask() -> bool {
 }
 
 /// Asks the system again, and gives `window` the title bar that goes with the
-/// answer, unless its `glass` says how it looks. Returns whether the answer changed.
-pub(crate) fn follow(window: Hwnd, glass: Option<bool>) -> bool {
+/// answer, unless the `material` behind it is dark or light by itself. Returns whether the answer changed.
+pub(crate) fn follow(window: Hwnd, material: Option<bool>) -> bool {
     let changed = ask();
-    look(window, glass.unwrap_or_else(dark_appearance));
+    look(window, material.unwrap_or_else(dark_appearance));
     changed
 }
 

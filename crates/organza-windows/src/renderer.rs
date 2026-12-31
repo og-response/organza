@@ -50,7 +50,7 @@ use organza_shell::partial::{Changes, Damage, How, Partial, Redraw};
 use self::arriving::Arriving;
 use self::gpu::{Format, Gpu, Texture};
 use self::painter::{Painter, Target};
-use self::screen::{Screen, Shown, buffers};
+use self::screen::{Screen, Shown, Way, buffers};
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::com::Com;
 use crate::sys::d3d::{BIND_RENDER_TARGET, ID3D11RenderTargetView, Rect};
@@ -78,8 +78,8 @@ struct Window {
     /// The buffers, which the first frame makes.
     screen: Option<Screen>,
     partial: Option<Partial>,
-    /// Whether the page has the system's glass behind it.
-    glass: bool,
+    /// How the buffers get into the window, from the first frame on.
+    way: Option<Way>,
     /// The pixels of the last frame.
     #[cfg(test)]
     last: Option<Vec<u8>>,
@@ -146,7 +146,7 @@ impl Renderer {
             size: (0, 0),
             screen: None,
             partial: None,
-            glass: false,
+            way: None,
             #[cfg(test)]
             last: None,
         });
@@ -200,7 +200,7 @@ impl Renderer {
         // The first frame makes the buffers. After that they follow the size at once.
         match (&window.screen, self.painter.now()) {
             (Some(_), Some(painter)) if window.is_open() => {
-                let answer = window.fit(&painter.gpu, self.redraw, window.glass);
+                let answer = window.fit(&painter.gpu, self.redraw, window.way.unwrap_or(Way::Plain));
                 // The next frame makes buffers of this size on another device.
                 if answer.is_err() && painter.gpu.is_lost() { self.start_over() } else { answer }
             }
@@ -339,41 +339,6 @@ fn damage<'a>(partial: Option<&'a Partial>, rects: Option<&'a [Px]>) -> Option<D
     Some(partial?.damage(rects?))
 }
 
-fn trick(hwnd: Hwnd) {
-    use crate::sys::win32::*;
-    let which = std::env::var("ORGANZA_TRICK").unwrap_or_default();
-    let ex = GetWindowLongPtrW(hwnd, -20);
-    let set = |ex: isize| unsafe {
-        SetWindowLongPtrW(hwnd, -20, ex);
-        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 1 | 2 | 4 | 0x10 | 0x20);
-    };
-    match which.as_str() {
-        "1" => {
-            ShowWindow(hwnd, 0);
-            ShowWindow(hwnd, 8);
-        }
-        "2" => {
-            set(ex | WS_EX_LAYERED as isize);
-            set(ex);
-        }
-        "3" => {
-            set(ex & !(WS_EX_NOREDIRECTIONBITMAP as isize));
-            set(ex);
-        }
-        "4" => {
-            set(ex | WS_EX_LAYERED as isize);
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            set(ex);
-        }
-        "5" => {
-            ShowWindow(hwnd, 0);
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            ShowWindow(hwnd, 8);
-        }
-        _ => {}
-    }
-}
-
 impl Window {
     /// Whether the window has any pixels.
     fn is_open(&self) -> bool {
@@ -387,14 +352,27 @@ impl Window {
         }
     }
 
-    /// Gives the buffers the size of the window, which is open, or makes them. Those of a page with `glass` are others.
-    fn fit(&mut self, gpu: &Gpu, redraw: Redraw, glass: bool) -> io::Result<()> {
-        if std::mem::replace(&mut self.glass, glass) != glass && self.screen.take().is_some() {
+    /// How the buffers of the next frame of `ui` get into the window.
+    ///
+    /// The system keeps the last frame that a window got in the plain way for as long as the window lives, and shows it
+    /// under whatever is composed later. So a window that began so stays so, and one whose page may have glass later
+    /// begins with composed buffers.
+    fn way(&self, ui: &Ui) -> Way {
+        let has_glass = !ui.glass_panels().is_empty();
+        let may_have_glass = ui.has_glass() && ui.dark_glass().is_some();
+        match self.way {
+            Some(Way::Plain) => Way::Plain,
+            _ if has_glass => Way::Glass,
+            None if !may_have_glass => Way::Plain,
+            _ => Way::Composed,
+        }
+    }
+
+    /// Gives the buffers the size of the window, which is open, or makes them.
+    fn fit(&mut self, gpu: &Gpu, redraw: Redraw, way: Way) -> io::Result<()> {
+        if self.way.replace(way) != Some(way) && self.screen.take().is_some() {
             // A window takes one swap chain at a time, and the last one goes once the GPU is done with it.
             gpu.finish()?;
-            if glass {
-                trick(self.hwnd);
-            }
         }
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
@@ -404,9 +382,16 @@ impl Window {
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
             None => {
-                let made = |glass| Screen::new(gpu, self.hwnd, self.size, self.partial.is_some(), ahead, glass);
-                // A system that composes no such buffers shows the page over its colour, as without glass.
-                self.screen = Some(if glass { made(true).or_else(|_| made(false))? } else { made(false)? });
+                let made = |way| Screen::new(gpu, self.hwnd, self.size, self.partial.is_some(), ahead, way);
+                self.screen = Some(match made(way) {
+                    // A system that composes no buffers shows the page over its colour, as without glass.
+                    Err(_) if way != Way::Plain => {
+                        let plain = made(Way::Plain)?;
+                        self.way = Some(Way::Plain);
+                        plain
+                    }
+                    made => made?,
+                });
             }
         }
         Ok(())
@@ -422,12 +407,12 @@ impl Window {
         (clear, state): (Color, [u64; 2]),
         redraw: Redraw,
     ) -> io::Result<bool> {
-        self.fit(&painter.gpu, redraw, !ui.glass_panels().is_empty())?;
+        self.fit(&painter.gpu, redraw, self.way(ui))?;
         let Some(screen) = &mut self.screen else { return Ok(false) };
         if !screen.is_seen()? {
             return Ok(false);
         }
-        let clear = if screen.is_seen_through() { Color::TRANSPARENT } else { clear };
+        let clear = if screen.way == Way::Glass { Color::TRANSPARENT } else { clear };
         let view = screen.target(&painter.gpu)?;
         let size = (screen.size.0 as usize, screen.size.1 as usize);
         // The buffers take turns, so each holds the frame that was drawn as many frames ago as there are.

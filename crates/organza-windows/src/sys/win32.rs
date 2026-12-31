@@ -508,6 +508,8 @@ pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
 /// The material behind the window, from Windows 11 22H2 on.
 pub(crate) const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
 pub(crate) const DWMSBT_NONE: i32 = 1;
+/// The colours of the desktop's picture, which costs little: Mica.
+pub(crate) const DWMSBT_MAINWINDOW: i32 = 2;
 /// What is behind the window, blurred: acrylic.
 pub(crate) const DWMSBT_TRANSIENTWINDOW: i32 = 3;
 pub(crate) const SPI_GETHIGHCONTRAST: u32 = 0x0042;

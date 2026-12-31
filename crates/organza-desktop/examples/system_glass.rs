@@ -12,10 +12,6 @@ struct Look {
 }
 
 fn main() {
-    if let Some(which) = std::env::args().find_map(|word| word.strip_prefix("--trick=").map(String::from)) {
-        // SAFETY: no other thread runs yet.
-        unsafe { std::env::set_var("ORGANZA_TRICK", which) };
-    }
     let bare = std::env::args().any(|word| word == "--bare");
     let dark = organza_desktop::dark_appearance();
     let clear = if dark { rgb(0x1e1e1e) } else { Color::WHITE };

@@ -468,26 +468,29 @@ fn a_window_has_the_glass_of_its_page_as_dark_as_the_page_says() {
         for options in [options(), bare()] {
             let stage = Stage::new(WindowOptions { clear: organza::rgb(0x101010), ..options });
             let system = dark_appearance();
-            let glass = || stage.window().glass.get();
-            assert_eq!((glass(), stage.has_a_dark_title()), (None, system));
+            let behind = || {
+                let material = stage.window().material.get();
+                (material.map(|material| (material.dark, material.shows)), stage.has_a_dark_title())
+            };
+            assert_eq!(behind(), (None, system));
             if !stage.ask(|ui| ui.has_glass()) {
                 continue;
             }
             let back = div().absolute().size_full().glass(organza::Glass::Window);
             let back = stage.ask(|ui| ui.append(ui.root(), back)).expect("the root is there");
             stage.settle();
-            assert_eq!((glass(), stage.has_a_dark_title()), (Some(true), true), "as the colour below the page");
+            assert_eq!(behind(), (Some((true, true)), true), "as the colour below the page");
             for dark in [false, true, !system] {
                 stage.ask(|ui| ui.set_dark_glass(dark));
                 stage.settle();
-                assert_eq!((glass(), stage.has_a_dark_title()), (Some(dark), dark));
+                assert_eq!(behind(), (Some((dark, true)), dark));
             }
             stage.send(WM_SETTINGCHANGE, 0, 0);
             stage.settle();
             assert_eq!(stage.has_a_dark_title(), !system, "the page says how it looks, and not the system");
             stage.ask(|ui| ui.remove(back));
             stage.settle();
-            assert_eq!((glass(), stage.has_a_dark_title()), (None, system));
+            assert_eq!(behind(), (Some((!system, false)), !system), "it may have glass again");
         }
     });
 }

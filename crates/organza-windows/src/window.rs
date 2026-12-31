@@ -43,7 +43,7 @@ use crate::cover;
 use crate::display;
 use crate::file_dialog;
 use crate::files;
-use crate::glass;
+use crate::glass::{self, Material};
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
@@ -183,8 +183,8 @@ pub(crate) struct Window {
     /// The name of the window, from when it has a page.
     id: Cell<Option<WindowId>>,
     pub(crate) border: Border,
-    /// Whether the glass behind it is dark, while it has glass.
-    pub(crate) glass: Cell<Option<bool>>,
+    /// What is behind it.
+    pub(crate) material: Cell<Option<Material>>,
     pub(crate) keyboard: Keyboard,
     pub(crate) method: InputMethod,
     /// What the page was not told yet.
@@ -232,7 +232,7 @@ impl Window {
             handle: Cell::new(ptr::null_mut()),
             id: Cell::new(None),
             border,
-            glass: Cell::new(None),
+            material: Cell::new(None),
             keyboard: Keyboard::default(),
             method: InputMethod::default(),
             events: RefCell::default(),
@@ -729,12 +729,14 @@ impl Live {
         }
     }
 
-    /// Puts the glass behind the window that the page of the next frame has.
+    /// Puts behind the window what the page of the next frame asks for.
     fn follow_glass(&mut self, window: &Window) {
         let ui = self.shell.ui();
-        let glass = (!ui.glass_panels().is_empty()).then(|| ui.dark_glass().unwrap_or(self.dark));
-        if window.glass.replace(glass) != glass {
-            glass::show(window.handle(), glass, window.border.decorations);
+        let shows = !ui.glass_panels().is_empty();
+        let said = ui.dark_glass().filter(|_| ui.has_glass());
+        let material = (shows || said.is_some()).then(|| Material { dark: said.unwrap_or(self.dark), shows });
+        if window.material.replace(material) != material {
+            glass::show(window.handle(), material, window.border.decorations);
         }
     }
 

@@ -344,7 +344,13 @@ fn glass_page(slot: &Slot) -> Ui {
     let page = div().size_full().slot(slot).bg(rgb(0xf0f0f0)).child(card);
     let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), 1., div().size_full().child(page));
     ui.set_native_glass(true);
+    ui.set_dark_glass(false);
     ui
+}
+
+/// How the buffers of the last frame got into the window.
+fn way(renderer: &Renderer) -> Way {
+    renderer.window.as_ref().unwrap().screen.as_ref().unwrap().way
 }
 
 /// Puts glass behind the page of [`glass_page`], or takes it away.
@@ -370,8 +376,8 @@ fn a_page_with_glass_leaves_what_it_does_not_cover_to_the_system() {
             set_glass(&mut ui, &slot, glass);
             for _ in 0..3 {
                 show(&mut renderer, &ui);
-                let screen = renderer.window.as_ref().unwrap().screen.as_ref().unwrap();
-                assert_eq!(screen.is_seen_through(), glass, "software {software}, {redraw:?}");
+                let wanted = if glass { Way::Glass } else { Way::Composed };
+                assert_eq!(way(&renderer), wanted, "software {software}, {redraw:?}");
                 let around = if glass { [0; 4] } else { [0xf0, 0xf0, 0xf0, 255] };
                 assert_eq!(pixel(last(&renderer), 200, 150, 100), around);
                 assert_eq!(pixel(last(&renderer), 200, 50, 50), [0xc0, 0x60, 0x30, 255]);
@@ -388,6 +394,23 @@ fn a_page_with_glass_leaves_what_it_does_not_cover_to_the_system() {
 }
 
 #[test]
+fn a_page_that_gets_glass_without_a_word_before_is_shown_over_its_colour() {
+    let window = TestWindow::new(200, 130);
+    let mut renderer = window_renderer(&window, true, WAYS[0]);
+    renderer.set_clear(rgb(0x30c060));
+    renderer.resize(200, 130).unwrap();
+    let slot = Slot::default();
+    let page = div().size_full().child(div().size_full().slot(&slot).bg(rgb(0xf0f0f0)));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), 1., page);
+    ui.set_native_glass(true);
+    for (glass, around) in [(false, [0xf0, 0xf0, 0xf0, 255]), (true, [0x60, 0xc0, 0x30, 255])] {
+        set_glass(&mut ui, &slot, glass);
+        show(&mut renderer, &ui);
+        assert_eq!((way(&renderer), pixel(last(&renderer), 200, 150, 100)), (Way::Plain, around));
+    }
+}
+
+#[test]
 fn a_page_with_glass_goes_on_after_its_device_is_lost() {
     let window = TestWindow::new(200, 130);
     let mut renderer = window_renderer(&window, true, WAYS[0]);
@@ -399,7 +422,7 @@ fn a_page_with_glass_goes_on_after_its_device_is_lost() {
     renderer.start_over().unwrap();
     ui.prepare();
     show(&mut renderer, &ui);
-    assert!(renderer.window.as_ref().unwrap().screen.as_ref().unwrap().is_seen_through());
+    assert_eq!(way(&renderer), Way::Glass);
     assert_eq!(pixel(last(&renderer), 200, 150, 100), [0; 4]);
 }
 
