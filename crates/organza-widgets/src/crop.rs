@@ -23,6 +23,17 @@ const AROUND: f32 = 10.;
 /// The side of what a hand takes a corner by, and how thick an edge is for it.
 const CORNER: f32 = 28.;
 const EDGE: f32 = 16.;
+/// What the frame is pulled by, each with the sides that it pulls: see [`pulled`]. The corners are over the edges.
+const HANDLES: [((i8, i8), Cursor); 8] = [
+    ((-1, 0), Cursor::ResizeX),
+    ((1, 0), Cursor::ResizeX),
+    ((0, -1), Cursor::ResizeY),
+    ((0, 1), Cursor::ResizeY),
+    ((-1, -1), Cursor::ResizeNwse),
+    ((1, 1), Cursor::ResizeNwse),
+    ((1, -1), Cursor::ResizeNesw),
+    ((-1, 1), Cursor::ResizeNesw),
+];
 /// The least side of the part on the screen, so that its corners can be told apart.
 const LEAST: f32 = 32.;
 /// How long and how thick the marks at the corners are.
@@ -191,6 +202,9 @@ struct Crop {
     thirds: Slot,
     tag: Slot,
     says: Slot,
+    handles: [Slot; 8],
+    /// The least sides that the frame had for how far its handles reach into it now, up to where they reach no further.
+    held: Cell<Size>,
     /// The size of the field, and where the picture is in it.
     size: Cell<Size>,
     shown: Cell<Rect>,
@@ -278,12 +292,34 @@ impl Crop {
             let (x, y) = (at(shown.x, left, shown.w), at(shown.y, top, shown.h));
             let (x2, y2) = (at(shown.x, right, shown.w), at(shown.y, bottom, shown.h));
             place(ui, frame, Rect::new(x, y, x2 - x, y2 - y));
+            self.reach(ui, size(x2 - x, y2 - y));
         }
         let seen = self.seen.get().now.clamp(0., 1.);
         for node in [self.thirds.get(), self.tag.get()].into_iter().flatten() {
             ui.set_opacity(node, seen);
         }
         self.shade.get().into_iter().for_each(|shade| ui.repaint(shade));
+    }
+
+    /// Has the handles reach less far into a small frame, so that a third of it is left to move it by.
+    fn reach(&self, ui: &mut Ui, frame: Size) {
+        let full = 1.5 * CORNER;
+        let held = size(frame.w.clamp(0., full), frame.h.clamp(0., full));
+        if self.held.replace(held) == held {
+            return;
+        }
+        let thick = |handle: f32, side: f32| Dimension::Length(handle / 2. + (handle / 2.).min(side / 3.));
+        for (slot, ((x, y), _)) in self.handles.iter().zip(HANDLES) {
+            let Some(handle) = slot.get() else { continue };
+            ui.set_style(handle, |s| {
+                if x != 0 {
+                    s.size.width = thick(CORNER, held.w);
+                }
+                if y != 0 {
+                    s.size.height = thick(if x == 0 { EDGE } else { CORNER }, held.h);
+                }
+            });
+        }
     }
 
     /// Says how large the part is, and where.
@@ -450,9 +486,8 @@ impl Lasting for Crop {
 
 impl Show<Rect> for Crop {
     fn show(&self, ui: &mut Ui, area: Rect) {
+        // What the hand holds goes on from where it began, as the app may give back what it was told a bit rounded.
         self.asked.set(area);
-        self.grab.set(None);
-        self.show_help(ui);
         self.measure(ui, false);
     }
 }
@@ -503,6 +538,8 @@ impl Theme {
             thirds: Slot::default(),
             tag: Slot::default(),
             says: Slot::default(),
+            handles: Default::default(),
+            held: Cell::new(size(f32::MAX, f32::MAX)),
             size: Cell::default(),
             shown: Cell::default(),
             sides: Cell::default(),
@@ -516,9 +553,13 @@ impl Theme {
         area.shown_by(&crop);
         let shared = Local::of(&crop);
         let all = |el: El| el.absolute().left(0.).right(0.).top(0.).bottom(0.);
-        let handle = |part: (i8, i8), cursor: Cursor| {
+        let handle = |(slot, (part, cursor)): (&Slot, ((i8, i8), Cursor))| {
             let pulled = shared.clone();
-            let el = div().absolute().cursor(cursor).on_drag(move |ui, _, event| pulled.get().drag(ui, part, event));
+            let el = div()
+                .slot(slot)
+                .absolute()
+                .cursor(cursor)
+                .on_drag(move |ui, _, event| pulled.get().drag(ui, part, event));
             let out = |side: f32| -side / 2.;
             let el = match part.0 {
                 -1 => el.left(out(CORNER)).w(CORNER),
@@ -533,18 +574,7 @@ impl Theme {
                 _ => el.top(0.).bottom(0.),
             }
         };
-        // The corners are over the edges.
-        let handles = [
-            ((-1, 0), Cursor::ResizeX),
-            ((1, 0), Cursor::ResizeX),
-            ((0, -1), Cursor::ResizeY),
-            ((0, 1), Cursor::ResizeY),
-            ((-1, -1), Cursor::ResizeNwse),
-            ((1, 1), Cursor::ResizeNwse),
-            ((1, -1), Cursor::ResizeNesw),
-            ((-1, 1), Cursor::ResizeNesw),
-        ];
-        let handles = handles.map(|(part, cursor)| handle(part, cursor));
+        let handles: Vec<El> = crop.handles.iter().zip(HANDLES).map(handle).collect();
         let (shaded, edged, moved, pressed) = (shared.clone(), shared.clone(), shared.clone(), shared.clone());
         let (keys, focused, sized) = (shared.clone(), shared.clone(), shared.clone());
         let inner = all(div())
@@ -755,6 +785,62 @@ mod tests {
         let told = log.borrow().len();
         drag(&mut film, at(0.05, 0.9), at(0.5, 0.5));
         assert_eq!(log.borrow().len(), told, "outside of the part nothing is pulled");
+    }
+
+    #[test]
+    fn a_small_frame_is_moved_by_its_middle_third() {
+        let small = Rect::new(0.5, 0.5, LEAST / 380., LEAST / 190.);
+        let (mut film, value, _) = film(small, &CropOptions::default());
+        near(value.get(), small);
+        let (middle, third) = (small.center(), LEAST / 6. - 1.);
+        for (x, y) in [(third, third), (-third, -third), (third, 0.), (0., -third)] {
+            let from = at(middle.x + x / 380., middle.y + y / 190.);
+            drag(&mut film, from, point(from.x + 38., from.y));
+            near(value.get(), Rect::new(0.6, 0.5, small.w, small.h));
+            drag(&mut film, point(from.x + 38., from.y), from);
+            near(value.get(), small);
+        }
+        // Its corners are still there, and those of a larger one reach as far in as before.
+        drag(&mut film, at(small.right(), small.bottom()), at(0.9, 0.9));
+        near(value.get(), Rect::new(0.5, 0.5, 0.4, 0.4));
+        let corner = at(0.9, 0.9);
+        let inside = point(corner.x - CORNER / 2. + 1., corner.y - CORNER / 2. + 1.);
+        drag(&mut film, inside, point(inside.x - 38., inside.y - 19.));
+        near(value.get(), Rect::new(0.5, 0.5, 0.3, 0.3));
+    }
+
+    #[test]
+    fn the_frame_stays_in_the_hand_when_the_app_rounds_the_part() {
+        let log: Log<Rect> = Log::default();
+        let start = Rect::new(0.2, 0.2, 0.4, 0.4);
+        let view = View::new((None::<ImageId>, start), {
+            let log = log.clone();
+            move |&(image, part): &(Option<ImageId>, Rect), view: &View<(Option<ImageId>, Rect)>| {
+                let log = log.clone();
+                let on_change = view.on_value(move |state: &mut (Option<ImageId>, Rect), part: Rect| {
+                    log.borrow_mut().push(part);
+                    let [x, y, w, h] = [part.x, part.y, part.w, part.h].map(|share| (share * 50.).round() / 50.);
+                    state.1 = Rect::new(x, y, w, h);
+                });
+                let crop = |image| Theme::light().picture_crop(image, part, &CropOptions::default(), on_change);
+                div().w(400.).children(image.map(crop))
+            }
+        });
+        let mut film = Film::of(view.el());
+        let image = film.ui.add_image(picture());
+        view.update(&mut film.ui, |state| state.0 = Some(image));
+        film.rest();
+        let from = at(0.4, 0.4);
+        press(&mut film.ui, from);
+        for step in 1..=20 {
+            move_to(&mut film.ui, point(from.x + 4. * step as f32, from.y));
+            film.go(0.02);
+        }
+        release(&mut film.ui, point(from.x + 80., from.y));
+        film.rest();
+        near(*log.borrow().last().expect("told"), Rect::new(0.2 + 80. / 380., 0.2, 0.4, 0.4));
+        let frame = film.ui.drawn_bounds(child(&film.ui, field(&film.ui), 1)).unwrap();
+        assert!((frame.x - at(0.42, 0.).x).abs() < 1., "it rests where the app has put it: {frame:?}");
     }
 
     #[test]
