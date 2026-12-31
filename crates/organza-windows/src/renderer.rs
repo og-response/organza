@@ -339,6 +339,41 @@ fn damage<'a>(partial: Option<&'a Partial>, rects: Option<&'a [Px]>) -> Option<D
     Some(partial?.damage(rects?))
 }
 
+fn trick(hwnd: Hwnd) {
+    use crate::sys::win32::*;
+    let which = std::env::var("ORGANZA_TRICK").unwrap_or_default();
+    let ex = GetWindowLongPtrW(hwnd, -20);
+    let set = |ex: isize| unsafe {
+        SetWindowLongPtrW(hwnd, -20, ex);
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 1 | 2 | 4 | 0x10 | 0x20);
+    };
+    match which.as_str() {
+        "1" => {
+            ShowWindow(hwnd, 0);
+            ShowWindow(hwnd, 8);
+        }
+        "2" => {
+            set(ex | WS_EX_LAYERED as isize);
+            set(ex);
+        }
+        "3" => {
+            set(ex & !(WS_EX_NOREDIRECTIONBITMAP as isize));
+            set(ex);
+        }
+        "4" => {
+            set(ex | WS_EX_LAYERED as isize);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            set(ex);
+        }
+        "5" => {
+            ShowWindow(hwnd, 0);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            ShowWindow(hwnd, 8);
+        }
+        _ => {}
+    }
+}
+
 impl Window {
     /// Whether the window has any pixels.
     fn is_open(&self) -> bool {
@@ -357,6 +392,9 @@ impl Window {
         if std::mem::replace(&mut self.glass, glass) != glass && self.screen.take().is_some() {
             // A window takes one swap chain at a time, and the last one goes once the GPU is done with it.
             gpu.finish()?;
+            if glass {
+                trick(self.hwnd);
+            }
         }
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
