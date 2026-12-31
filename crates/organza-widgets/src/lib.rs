@@ -12,6 +12,8 @@
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
 //! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
+//! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
 //!
 //! ```
@@ -57,6 +59,7 @@ mod effects;
 mod empty;
 mod field;
 mod find;
+mod glance;
 mod hover_card;
 mod kept;
 mod menu;
@@ -119,6 +122,7 @@ pub use dock::{DockLayout, DockOptions, DockPanel, NoDockLayout};
 pub use drawer::DrawerSide;
 pub use effects::Reveal;
 pub use field::Field;
+pub use glance::{Eyes, PulseLine, RoutePlan};
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use sidebar::SidebarItem;
@@ -135,7 +139,7 @@ mod keyboard_tests {
 
     use crate::test_support::*;
     use crate::{
-        CalendarOptions, ChatMessage, ColorOptions, Column, DockLayout, DockOptions, DockPanel, Series,
+        CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout, DockOptions, DockPanel, Series,
         SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
     };
 
@@ -203,11 +207,18 @@ mod keyboard_tests {
                     )
                     .h(80.),
             )
+            .child(theme.dial(1., 0. ..=2., 1., |_, _| {}).size(40.))
+            .child(theme.level(an_icon(), 0.5, |_, _| {}))
+            .child(theme.waveform([0.5], 0.5, |_, _| {}))
+            .child(theme.pick_bars(&[("A", 1.), ("B", 2.)], 1, |_, _| {}))
+            .child(theme.day_strip(Date::MIN, 3, 1, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.play_button("Play", false, |_, _| {}))
+            .child(theme.round_toggle(an_icon(), "Bell", false, |_, _| {}))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..40 {
+                for _ in 0..47 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

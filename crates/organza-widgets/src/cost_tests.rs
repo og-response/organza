@@ -10,8 +10,8 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 use crate::test_support::*;
 use crate::{
     CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout, DockOptions, DockPanel,
-    DrawerSide, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, Tone,
-    TreeItem, Value,
+    DrawerSide, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme,
+    TimeOptions, Tone, TreeItem, Value,
 };
 
 /// The counts of a widget.
@@ -209,6 +209,29 @@ fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
 
+/// A ring, a line or a way, and another value.
+fn cost_of_set<T: Clone + PartialEq + 'static>(from: T, to: T, make: impl FnOnce(&Value<T>) -> El) -> Cost {
+    let value = Value::new(from);
+    cost(make(&value).w(200.), move |ui, _| value.set(ui, to))
+}
+
+/// A way with one corner.
+fn plan() -> RoutePlan {
+    RoutePlan { route: vec![point(0., 0.), point(0., -90.), point(90., -90.)], ..Default::default() }
+}
+
+fn cost_of_pulse(t: &Theme) -> Cost {
+    let line = t.pulse_line(20, 0. ..=1.);
+    cost(line.el(), move |ui, _| (0..3).for_each(|_| line.push(ui, 0.5)))
+}
+
+fn cost_of_eyes(t: &Theme) -> Cost {
+    let eyes = t.eyes();
+    cost(eyes.el(), move |ui, _| eyes.blink(ui))
+}
+
+const BARS: [(&str, f32); 3] = [("One", 1.), ("Two", 2.), ("Six", 6.)];
+
 const WORDS: [&str; 3] = ["One", "Two", "Six"];
 
 fn all() -> Vec<(&'static str, Cost)> {
@@ -277,6 +300,23 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("settings page", cost_of_settings(&t)),
         ("chat", cost_of_chat(&t)),
         ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
+        ("soft card", cost(t.soft_card(), |_, _| {})),
+        ("progress ring", cost_of_set(0.2, 0.7, |v| t.progress_ring(v))),
+        ("dial", cost(t.dial(0., 0. ..=1., 0.1, |_, _| {}), |ui, _| _ = press(ui, point(84., 8.)))),
+        ("level", cost(t.level(an_icon(), 0., |_, _| {}), press_on(&[]))),
+        ("waveform", cost(t.waveform([0.5; 60], 0., |_, _| {}), press_on(&[]))),
+        ("sparkline", cost_of_set(vec![1., 2., 3.], vec![3., 1., 2.], |v| t.sparkline(v))),
+        ("dot columns", cost_of_set(vec![1., 2., 3.], vec![3., 1., 2.], |v| t.dot_columns(v, 0..1))),
+        ("pick bars", cost(t.pick_bars(&BARS, 0, |_, _| {}), press_on(&[0, 2]))),
+        ("day strip", cost(t.day_strip(Date::MIN, 5, 0, &CalendarOptions::default(), |_, _| {}), press_on(&[0, 3]))),
+        ("play button", cost(t.play_button("One", false, |_, _| {}), press_on(&[]))),
+        ("round toggle", cost(t.round_toggle(an_icon(), "One", false, |_, _| {}), press_on(&[]))),
+        ("avatar group", cost(t.avatar_group(&WORDS.map(|word| (word, None)), 2), |_, _| {})),
+        ("journey", cost_of_set(0.2, 0.7, |v| t.journey(v, div()))),
+        ("route map", cost_of_set(0.2, 0.7, |v| t.route_map(plan(), v))),
+        ("countdown", cost(t.countdown(Duration::ZERO, |_| {}), |_, _| {})),
+        ("pulse line", cost_of_pulse(&t)),
+        ("eyes", cost_of_eyes(&t)),
         ("morph text", cost(t.morph_text("One"), |_, _| {})),
         ("lens text", cost(t.lens_text("One"), |_, _| {})),
         ("lit card", cost(t.lit_card(div().h(20.)), |_, _| {})),
@@ -356,6 +396,23 @@ fn every_widget_costs_what_the_table_says() {
         ("settings page", budget(56, 38, 40, 13, 1)),
         ("chat", budget(172, 86, 30, 5, 1)),
         ("dock", budget(23, 24, 9, 14, 1)),
+        ("soft card", budget(1, 4, 0, 0, 0)),
+        ("progress ring", budget(2, 4, 0, 40, 40)),
+        ("dial", budget(2, 62, 0, 11, 11)),
+        ("level", budget(3, 4, 0, 12, 12)),
+        ("waveform", budget(2, 61, 0, 12, 12)),
+        ("sparkline", budget(1, 115, 0, 45, 45)),
+        ("dot columns", budget(1, 21, 0, 222, 42)),
+        ("pick bars", budget(9, 15, 0, 47, 45)),
+        ("day strip", budget(23, 21, 6, 31, 11)),
+        ("play button", budget(2, 4, 0, 24, 23)),
+        ("round toggle", budget(2, 3, 0, 110, 70)),
+        ("avatar group", budget(10, 10, 0, 0, 0)),
+        ("journey", budget(6, 69, 120, 2351, 40)),
+        ("route map", budget(2, 78, 0, 40, 40)),
+        ("countdown", budget(31, 77, 0, 0, 0)),
+        ("pulse line", budget(1, 0, 0, 5, 1)),
+        ("eyes", budget(1, 6, 0, 27, 27)),
         ("morph text", budget(3, 3, 0, 0, 0)),
         ("lens text", budget(1, 3, 0, 0, 0)),
         ("lit card", budget(6, 2, 0, 0, 0)),
@@ -431,6 +488,22 @@ fn a_page_of_every_widget_rests() {
         .child(settings(&t, 0))
         .child(chat(&t).el().h(100.))
         .child(dock(&t))
+        .child(t.soft_card().child(t.progress_ring(0.5)))
+        .child(t.dial(0., 0. ..=1., 0.1, |_, _| {}))
+        .child(t.level(an_icon(), 0., |_, _| {}))
+        .child(t.waveform([0.5; 60], 0.5, |_, _| {}))
+        .child(t.sparkline(vec![1., 2.]))
+        .child(t.dot_columns(vec![1., 2.], 0..1))
+        .child(t.pick_bars(&BARS, 0, |_, _| {}))
+        .child(t.day_strip(Date::MIN, 5, 0, &CalendarOptions::default(), |_, _| {}))
+        .child(t.play_button("One", true, |_, _| {}))
+        .child(t.round_toggle(an_icon(), "One", true, |_, _| {}))
+        .child(t.avatar_group(&WORDS.map(|word| (word, None)), 2))
+        .child(t.journey(0.5, div()))
+        .child(t.route_map(plan(), 0.5))
+        .child(t.countdown(Duration::ZERO, |_| {}))
+        .child(t.pulse_line(20, 0. ..=1.).el())
+        .child(t.eyes().el())
         .child(t.morph_text("One"))
         .child(t.lens_text("One"))
         .child(t.lit_card(t.leaning(t.button("One"))))

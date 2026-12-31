@@ -77,6 +77,11 @@ and [ROADMAP.md](ROADMAP.md#done).
   a `DockLayout` that the app saves as a text.
 - A table, a tree and a code editor that the app keeps are as the user left them when they come back to the page, and those that
   take turns in one place each keep their own rows, code and selection.
+- Cards that say one thing at a glance: `Theme::soft_card`, and for what lies on it `Theme::progress_ring`, `Theme::dial`,
+  `Theme::level`, `Theme::waveform`, `Theme::sparkline`, `Theme::dot_columns`, `Theme::pick_bars`, `Theme::day_strip`,
+  `Theme::play_button`, `Theme::round_toggle`, `Theme::avatar_group`, `Theme::countdown`, `Theme::journey`, `Theme::route_map`
+  with `RoutePlan`, `Theme::pulse_line` with `PulseLine`, and `Theme::eyes` with `Eyes`. The example `cards` shows them on a page.
+- `Ui::frame_time` is the time of the frame that runs, for an app that moves things itself.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
 - `El::letter_effect` draws a text letter by letter, each moved, scaled, faded, blurred, in other colours or as another letter, as a
   closure says with a `Letter`. `Canvas::outline` draws a line around a rectangle with round corners, and `Canvas::glow` a soft light.
