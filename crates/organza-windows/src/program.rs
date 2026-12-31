@@ -73,7 +73,7 @@ fn open(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> 
 }
 
 /// The windows that have a page, the oldest first.
-fn windows() -> Vec<Rc<Window>> {
+pub(crate) fn windows() -> Vec<Rc<Window>> {
     WINDOWS.with_borrow(|all| all.iter().filter_map(Weak::upgrade).collect())
 }
 
