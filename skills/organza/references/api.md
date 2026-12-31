@@ -1579,6 +1579,7 @@ Widgets drawn from a `Theme`.
 
 - `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
 - `CODE_FONT: &str` A font of one width that the system comes with.
+- `crop_image(image: &Image, area: Rect) -> Image` The part `area` of `image` as a picture of its own, for an app that saves it or shows it.
 - `theme_wave(ui: &mut Ui, from: NodeId, change: impl FnOnce(&mut Ui))` Runs `change`, which gives the page another look, and shows the new page in a circle that grows from the middle of `from` over the old one: for a switch from light to dark, or to another theme.
 
 ### Theme
@@ -1638,6 +1639,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
 - `.open_confirm(&self, ui: &mut Ui, confirm: Confirm) -> NodeId` Opens the question `confirm` in a dialog over the dimmed page.
+- `.picture_crop(&self, image: ImageId, area: impl Into<Value<Rect>>, options: &CropOptions, on_change: impl FnMut(&mut Ui, Rect)) -> El` The picture `image` with a frame around a part of it, which the user chooses: for the picture of a person, or a photo that is to fit somewhere.
 - `.description_list(&self, rows: impl IntoIterator<Item = (&str, El)>) -> El` What is known about a thing in two columns: `rows` are the names with their values, such as "Size" with `text("12 MB")`.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.dock(&self, panels: impl IntoIterator<Item = DockPanel>, layout: impl Into<Value<DockLayout>>, options: &DockOptions, on_change: impl FnMut(&mut Ui, DockLayout)) -> El` Panels in places side by side, as in an editor, which the user moves.
@@ -1667,6 +1669,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
 - `.file_drop(&self, options: &FileDropOptions, on_files: impl FnMut(&mut Ui, Vec<PathBuf>)) -> El` A place for files with a dashed border.
 - `.file_row(&self, name: &str, bytes: u64, state: impl Into<Value<FileState>>, options: &FileRowOptions, on_act: impl FnMut(&mut Ui, FileAct)) -> El` The row of a file with its `name`, its size in `bytes` and how it goes with it: a bar that fills while it is sent, then a check mark, or in red what went wrong with a button to try again.
+- `.flow_menu(&self, items: impl IntoIterator<Item = FlowItem>, open: impl Into<Value<Option<usize>>>) -> El` Names in a row, as at the top of a site, that open a panel each: when the pointer comes to one, or by a press.
 - `.pick_bars(&self, bars: &[(&str, f32)], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A few bars side by side with a name under each, such as the days of a week, of which the `chosen` one has the accent colour.
 - `.countdown(&self, left: impl Into<Value<Duration>>, on_end: impl FnMut(&mut Ui)) -> El` The time that is `left`, in boxes for the hours, the minutes and the seconds, whose digits roll.
 - `.day_strip(&self, first: Date, count: usize, chosen: impl Into<Value<usize>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, usize)) -> El` The `count` days from `first` on side by side, with a pill on the `chosen` one, which counts from 0.
@@ -1684,6 +1687,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.sparkline(&self, values: impl Into<Value<Vec<f32>>>) -> El` A small line through `values`, with a light fill under it and a dot at the last one, for the course of a number that stands beside it.
 - `.waveform(&self, levels: impl IntoIterator<Item = f32>, place: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` The wave of a sound as a row of bars, for a voice message or a player.
 - `.soft_card(&self) -> El` A card without an edge, which soft shadows lift from the page: round corners and more room than `Theme::card` has.
+- `.globe(&self, places: impl IntoIterator<Item = GlobePlace>, at: impl Into<Value<Option<usize>>>, options: &GlobeOptions, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` The earth as a ball of points that the user turns, with places on it.
 - `.hover_card(&self, el: El, content: impl Fn() -> El) -> El` Shows a panel with `content` under `el` when the pointer has been on it for half a second, or when `el` has the focus from the keyboard for as long: who is behind a name, say, or where a link goes.
 - `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
 - `.open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId` Opens `menu` under `owner`, or above it when there is no room below, as the menu of a button does: for an `icon_button` with three dots, say, from whose `on_click` you call it with the id that it gets.
@@ -1705,6 +1709,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.range_slider(&self, range: impl Into<Value<(f32, f32)>>, options: &RangeOptions, words: impl Fn(f32) -> String, on_change: impl FnMut(&mut Ui, (f32, f32))) -> El` A slider with two knobs at the ends of `range`, each from 0 to 1, for a filter such as a price from one to another.
 - `.rating(&self, value: impl Into<Value<usize>>, most: usize, on_change: impl FnMut(&mut Ui, usize)) -> El` A row of `most` stars, of which the first `value` are filled.
 - `.rolling_number(&self, value: impl Into<Value<f64>>, format: impl Fn(f64) -> String) -> El` A number whose digits roll to their next value, like those of a counter: up when it grows, and down when it falls.
+- `.week_schedule(&self, first: impl Into<Value<Date>>, events: impl Into<Value<Vec<ScheduleEvent>>>, options: &ScheduleOptions, on_act: impl FnMut(&mut Ui, ScheduleAct)) -> El` The days from `first` on side by side with their hours, and the events that are on them, for a calendar, a plan of shifts or a timetable.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
 - `.thumbed(&self, view: &Slot, viewport: El) -> El` Puts the thumb of a scroll area at the right of `viewport`, a box that scrolls down and whose `Slot` is `view`.
 - `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
@@ -1735,6 +1740,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.text_area(&self, initial: &str) -> El` A field for several lines of `initial` text, 320 px wide unless the app sets a width.
 - `Theme::light() -> Theme` A light theme: dark text on white.
 - `Theme::dark() -> Theme` A dark theme: light text on near-black.
+- `.tiles(&self, tiles: impl IntoIterator<Item = Tile>, places: impl Into<Value<Vec<TilePlace>>>, options: &TileOptions, on_change: impl FnMut(&mut Ui, Vec<TilePlace>)) -> El` Tiles on a grid, such as the parts of a dashboard, that the user arranges.
 - `.time_field(&self, time: impl Into<Value<Option<Time>>>, options: &TimeOptions, on_change: impl FnMut(&mut Ui, Option<Time>)) -> El` A field for a time of the day, as `09:30`, or `--:--` while there is none.
 - `.timeline(&self, items: impl IntoIterator<Item = TimelineItem>, now: impl Into<Value<usize>>) -> El` A list of `items` in the order of time, on a line that is drawn as far as the item `now`: an order on its way, the steps of a release, a history.
 - `.toasts(&self) -> Toasts` The messages of a window, with the look of this theme.
@@ -2012,6 +2018,17 @@ A question for `Theme::open_confirm`.
 - `.cancel(cancel: &str) -> Confirm` The words of the button that does nothing, for an app in another language.
 - `.danger() -> Confirm` Something is lost by it: its button has the danger colour, and Enter does nothing at first, since the other button has the focus.
 
+### CropOptions
+
+Which parts of a picture can be chosen with `Theme::picture_crop`, and its words. Has `Default`.
+
+- `.aspect: Option<f32>` The width of the part for a height of 1, such as `16. / 9.`.
+- `.round: bool` Shows the part as a circle, for the picture of a person.
+- `.least: u32` The least width and height of the part, in pixels of the picture. 1 by default.
+- `.by: String` The word in "1280 by 720".
+- `.at: String` The word before the place of the part: "at".
+- `.help: String` How to change the part, for screen readers: "The arrow keys move the part" and so on.
+
 ### Date
 
 A day: a year, a month and a day of it, in the calendar that the world shares.
@@ -2108,6 +2125,22 @@ How it goes with a file, for the `state` of a `Theme::file_row`.
 - `FileState::Done` It is there.
 - `FileState::Failed(String)` It did not work, for this reason, such as "No connection".
 
+### FlowItem
+
+A name in a `Theme::flow_menu`, and what it opens.
+
+- `FlowItem::new(name: impl Into<String>, content: impl Fn() -> El) -> FlowItem` A name that opens a panel with what `content` makes, each time anew.
+- `FlowItem::links(name: impl Into<String>, links: impl IntoIterator<Item = FlowLink>) -> FlowItem` A name that opens a panel with links, in two columns from five on.
+- `FlowItem::link(name: impl Into<String>, on_press: impl FnMut(&mut Ui)) -> FlowItem` A name that opens no panel, and calls `on_press` when it is pressed.
+
+### FlowLink
+
+A link in a panel of a `Theme::flow_menu`.
+
+- `FlowLink::new(name: impl Into<String>, on_press: impl FnMut(&mut Ui)) -> FlowLink` A link with this name, which calls `on_press`.
+- `.words(words: impl Into<String>) -> FlowLink` Says more about it, under its name.
+- `.icon(icon: IconId) -> FlowLink` Puts an icon before it.
+
 ### Eyes
 
 Two eyes that look where the pointer is, for a greeting, a field with a password or a page where nothing was found.
@@ -2131,6 +2164,26 @@ What a `Theme::route_map` draws, in logical pixels on a plane of the app's own, 
 - `.parks: Vec<Rect>` Parks and other green places.
 - `.water: Vec<(Vec<Point>, f32)>` Rivers and lakes, each as the points that it goes through and its width.
 - `.route: Vec<Point>` The way, from its start to its end.
+
+### GlobeOptions
+
+How a `Theme::globe` looks and moves. Has `Default`.
+
+- `.routes: Vec<(usize, usize)>` Ways through the air, each from one place to another by where they are in the list.
+- `.turns: f32` How many degrees a second the ball turns by itself, while no place is chosen and the pointer is not on it.
+- `.middle: (f32, f32)` How far north and east the middle is at first, in degrees.
+- `.help: String` What screen readers say about the keys.
+
+### GlobePlace
+
+A place on a `Theme::globe`.
+
+- `.name: String` Its name, which shows when the user points at it or chooses it.
+- `.lat: f32` How far north it is, in degrees.
+- `.lon: f32` How far east it is, in degrees.
+- `.tint: Option<Color>` The colour of its mark, if it is not that of the others.
+- `GlobePlace::new(name: impl Into<String>, lat: f32, lon: f32) -> GlobePlace` A place with a name, so many degrees north and east.
+- `.tint(tint: Color) -> GlobePlace` Gives its mark a colour.
 
 ### Picture
 
@@ -2227,6 +2280,45 @@ What a `Theme::range_slider` says of its knobs, and what it shows over its track
 - `.bars: Vec<f32>` How many things there are in each part of the track, from left to right, such as homes at a price.
 - `.step: f32` How far an arrow key moves a knob: 0.05 by default.
 
+### ScheduleAct
+
+What the user did on a `Theme::week_schedule`.
+
+- `ScheduleAct::Open(usize)` Pressed the event, or Enter on it.
+- `ScheduleAct::Change(usize, ScheduleEvent)` Moved the event or changed its length.
+- `ScheduleAct::Add(ScheduleEvent)` Pulled over free time, or pressed twice there.
+- `ScheduleAct::Remove(usize)` Pressed Delete on the event.
+
+### ScheduleEvent
+
+An event of a `Theme::week_schedule`: a meeting, a lesson, a shift.
+
+- `.name: String` What it is.
+- `.words: String` More about it, such as where it is.
+- `.day: Date` The day that it is on.
+- `.from: Time` When it begins.
+- `.to: Time` When it ends.
+- `.tint: Option<Color>` Its colour, or that of the theme's accent.
+- `ScheduleEvent::new(name: impl Into<String>, day: Date, from: Time, to: Time) -> ScheduleEvent` An event on this day, from one time to another.
+- `.words(words: impl Into<String>) -> ScheduleEvent` More about it, such as where it is.
+- `.tint(tint: Color) -> ScheduleEvent` Gives it a colour of its own.
+
+### ScheduleOptions
+
+The hours and the words of a `Theme::week_schedule`. Has `Default`.
+
+- `.calendar: CalendarOptions` The names of the days and the months, and the day of today, which is marked.
+- `.days: usize` How many days it shows, 7 by default.
+- `.now: Option<Time>` The time now.
+- `.hour: f32` The height of an hour, 52 by default.
+- `.first_hour: u8` The hour at the top at first, 8 by default.
+- `.step: u8` The minutes that an event moves by, 15 by default.
+- `.changes: bool` Whether the user can move, add and take away events.
+- `.halves: Option<[String; 2]>` What stands after the hours before noon and after it, such as "AM" and "PM", which then go from 12 to 11 twice.
+- `.to: String` The word between two times, for screen readers: "to".
+- `.lifted: String` What a screen reader says before the time of an event that is lifted: "Lifted".
+- `.help: String` How to move an event, for screen readers: "Press Space to lift it, the arrow keys to move it" and so on.
+
 ### Setting
 
 A setting on a `SettingsPage`: a title with the control that changes it.
@@ -2294,6 +2386,38 @@ Rows of cells under titles.
 - `.selected_rows(&self) -> Vec<usize>` The selected rows, from the top down.
 - `.select_rows(&self, ui: &mut Ui, rows: impl IntoIterator<Item = usize>)` Selects `rows` and no other ones, and scrolls to the first of them.
 - `.select(&self, ui: &mut Ui, row: Option<usize>)` Selects `row` and scrolls it into view, or selects none.
+
+### Tile
+
+A tile of `Theme::tiles`.
+
+- `Tile::new(name: impl Into<String>, child: impl Into<El>) -> Tile` A tile with `child` on it under its `name`.
+- `.beside(el: impl Into<El>) -> Tile` Puts `el` at the right of the name, such as a number or a button.
+- `.least(columns: usize, rows: usize) -> Tile` The least columns and rows that the user can make it, 2 and 2 by default.
+
+### TileOptions
+
+The grid of `Theme::tiles` and its words, to be said in the language of the app. Has `Default`.
+
+- `.columns: usize` How many columns the grid has, 12 by default.
+- `.width: f32` The least width of a column, 40 by default.
+- `.height: f32` The height of a row, 56 by default.
+- `.gap: f32` The room between two tiles, 12 by default.
+- `.column: String` The word in "Column 2".
+- `.row: String` The word in "row 1".
+- `.by: String` The word in "4 by 3", for the columns and the rows of a tile.
+- `.lifted: String` What a screen reader says before the place of a tile that is lifted: "Lifted".
+- `.help: String` How to move a tile, for screen readers: "Press Space to lift it, the arrow keys to move it" and so on.
+
+### TilePlace
+
+Where a tile of `Theme::tiles` is on the grid, and how many of its columns and rows it takes. Has `Default`.
+
+- `.column: usize` The first column, counted from 0.
+- `.row: usize` The first row, counted from 0.
+- `.columns: usize` How many columns it is wide.
+- `.rows: usize` How many rows it is high.
+- `TilePlace::new(column: usize, row: usize, columns: usize, rows: usize) -> TilePlace` A place at `column` and `row`, so many `columns` wide and `rows` high.
 
 ### Time
 
@@ -2430,7 +2554,7 @@ Moving backgrounds for `El::bg_shader`.
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -2448,7 +2572,7 @@ An app with no window.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
 - `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 - `.save(&mut self, path: &Path) -> Result<()>` Draws the current state, as `Headless::pixels` does, and writes it to `path` as a PNG.
 

@@ -2208,6 +2208,65 @@ messages to come.
 None of them asks for a frame at rest, and with reduced motion everything is at its new place at once.
 `cargo run --release -p organza-desktop --example everyday` shows all of them but the sortable list on one page.
 
+### Widgets that are half an app
+
+Five larger ones, each with its own keys, gestures and state. For nodes with links between them see the
+[`node_graph`](#nodes-with-links-and-a-plan-by-days).
+
+| Call | What it is |
+| --- | --- |
+| `tiles(tiles, places, options, on_change)` | The parts of a dashboard on a grid, which the user moves and makes larger or smaller |
+| `week_schedule(first, events, options, on_act)` | The days of a week with their hours, and events that are pulled to another time |
+| `picture_crop(image, area, options, on_change)` | A picture with a frame around the part to keep. `crop_image` makes a picture of the part |
+| `flow_menu(items, open)` | Names in a row that open one panel, which flows from name to name |
+| `globe(places, at, options, on_change)` | The earth as a ball of points, with places and routes on it |
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::{GlobeOptions, GlobePlace, Theme, Tile, TileOptions, TilePlace, Tone, Value};
+
+fn desk(theme: &Theme, at: &Value<Option<usize>>) -> El {
+    let offices = [GlobePlace::new("Berlin", 52.5, 13.4), GlobePlace::new("Nairobi", -1.3, 36.8)];
+    let options = GlobeOptions { routes: vec![(0, 1)], turns: 6., ..Default::default() };
+    // Set `at` from a list or a menu, and the globe turns to that office.
+    let globe = theme.globe(offices, at, &options, |_, at| println!("{at:?}")).access_label("Our offices");
+    let tiles = [
+        Tile::new("Our offices", globe.flex_1().min_h_0()).least(3, 4),
+        Tile::new("Orders", text("12,480").text_size(28.)).beside(theme.badge("+4%", Tone::Success)),
+    ];
+    let places = vec![TilePlace::new(0, 0, 5, 6), TilePlace::new(5, 0, 4, 2)];
+    let tiles = theme.tiles(tiles, places, &TileOptions::default(), |_, places| {
+        // Where each tile is now: keep it.
+        println!("{places:?}");
+    });
+    div().size_full().overflow_y_scroll().p(24.).child(tiles)
+}
+```
+
+**Tiles.** A tile is moved by its head and changes its size by its corner. The others make room, and all lie as high as
+they can. A tile is known by its name, so give each one of its own. What is on a tile and is to fill it takes
+`flex_1().min_h_0()`. For a narrow window give other places, on a grid of fewer `TileOptions::columns`.
+
+**A week.** The events are the app's: `on_act` says what the user did as a `ScheduleAct`. A moved event stays where it
+was put. A new one shows once the app adds it, and one to be removed goes once the app takes it away.
+`ScheduleOptions::calendar` has the names of the days and the day of today, `now` the time for the line in it, and
+`days` makes it a single day or a week of work. The schedule has no clock and knows no time zones.
+
+**Cropping.** The part is in shares of the picture, so it stays right for a larger copy of it. `CropOptions::aspect`
+keeps its form, `round` shows it as a circle, and `least` is the least size in pixels. `crop_image` copies pixels: call
+it when the user saves, not on each change.
+
+**The menu.** `FlowItem::links` opens links with an icon and some words, `FlowItem::new` what the app makes for it, and
+`FlowItem::link` opens nothing and is pressed. It opens under the pointer after a short while and at once by a press,
+and stays open on the way from the name to the panel.
+
+**The globe.** It draws the land roughly, from data that is in the crate, and asks no server. It is there to look at,
+not to measure on.
+
+A globe that turns asks for frames as long as it is in view and no place is chosen; the rest do not when nobody uses
+them. With reduced motion the globe does not turn by itself and everything is at its new place at once.
+`cargo run --release -p organza-desktop --example studio` shows all five on one page.
+
 ### Buttons with icons, and text areas
 
 `Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a
@@ -3783,6 +3842,9 @@ Each column of a board, and a sortable list, is a List of ListItems with their p
 help. A range slider is a Group of two Sliders, a place for files is a Button, and the row of a file a ListItem with how it goes as
 its value. A timeline is a List in which the item of now is selected, a grid of activity an Image whose value is the day that the
 keys are on, and the switch from light to dark a Switch. A tour and a viewer of pictures are Dialogs.
+Tiles and a schedule are Lists of ListItems too: the value of a tile is its place, and that of an event its day and
+time. A picture that is cropped is an Image and a globe a Group, with the part or the place that is chosen as the value.
+A flowing menu is a Group of PopUpButtons and Links.
 A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 

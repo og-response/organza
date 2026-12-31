@@ -341,6 +341,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::activity_grid` with `ActivityOptions`, `Theme::picture_grid` and `Theme::open_pictures` with `Picture` and
   `PictureOptions`, `Theme::open_tour` with `TourStep` and `TourOptions`, and `Theme::dark_switch` with `theme_wave`. The example
   `everyday` shows them on a page.
+- Five larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
+  `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, `Theme::flow_menu` with `FlowItem`
+  and `FlowLink`, and `Theme::globe` with `GlobePlace` and `GlobeOptions`. The example `studio` shows them on a page.
 - Toasts lie on each other as a pile that spreads under the pointer, and a pull to the right takes one away. `Toasts::add` shows a
   `Toast` with a sign, more words and a button, `Toasts::task` one for something that goes on, with a `ToastTask`, and
   `Toasts::set_theme` gives the next ones another look. They have the surface and the border of the theme.

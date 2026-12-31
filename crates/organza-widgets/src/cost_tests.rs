@@ -5,15 +5,16 @@
 
 use std::time::{Duration, Instant};
 
-use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
+use organza::{El, Menu, MenuItem, NodeId, Rect, Ui, div, point, size};
 
 use crate::test_support::*;
 use crate::{
-    ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date,
-    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphLink,
-    GraphNode, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting, SettingsOptions,
-    SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep,
-    TreeItem, Value, Voice, Work,
+    ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm,
+    CropOptions, Date, DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState,
+    FlowItem, FlowLink, GlobeOptions, GlobePlace, GraphLayout, GraphLink, GraphNode, Picture, PictureOptions, PlanSpan,
+    PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions, SettingsPage,
+    ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem, Tone,
+    TourOptions, TourStep, TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -330,6 +331,36 @@ fn two_pictures() -> [Picture; 2] {
     ["One", "Two"].map(|name| Picture::new(image, name).words("Six"))
 }
 
+/// Three tiles, of which the first is to go under the others.
+fn tiles(t: &Theme) -> El {
+    let places = vec![TilePlace::new(0, 0, 4, 1), TilePlace::new(4, 0, 4, 1), TilePlace::new(0, 1, 4, 1)];
+    t.tiles(WORDS.map(|word| Tile::new(word, div())), places, &TileOptions::default(), |_, _| {}).w(300.)
+}
+
+/// A week with three events.
+fn week(t: &Theme) -> El {
+    let monday = Date::new(2027, 1, 4).expect("a day");
+    let at = |hour| Time::new(hour, 0, 0).expect("a time");
+    let events = [0, 0, 3].map(|day| ScheduleEvent::new("One", monday.plus_days(day), at(9), at(10)));
+    t.week_schedule(monday, events.to_vec(), &ScheduleOptions::default(), |_, _| {}).h(300.)
+}
+
+fn crop(t: &Theme) -> El {
+    let part = Rect::new(0.2, 0.2, 0.4, 0.4);
+    t.picture_crop(an_image(), part, &CropOptions::default(), |_, _| {}).h(200.)
+}
+
+fn flow(t: &Theme) -> El {
+    let links = || WORDS.map(|word| FlowLink::new(word, |_| {}).words("Six"));
+    t.flow_menu([FlowItem::links("One", links()), FlowItem::links("Two", links())], None)
+}
+
+fn globe(t: &Theme) -> El {
+    let places = [GlobePlace::new("One", 50., 10.), GlobePlace::new("Two", 0., 40.)];
+    let options = GlobeOptions { routes: vec![(0, 1)], ..Default::default() };
+    t.globe(places, None, &options, |_, _| {})
+}
+
 /// The first card is lifted and put down one place further.
 fn put_on(ui: &mut Ui, _: NodeId) {
     ui.focus_next();
@@ -456,6 +487,11 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("sortable", cost(sortable(&t), put_on)),
         ("dark switch", cost(t.dark_switch("One", false, |_, _| {}), press_on(&[]))),
         ("picture grid", cost(t.picture_grid(two_pictures(), &PictureOptions::default()), |_, _| {})),
+        ("tiles", cost(tiles(&t), put_on)),
+        ("week schedule", cost(week(&t), put_on)),
+        ("picture crop", cost(crop(&t), key_right)),
+        ("flow menu", cost(flow(&t), press_on(&[1]))),
+        ("globe", cost(globe(&t), key_right)),
         ("pictures", cost_over(|ui, _| _ = t.open_pictures(ui, two_pictures(), 0, &PictureOptions::default()))),
         ("tour", cost_over(|ui, _| _ = t.open_tour(ui, WORDS.map(TourStep::new), &TourOptions::default(), |_, _| {}))),
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
@@ -586,6 +622,11 @@ fn every_widget_costs_what_the_table_says() {
         ("sortable", budget(18, 27, 16, 92, 30)),
         ("dark switch", budget(2, 11, 0, 1, 1)),
         ("picture grid", budget(4, 4, 0, 0, 0)),
+        ("tiles", budget(21, 21, 16, 91, 34)),
+        ("week schedule", budget(97, 188, 18, 235, 21)),
+        ("picture crop", budget(19, 12, 15, 343, 35)),
+        ("flow menu", budget(9, 14, 39, 128, 26)),
+        ("globe", budget(5, 1728, 2, 1856, 82)),
         ("pictures", budget(28, 37, 29, 555, 35)),
         ("tour", budget(18, 21, 21, 319, 49)),
         ("voice bead", budget(2, 2, 0, 0, 0)),
@@ -710,6 +751,11 @@ fn a_page_of_every_widget_rests() {
         .child(sortable(&t))
         .child(t.dark_switch("One", true, |_, _| {}))
         .child(t.picture_grid(two_pictures(), &PictureOptions::default()))
+        .child(tiles(&t))
+        .child(week(&t))
+        .child(crop(&t))
+        .child(flow(&t))
+        .child(globe(&t))
         .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
         .child(t.prompt_box("One", |_, _, _| {}).el())
         .child(node_graph(&t))
