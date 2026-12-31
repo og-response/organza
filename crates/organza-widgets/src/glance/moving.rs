@@ -1,10 +1,10 @@
 //! Numbers that go to new ones over a few frames, for what a canvas draws.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use organza::{Lasting, Local, Slot, Ui};
+use organza::{Lasting, Local, NodeId, Slot, Ui};
 
 /// How soon numbers get to the ones that the app sets: after this time a third of the way is left.
 pub(super) const GLIDE: Duration = Duration::from_millis(120);
@@ -23,7 +23,8 @@ pub(super) struct Moving {
     pace: Cell<Duration>,
     /// The time of the frame before, while they are on their way.
     before: Cell<Option<Instant>>,
-    runs: Cell<bool>,
+    /// The node whose frames move them, and what these frames hold. They end with the node, and then nothing holds it.
+    runs: RefCell<(Option<NodeId>, Weak<()>)>,
 }
 
 impl Lasting for Moving {
@@ -32,13 +33,18 @@ impl Lasting for Moving {
 
 impl Moving {
     pub(super) fn new(at: Vec<f32>) -> Local<Rc<Moving>> {
-        Local::of(&Rc::new(Moving {
+        Local::of(&Rc::new(Moving::at(at)))
+    }
+
+    /// The numbers themselves, for a state that has more than them.
+    pub(super) fn at(at: Vec<f32>) -> Moving {
+        Moving {
             now: RefCell::new(at.clone()),
             to: RefCell::new(at),
             pace: Cell::new(GLIDE),
             before: Cell::new(None),
-            runs: Cell::new(false),
-        }))
+            runs: RefCell::default(),
+        }
     }
 
     pub(super) fn now(&self) -> Vec<f32> {
@@ -51,7 +57,7 @@ impl Moving {
 
     /// Whether they rest.
     pub(super) fn rests(&self) -> bool {
-        !self.runs.get()
+        self.runs.borrow().1.strong_count() == 0
     }
 
     /// Puts them at `at`, from where they go on.
@@ -80,22 +86,28 @@ impl Moving {
         self.now.borrow_mut().resize(count, last);
         let Some(node) = face.get().filter(|_| !ui.reduced_motion() && !pace.is_zero()) else {
             self.now.replace(self.to.borrow().clone());
-            self.runs.set(false);
+            self.runs.take();
             if let Some(node) = face.get() {
-                ui.stop_animation(node);
+                ui.stop_own_animation(node);
                 ui.repaint(node);
             }
             return step(ui, &self.now());
         };
-        if self.runs.replace(true) {
+        if !self.rests() && self.runs.borrow().0 == Some(node) {
             return;
         }
         self.before.set(None);
-        let me = self.clone();
-        ui.animate_loop(node, LONG, move |ui, node, _| {
+        let (me, held) = (self.clone(), Rc::new(()));
+        self.runs.replace((Some(node), Rc::downgrade(&held)));
+        // The app may animate the element too, so this is an animation of the widget.
+        ui.animate_own_loop(node, LONG, move |ui, node, _| {
+            // Another node may show them by now.
+            if !std::ptr::eq(me.runs.borrow().1.as_ptr(), Rc::as_ptr(&held)) {
+                return ui.stop_own_animation(node);
+            }
             if me.step(ui) {
-                me.runs.set(false);
-                ui.stop_animation(node);
+                me.runs.take();
+                ui.stop_own_animation(node);
             }
             step(ui, &me.now());
             ui.repaint(node);

@@ -374,3 +374,153 @@ fn a_level_drawn_again_by_a_view_still_tells_the_app() {
         assert!((view.read(|s| *s) - wanted).abs() < 1e-5);
     }
 }
+
+#[test]
+fn eyes_taken_off_the_page_in_a_blink_open_when_they_come_back() {
+    let theme = Theme::light();
+    let eyes = theme.eyes();
+    let kept = eyes.clone();
+    let view = View::new(true, move |shown: &bool, _: &View<bool>| {
+        let page = div().size_full();
+        if *shown { page.child(kept.el()) } else { page.child(organza::text("away")) }
+    });
+    let mut ui = ui_with(view.el());
+    let start = Instant::now();
+    ui.start_frame(start);
+    ui.prepare();
+    eyes.blink(&mut ui);
+    let mut now = run(&mut ui, start, 2. / 60.);
+    view.update(&mut ui, |s| *s = false);
+    now = run(&mut ui, now, 0.5);
+    view.update(&mut ui, |s| *s = true);
+    now = run(&mut ui, now, 0.5);
+    eyes.blink(&mut ui);
+    run(&mut ui, now, 1.);
+    assert_eq!(height_of(&ui, theme.on_accent), 24.);
+}
+
+#[test]
+fn a_line_moves_also_after_the_app_animated_its_element() {
+    let theme = Theme::light();
+    let value = Value::new(vec![1., 2., 3.]);
+    let mut ui = ui_with(div().w(200.).child(theme.sparkline(value.clone())));
+    let node = widget(&ui);
+    let node = ui.children(node).first().copied().unwrap_or(node);
+    let start = Instant::now();
+    ui.start_frame(start);
+    ui.prepare();
+    value.set(&mut ui, vec![3., 1., 2.]);
+    let now = run(&mut ui, start, 2. / 60.);
+    ui.animate(node, Duration::from_millis(100), |ui, id, t| ui.set_opacity(id, 0.5 + t / 2.));
+    let now = run(&mut ui, now, 1.);
+    value.set(&mut ui, vec![1., 2., 3.]);
+    run(&mut ui, now, 1.);
+    let fresh = ui_with(div().w(200.).child(theme.sparkline(vec![1., 2., 3.])));
+    assert_eq!(drawn(&ui).len(), drawn(&fresh).len());
+    assert_eq!(drawn(&ui), drawn(&fresh));
+}
+
+#[test]
+fn an_animation_of_the_app_goes_on_when_the_value_is_set() {
+    let theme = Theme::light();
+    let value = Value::new(vec![1., 2., 3.]);
+    let mut ui = ui_with(div().w(200.).child(theme.sparkline(value.clone())));
+    let node = widget(&ui);
+    let node = ui.children(node).first().copied().unwrap_or(node);
+    let start = Instant::now();
+    ui.start_frame(start);
+    ui.prepare();
+    ui.animate(node, Duration::from_millis(300), |ui, id, t| ui.set_opacity(id, t));
+    let now = run(&mut ui, start, 2. / 60.);
+    value.set(&mut ui, vec![3., 1., 2.]);
+    run(&mut ui, now, 1.);
+    assert_eq!(ui.paint(node).unwrap().opacity, 1.);
+}
+
+#[test]
+fn two_kept_lines_that_take_turns_have_their_own_traces() {
+    let theme = Theme::light();
+    let (heart, breath) = (theme.pulse_line(6, 0. ..=1.), theme.pulse_line(6, 0. ..=1.));
+    let mut none = ui_with(div());
+    for _ in 0..4 {
+        heart.push(&mut none, 0.9);
+    }
+    breath.push(&mut none, 0.1);
+    let alone = drawn(&ui_with(div().w(200.).child(breath.el()))).len();
+    let (a, b) = (heart.clone(), breath.clone());
+    let view =
+        View::new(true, move |first: &bool, _: &View<bool>| div().w(200.).child(if *first { a.el() } else { b.el() }));
+    let mut ui = ui_with(view.el());
+    ui.prepare();
+    view.update(&mut ui, |f| *f = false);
+    ui.prepare();
+    assert_eq!(drawn(&ui).len(), alone);
+}
+
+#[test]
+fn a_strip_of_no_days_and_no_bars_take_a_tab() {
+    let theme = Theme::light();
+    let mut ui = ui_with(
+        div()
+            .w(200.)
+            .child(theme.day_strip(Date::MIN, 0, 0, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.pick_bars(&[], 0, |_, _| {})),
+    );
+    tab(&mut ui);
+    ui.prepare();
+}
+
+#[test]
+fn a_countdown_from_the_longest_time_counts() {
+    let mut ui = ui_with(Theme::light().countdown(Duration::MAX, |_| {}));
+    let clock = widget(&ui);
+    let says = |ui: &Ui| ui.access(clock).unwrap().label.clone().unwrap();
+    assert_eq!(says(&ui), "876000:00:00");
+    run(&mut ui, Instant::now(), 1.1);
+    assert_eq!(says(&ui), "875999:59:59");
+}
+
+#[test]
+fn two_kept_pairs_of_eyes_that_take_turns_look_for_themselves() {
+    let theme = Theme::light();
+    let (one, other) = (theme.eyes(), theme.eyes());
+    let (a, b) = (one.clone(), other.clone());
+    let view = View::new(true, move |first: &bool, _: &View<bool>| {
+        div().size_full().child(if *first { a.el() } else { b.el() })
+    });
+    let mut ui = ui_with(view.el());
+    let ahead = drawn(&ui);
+    move_to(&mut ui, point(300., 200.));
+    one.look(&mut ui);
+    run(&mut ui, Instant::now(), 1.);
+    assert_ne!(drawn(&ui), ahead);
+    view.update(&mut ui, |first| *first = false);
+    ui.prepare();
+    assert_eq!(drawn(&ui), ahead, "the other pair has not looked yet");
+}
+
+/// A view that makes its handles anew each time keeps what they show.
+#[test]
+fn a_line_made_anew_by_a_view_keeps_its_values() {
+    let last = Rc::new(std::cell::RefCell::new(None));
+    let kept = last.clone();
+    let view = View::new(0, move |_: &i32, _: &View<i32>| {
+        let line = Theme::light().pulse_line(6, 0. ..=1.);
+        kept.replace(Some(line.clone()));
+        div().w(200.).child(line.el())
+    });
+    let mut ui = ui_with(view.el());
+    let push = |ui: &mut Ui| {
+        let line = last.borrow().clone().unwrap();
+        line.push(ui, 0.5);
+        ui.prepare();
+    };
+    push(&mut ui);
+    push(&mut ui);
+    let before = drawn(&ui);
+    view.update(&mut ui, |n| *n += 1);
+    ui.prepare();
+    assert_eq!(drawn(&ui), before);
+    push(&mut ui);
+    assert!(drawn(&ui).len() > before.len());
+}

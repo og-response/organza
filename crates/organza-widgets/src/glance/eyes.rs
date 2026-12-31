@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
-use organza::{Canvas, Color, Corners, El, Local, Point, Rect, Slot, Ui, canvas, point};
+use organza::{Canvas, Color, Corners, El, Lasting, Local, Point, Rect, Slot, Ui, canvas, point};
 
 use super::dot;
 use super::moving::{FOLLOW, Moving};
 use crate::Theme;
+use crate::kept::Made;
 
 /// The size of both eyes, the space between them, and the radius of a pupil and of the light in it.
 const WIDTH: f32 = 52.;
@@ -38,10 +39,25 @@ const FAR: f32 = 90.;
 #[derive(Clone)]
 pub struct Eyes {
     node: Slot,
-    /// Where they look, from -1 to 1 across and down, and how far they are open, from 0 to 1.
-    moving: Local<Rc<Moving>>,
+    gaze: Local<Rc<Gaze>>,
     white: Color,
     pupil: Color,
+}
+
+/// What a pair of eyes does now.
+struct Gaze {
+    /// Where they look, from -1 to 1 across and down, and how far they are open, from 0 to 1.
+    moving: Rc<Moving>,
+    made: Made,
+}
+
+impl Lasting for Gaze {
+    /// A pair that a view makes anew each time goes on. One that the app keeps looks for itself.
+    fn fits(&self, next: &Self) -> bool {
+        std::ptr::eq(self, next) || self.made.is_before(&next.made)
+    }
+
+    fn go_on(self: &Rc<Self>, _: &mut Ui, _: &Rc<Self>) {}
 }
 
 /// Open eyes that look ahead.
@@ -59,16 +75,18 @@ impl Theme {
     /// Two eyes that look at the pointer. They are drawn to lie on the accent colour, as in a
     /// [`Theme::primary_button`]. See [`Eyes`].
     pub fn eyes(&self) -> Eyes {
-        Eyes { node: Slot::default(), moving: Moving::new(AHEAD.to_vec()), white: self.on_accent, pupil: self.accent }
+        let gaze = Rc::new(Gaze { moving: Rc::new(Moving::at(AHEAD.to_vec())), made: Made::now() });
+        Eyes { node: Slot::default(), gaze: Local::of(&gaze), white: self.on_accent, pupil: self.accent }
     }
 }
 
 impl Eyes {
     /// The eyes for the page, 52 by 24 px. They have one place there, and a screen reader does not mention them.
     pub fn el(&self) -> El {
-        let (moving, white, pupil) = (self.moving.clone(), self.white, self.pupil);
+        self.gaze.get().made.note_drawn();
+        let (gaze, white, pupil) = (self.gaze.clone(), self.white, self.pupil);
         let face = canvas(move |c: &mut Canvas| {
-            let &[x, y, open] = &*moving.get().now() else { return };
+            let &[x, y, open] = &*gaze.get().moving.now() else { return };
             let (wide, high) = ((c.size.w - GAP) / 2., (c.size.h * open).max(2.));
             for left in [0., wide + GAP] {
                 let eye = Rect::new(left, (c.size.h - high) / 2., wide, high);
@@ -82,7 +100,7 @@ impl Eyes {
                 }
             }
         });
-        face.local(&self.moving).slot(&self.node).access_hidden().flex_shrink_0().w(WIDTH).h(HEIGHT)
+        face.local(&self.gaze).slot(&self.node).access_hidden().flex_shrink_0().w(WIDTH).h(HEIGHT)
     }
 
     /// Has them look at the pointer, or ahead when it is not over the window.
@@ -90,12 +108,13 @@ impl Eyes {
         let Some(node) = self.node.get() else { return };
         let Some(eyes) = ui.drawn_bounds(node) else { return };
         let to = ui.pointer().map_or(point(0., 0.), |p| towards(eyes, p));
-        self.moving.get().go(ui, &self.node, vec![to.x, to.y, 1.], FOLLOW);
+        self.gaze.get().moving.go(ui, &self.node, vec![to.x, to.y, 1.], FOLLOW);
     }
 
     /// Has them blink once.
     pub fn blink(&self, ui: &mut Ui) {
-        let moving = self.moving.get();
+        let gaze = self.gaze.get();
+        let moving = &gaze.moving;
         let now = moving.now();
         // They are shut at once and open again.
         moving.put(vec![now[0], now[1], 0.]);

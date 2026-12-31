@@ -4,10 +4,11 @@ use std::cell::RefCell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use organza::{Canvas, Color, El, Local, Point, Role, Slot, Ui, canvas, point};
+use organza::{Canvas, Color, El, Lasting, Local, Point, Role, Slot, Ui, canvas, point};
 
 use super::{marker, unit};
 use crate::Theme;
+use crate::kept::Made;
 
 /// The height of a line that the app does not size, the width of its stroke, and the radius of the dot at its head.
 const HEIGHT: f32 = 56.;
@@ -16,13 +17,25 @@ const DOT: f32 = 3.5;
 /// The share of the line before its head that is wiped already.
 const WIPED: f32 = 0.08;
 
-/// The values that show, and the place that the next one gets. All lines of one length go on with what they have.
-#[derive(Clone, Debug)]
-struct Trace(Rc<RefCell<(Vec<Option<f32>>, usize)>>);
+/// The values that show, and the place that the next one gets.
+struct Trace {
+    values: RefCell<(Vec<Option<f32>>, usize)>,
+    made: Made,
+}
 
-impl PartialEq for Trace {
-    fn eq(&self, other: &Trace) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.0.borrow().0.len() == other.0.borrow().0.len()
+impl Lasting for Trace {
+    /// A line that a view makes anew each time goes on with what it has. One that the app keeps has a trace of its own.
+    fn fits(&self, next: &Self) -> bool {
+        let is_as_long = self.values.borrow().0.len() == next.values.borrow().0.len();
+        std::ptr::eq(self, next) || is_as_long && self.made.is_before(&next.made)
+    }
+
+    fn go_on(self: &Rc<Self>, _: &mut Ui, _: &Rc<Self>) {}
+}
+
+impl std::fmt::Debug for Trace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Trace").field(&self.values.borrow().0).finish()
     }
 }
 
@@ -43,7 +56,7 @@ impl PartialEq for Trace {
 /// ```
 #[derive(Clone, Debug)]
 pub struct PulseLine {
-    trace: Local<Trace>,
+    trace: Local<Rc<Trace>>,
     node: Slot,
     ends: (f32, f32),
     ink: Color,
@@ -55,7 +68,10 @@ impl Theme {
     /// and its top. See [`PulseLine`].
     pub fn pulse_line(&self, count: usize, range: RangeInclusive<f32>) -> PulseLine {
         PulseLine {
-            trace: Local::new(Trace(Rc::new(RefCell::new((vec![None; count.max(2)], 0))))),
+            trace: Local::of(&Rc::new(Trace {
+                values: RefCell::new((vec![None; count.max(2)], 0)),
+                made: Made::now(),
+            })),
             node: Slot::default(),
             ends: (*range.start(), *range.end()),
             ink: self.accent,
@@ -67,10 +83,11 @@ impl Theme {
 impl PulseLine {
     /// The line for the page, as wide as its parent and 56 px high. It has one place there. Give it an `access_label`.
     pub fn el(&self) -> El {
+        self.trace.get().made.note_drawn();
         let (trace, (least, most), ink, behind) = (self.trace.clone(), self.ends, self.ink, self.behind);
         canvas(move |c: &mut Canvas| {
             let trace = trace.get();
-            let (values, next) = &*trace.0.borrow();
+            let (values, next) = &*trace.values.borrow();
             let (count, edge, size) = (values.len(), 2.4 * DOT, c.size);
             let place = |i: usize| -> Option<Point> {
                 let share = unit((values[i]? - least) / (most - least));
@@ -107,7 +124,7 @@ impl PulseLine {
     pub fn push(&self, ui: &mut Ui, value: f32) {
         {
             let trace = self.trace.get();
-            let (values, next) = &mut *trace.0.borrow_mut();
+            let (values, next) = &mut *trace.values.borrow_mut();
             values[*next] = Some(value).filter(|v| v.is_finite());
             *next = (*next + 1) % values.len();
         }

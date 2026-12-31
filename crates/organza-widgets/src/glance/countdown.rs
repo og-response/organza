@@ -15,6 +15,8 @@ const WIDTH: f32 = 44.;
 const PAD: f32 = 8.;
 const LARGE: f32 = 1.4;
 const SECOND: Duration = Duration::from_secs(1);
+/// What is left at most, a hundred years: a clock may not reach the end of a longer time.
+const MOST: Duration = Duration::from_secs(100 * 365 * 24 * 3600);
 
 /// The state of a countdown.
 struct Countdown {
@@ -33,6 +35,7 @@ struct Countdown {
 
 /// The seconds to show for `left`: one that has begun counts, so that 0 shows at the end and not before.
 fn seconds(left: Duration) -> u64 {
+    let left = left.min(MOST);
     left.as_secs() + u64::from(left.subsec_nanos() > 0)
 }
 
@@ -51,7 +54,7 @@ impl Countdown {
         let Some(clock) = self.clock.get() else { return };
         let now = ui.frame_time();
         let was = self.left.get();
-        let end = self.end.get().unwrap_or(now + was);
+        let end = self.end.get().unwrap_or(now + was.min(MOST));
         self.end.set(Some(end));
         let left = end.saturating_duration_since(now);
         self.left.put(left);
@@ -106,8 +109,8 @@ impl Lasting for Countdown {
 impl Theme {
     /// The time that is `left`, in boxes for the hours, the minutes and the seconds, whose digits roll. It counts down by
     /// itself from its first frame on, wakes the app once a second, and calls `on_end` when nothing is left. Give it a
-    /// [`Value`] to read what is left, or to set another time: it counts on from there. A screen reader finds the time
-    /// as its label.
+    /// [`Value`] to read what is left, or to set another time: it counts on from there. A time over a hundred years counts
+    /// as a hundred. A screen reader finds the time as its label.
     pub fn countdown(&self, left: impl Into<Value<Duration>>, mut on_end: impl FnMut(&mut Ui) + 'static) -> El {
         let left = left.into();
         let shown = split(seconds(left.get()));
