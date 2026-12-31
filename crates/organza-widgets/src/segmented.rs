@@ -101,7 +101,7 @@ impl Theme {
 /// Moves the pill from `before` to `to`, shares of the control with `count` segments. It is
 /// laid out there at once, and drawn on its way there from where it is now, so
 /// that the slide itself lays out nothing.
-fn slide(ui: &mut Ui, pill: NodeId, before: Option<f32>, to: f32, count: usize) {
+pub(crate) fn slide(ui: &mut Ui, pill: NodeId, before: Option<f32>, to: f32, count: usize) {
     let (Some(paint), Some(bounds)) = (ui.paint(pill), ui.bounds(pill)) else { return };
     let left = before.unwrap_or(to);
     let from = paint.transform.translate.x + (left - to) * bounds.w * count as f32;

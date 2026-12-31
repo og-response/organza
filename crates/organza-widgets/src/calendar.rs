@@ -79,7 +79,7 @@ impl CalendarOptions {
     }
 
     /// Such as "29 December 2026".
-    fn words(&self, date: Date) -> String {
+    pub(crate) fn words(&self, date: Date) -> String {
         format!("{} {}", date.day(), self.month(date))
     }
 

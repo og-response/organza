@@ -389,6 +389,13 @@ pub(crate) struct Timer {
 }
 
 impl Ui {
+    /// The time that this frame is for, by which timers and animations go. For something that counts time: read it here
+    /// and not from the clock, and it stays right also in a [`Headless`](https://docs.rs/organza-desktop) window, whose
+    /// time goes by its frames.
+    pub fn frame_time(&self) -> Instant {
+        self.now
+    }
+
     /// Calls `f` once, `wait` from now, for a message that goes away by itself
     /// or a step every second. No frame runs while it waits: the platform sleeps
     /// until then. The call comes before layout, so what it changes is shown in

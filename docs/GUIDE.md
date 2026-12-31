@@ -2570,6 +2570,57 @@ is a handle: `set` shows other values, and only what differs is changed, so a ch
 second. The colours of the series are told apart by people who see fewer colours, in both themes. There is one axis and no
 zoom, and a chart draws all of its points: give it as many as it is wide, not a million.
 
+### Cards that say one thing
+
+A dashboard is made of small cards, each with one number, one picture or one control. `Theme::soft_card` is the card: large
+corners and a soft shadow in place of a border. For what lies on it there are:
+
+| To show | |
+| --- | --- |
+| How far something is | `progress_ring`, `journey` with a mark on a bow, `route_map` with a way on a small map |
+| How a number went | `sparkline`, `dot_columns`, `pulse_line` for values that come one after the other |
+| Time | `countdown`, `day_strip` with a few days of which one is chosen |
+| People | `avatar_group`, and `eyes` that look at the pointer |
+
+| To set | |
+| --- | --- |
+| A value | `dial`, `level` for a volume or a brightness, `waveform` for the place in a sound |
+| On or off | `play_button`, `round_toggle` |
+| One of a few amounts | `pick_bars` |
+
+```rust
+use organza::{El, FONT_SEMIBOLD, div, text};
+use organza_widgets::{Theme, Value};
+
+fn storage(theme: &Theme) -> El {
+    let (used, percent) = (Value::new(0.72_f32), Value::new(72.));
+    let number = theme.rolling_number(&percent, |v| format!("{v:.0}%")).font_weight(FONT_SEMIBOLD);
+    let ring = theme.progress_ring(&used).size(72.).access_label("Disk in use").child(number);
+    let clean = theme.button("Clean up").on_click(move |ui, _| {
+        used.set(ui, 0.38);
+        percent.set(ui, 38.);
+    });
+    let words = div().flex_col().items_start().gap(8.).child(text("Disk").font_weight(FONT_SEMIBOLD)).child(clean);
+    theme.soft_card().flex_row().items_center().gap(16.).p(20.).child(ring).child(words)
+}
+
+fn heating(theme: &Theme) -> El {
+    let shown = Value::new(21.);
+    let number = theme.rolling_number(&shown, |v| format!("{v:.1}°"));
+    let dial = theme.dial(21., 14. ..=28., 0.5, move |ui, warm| shown.set(ui, warm.into()));
+    theme.soft_card().p(20.).child(dial.access_label("Warmth of the kitchen").child(number))
+}
+```
+
+Most of them take a [`Value`](#a-page-that-follows-from-its-state): set it, and what is drawn goes to the new one from where it is, also when you set
+it again on the way or at every frame. A press, a drag and the arrow keys set those that a hand sets. With reduced motion they
+are there at once. All ask for no frame at rest: a `countdown` wakes the app once a second. `pulse_line` and `eyes` are handles: put
+their `el()` on the page, and `push` a value or let them `blink`. `route_map` draws the streets that you give it in a `RoutePlan`. It
+loads nothing, and is no map of the world.
+
+`cargo run --release -p organza-desktop --example cards` shows a page of nineteen such cards, and `-- dark` the same at night.
+Each is a function of its own, to copy into an app.
+
 ### Two texts compared
 
 `Theme::diff(lang, before, after)` shows what changed between two texts, with the colours of the language, a sign for each line
@@ -3361,6 +3412,9 @@ fn clock(ui: &mut Ui) -> Clock {
     Clock { ticks: 0, next: Instant::now() + Duration::from_secs(1), label }
 }
 ```
+
+What moves by itself should go by `Ui::frame_time`, the time of the frame that runs, and not by the clock of the computer: then a
+page without a window draws the same pictures each time.
 
 A timer of one node needs no `App`. `Ui::after(id, wait, f)` calls `f` once, `wait` from
 now, and draws no frame before that. A node has one such timer: a new one replaces it,

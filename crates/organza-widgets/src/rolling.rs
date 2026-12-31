@@ -271,6 +271,8 @@ impl Theme {
             .role(Role::Text)
             .access_label(shown)
             .flex_row()
+            // A digit is a window of one line, also in a number that is higher than its line.
+            .items_start()
             .tabular_numbers()
             .line_height_times(LINE)
             .children(parts)
@@ -408,6 +410,19 @@ mod tests {
             let number = child(&ui, widget(&ui), 0);
             assert_eq!(ui.bounds(child(&ui, number, 1)).unwrap().h, line);
         }
+    }
+
+    #[test]
+    fn a_number_that_a_row_makes_higher_has_its_digits_beside_its_words() {
+        let row = div().flex_row().child(number(&Value::new(9.0))).child(div().w(10.).h(90.));
+        let ui = ui_with(row);
+        let number = child(&ui, widget(&ui), 0);
+        let of = |index| ui.bounds(child(&ui, number, index)).unwrap();
+        assert_eq!((ui.bounds(number).unwrap().h, of(0).h), (90., of(1).h));
+        // The strip begins nine lines above the first one.
+        let strip = child(&ui, child(&ui, number, 1), 1);
+        assert_eq!(ui.bounds(strip).unwrap().y, of(1).y - 9. * (of(1).h));
+        assert!(of(1).h < 30., "a digit is one line high");
     }
 
     #[test]

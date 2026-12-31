@@ -8,8 +8,8 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, Series, Setting,
-    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
+    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, RoutePlan, Series,
+    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
 };
 
 /// A generator of numbers for the random test.
@@ -189,6 +189,63 @@ fn draw_large(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// Those for the cards of a dashboard.
+fn draw_glance(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let share = || view.on_value(|s: &mut State, v| s.share = v);
+    let turn = || view.on_value(|s: &mut State, on| s.on = on);
+    let bars: Vec<(&str, f32)> = names.iter().enumerate().map(|(i, &name)| (name, i as f32 + state.share)).collect();
+    let values: Vec<f32> = bars.iter().map(|bar| bar.1).collect();
+    let people: Vec<_> = names.iter().map(|&name| (name, None)).collect();
+    let most = if state.tip { 1. } else { 2. };
+    let route = vec![point(0., 0.), point(0., -90.), point(state.most as f32, -90.)];
+    let today = Date::new(2026, 12, 30);
+    let rows = [
+        theme.progress_ring(state.share).child(text("Done")),
+        theme.dial(state.share, 0. ..=most, 0.1, share()),
+        theme.level(an_icon(), state.share, share()),
+        theme.waveform(values.iter().copied(), state.share, share()),
+        theme.sparkline(values.clone()),
+        theme.dot_columns(values, 0..1),
+        theme.pick_bars(&bars, state.chosen, chosen()),
+        theme.day_strip(
+            Date::new(2026, 12, 29).unwrap(),
+            state.options,
+            state.chosen,
+            &CalendarOptions { today: today.filter(|_| state.tip), ..Default::default() },
+            chosen(),
+        ),
+        theme.play_button("Play", state.on, turn()),
+        theme.round_toggle(an_icon(), "Bell", state.on, turn()),
+        theme.avatar_group(&people, 2),
+        theme.journey(state.share, text(">")),
+        theme.route_map(RoutePlan { route, ..Default::default() }, state.share),
+        theme.countdown(Duration::ZERO, |_| {}),
+        theme.pulse_line(20, 0. ..=1.).el(),
+        theme.soft_card().child(theme.eyes().el()),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// The same with a state that does not follow them.
+fn unheard_glance(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let bars = NAMES.map(|name| (name, name.len() as f32));
+    let first = Date::new(2026, 12, 29).unwrap();
+    let rows = [
+        theme.dial(5., 0. ..=9., 0.5, |_, _| {}),
+        theme.level(an_icon(), 0.3, |_, _| {}),
+        theme.waveform([0.3, 0.8, 0.1], 0.2, |_, _| {}),
+        theme.pick_bars(&bars, 1, |_, _| {}),
+        theme.day_strip(first, 5, 1, &CalendarOptions::default(), |_, _| {}),
+        theme.play_button("Play", false, |_, _| {}),
+        theme.round_toggle(an_icon(), "Bell", true, |_, _| {}),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 /// What stands in depth.
 fn draw_depth(state: &State, view: &View<State>) -> El {
     let theme = if state.dark { Theme::dark() } else { Theme::light() };
@@ -325,6 +382,11 @@ fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_large);
+}
+
+#[test]
+fn a_page_of_cards_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_glance);
 }
 
 #[test]
@@ -501,6 +563,11 @@ fn a_page_of_bars_and_ways_drawn_again_keeps_what_the_user_did() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_keeps_what_the_user_did() {
     keeps_what_the_user_did(unheard_large);
+}
+
+#[test]
+fn a_page_of_cards_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_glance);
 }
 
 fn keeps_what_the_user_did(unheard: fn(&bool, &View<bool>) -> El) {

@@ -1,0 +1,23 @@
+{
+  "package": "organza-desktop",
+  "example": "cards",
+  "steps": [
+    { "wait": 1 },
+    { "picture": "start" },
+    { "click": [581, 73] },
+    { "click": [377, 265], "wait": 2 },
+    { "picture": "plays", "differs": "start" },
+    { "drag": [545, 380], "to": [565, 450] },
+    { "drag": [825, 285], "to": [825, 222] },
+    { "drag": [893, 265], "to": [893, 300] },
+    { "click": [899, 130] },
+    { "press": "left" },
+    { "click": [760, 230], "wait": 1 },
+    { "picture": "set", "differs": "plays" },
+    { "click": [194, 460], "wait": 0.2 },
+    { "picture": "on-the-way", "differs": "set" },
+    { "move": [640, 480] },
+    { "scroll": [0, 700], "wait": 1.5 },
+    { "picture": "end", "differs": "on-the-way" }
+  ]
+}

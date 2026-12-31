@@ -360,6 +360,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.input_lines(&self, id: NodeId) -> Vec<Range<usize>>` The bytes on each line of the input `id`, as its box wraps them.
 - `.input_seen(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the input `id` that are not scrolled out of its box: the letters of its one line, or whole lines.
 - `.input_stops(&self, id: NodeId) -> Vec<usize>` The bytes of the input `id` where the caret can stand, from 0 to the end of the text.
+- `.frame_time(&self) -> Instant` The time that this frame is for, by which timers and animations go.
 - `.after(&mut self, id: NodeId, wait: Duration, f: impl FnOnce(&mut Ui, NodeId))` Calls `f` once, `wait` from now, for a message that goes away by itself or a step every second.
 - `.stop_timer(&mut self, id: NodeId)` Ends the timer of the node, if it has one.
 - `.animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` once a frame with the position of `timing`, from 0 at the first frame to 1 at the last.
@@ -1641,6 +1642,23 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
+- `.pick_bars(&self, bars: &[(&str, f32)], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A few bars side by side with a name under each, such as the days of a week, of which the `chosen` one has the accent colour.
+- `.countdown(&self, left: impl Into<Value<Duration>>, on_end: impl FnMut(&mut Ui)) -> El` The time that is `left`, in boxes for the hours, the minutes and the seconds, whose digits roll.
+- `.day_strip(&self, first: Date, count: usize, chosen: impl Into<Value<usize>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, usize)) -> El` The `count` days from `first` on side by side, with a pill on the `chosen` one, which counts from 0.
+- `.dial(&self, value: impl Into<Value<f32>>, range: RangeInclusive<f32>, step: f32, on_change: impl FnMut(&mut Ui, f32)) -> El` A dial with a scale of lines from the first to the last value of `range`, lit up to `value`.
+- `.dot_columns(&self, values: impl Into<Value<Vec<f32>>>, marked: Range<usize>) -> El` Columns of dots, one for each of `values`: the more dots, the larger the value.
+- `.eyes(&self) -> Eyes` Two eyes that look at the pointer.
+- `.journey(&self, value: impl Into<Value<f32>>, mark: impl Into<El>) -> El` A way in a bow from one place to another, with `mark` on it as far as `value` says, from 0 to 1: a flight, a delivery or a ride.
+- `.level(&self, picture: IconId, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` A tall level that is filled from its foot as far as `value` says, from 0 to 1, with `picture` in the fill: for the volume or the light, where a thumb takes it.
+- `.route_map(&self, plan: RoutePlan, value: impl Into<Value<f32>>) -> El` A small map with a way on it and an arrow as far along as `value` says, from 0 for its start to 1 for its end.
+- `.avatar_group(&self, people: &[(&str, Option<ImageId>)], most: usize) -> El` The `people`, each with a name and perhaps a picture, as round pictures that lie over each other.
+- `.play_button(&self, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A round button in the accent colour that starts and stops something, such as a sound or a download: a triangle while it is off, and two bars while it is `on`, that is while it plays.
+- `.round_toggle(&self, picture: IconId, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A round button with an icon that stays pressed, for something that is on or off, such as the network or the dark look: in the accent colour while it is `on`, and pale while it is not.
+- `.pulse_line(&self, count: usize, range: RangeInclusive<f32>) -> PulseLine` A line with room for `count` values, two at least, which come one after the other.
+- `.progress_ring(&self, value: impl Into<Value<f32>>) -> El` A ring that is filled as far as `value` says, from 0 to 1, in the accent colour.
+- `.sparkline(&self, values: impl Into<Value<Vec<f32>>>) -> El` A small line through `values`, with a light fill under it and a dot at the last one, for the course of a number that stands beside it.
+- `.waveform(&self, levels: impl IntoIterator<Item = f32>, place: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` The wave of a sound as a row of bars, for a voice message or a player.
+- `.soft_card(&self) -> El` A card without an edge, which soft shadows lift from the page: round corners and more room than `Theme::card` has.
 - `.hover_card(&self, el: El, content: impl Fn() -> El) -> El` Shows a panel with `content` under `el` when the pointer has been on it for half a second, or when `el` has the focus from the keyboard for as long: who is behind a name, say, or where a link goes.
 - `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
 - `.open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId` Opens `menu` under `owner`, or above it when there is no room below, as the menu of a button does: for an `icon_button` with three dots, say, from whose `on_click` you call it with the id that it gets.
@@ -1920,6 +1938,30 @@ A control with a label, made with `Theme::field`.
 
 - `.hint(hint: &str) -> Field` Shows `hint` under the control while there is no error.
 - `.error(error: impl Into<Value<Option<String>>>) -> Field` Marks the control as wrong while `error` is there, and shows its words in the danger colour in the place of the hint.
+
+### Eyes
+
+Two eyes that look where the pointer is, for a greeting, a field with a password or a page where nothing was found.
+
+- `.el(&self) -> El` The eyes for the page, 52 by 24 px.
+- `.look(&self, ui: &mut Ui)` Has them look at the pointer, or ahead when it is not over the window.
+- `.blink(&self, ui: &mut Ui)` Has them blink once.
+
+### PulseLine
+
+A line that values are written on as they come: the beat of a heart, the load of a computer or a sound.
+
+- `.el(&self) -> El` The line for the page, as wide as its parent and 56 px high.
+- `.push(&self, ui: &mut Ui, value: f32)` Writes `value` at the head of the line.
+
+### RoutePlan
+
+What a `Theme::route_map` draws, in logical pixels on a plane of the app's own, whose y goes down. Has `Default`.
+
+- `.streets: Vec<(Vec<Point>, f32)>` The streets, each as the points that it goes through and its width.
+- `.parks: Vec<Rect>` Parks and other green places.
+- `.water: Vec<(Vec<Point>, f32)>` Rivers and lakes, each as the points that it goes through and its width.
+- `.route: Vec<Point>` The way, from its start to its end.
 
 ### Setting
 

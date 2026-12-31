@@ -134,6 +134,8 @@ All are methods of `Theme` and give an `El`, so size, place and handlers chain o
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area`.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
+For a card that says one thing, as on a dashboard: `soft_card` with `progress_ring` `sparkline` `dot_columns` `journey` `route_map` `countdown` `avatar_group` to
+show something, and `dial` `level` `waveform` `play_button` `round_toggle` `pick_bars` `day_strip` to set it. `pulse_line(count, range)` and `eyes()` are handles with an `.el()`.
 `table`, `tree`, `code_editor("rust", code)`, `chart(names, series)`, `diff("rust", before, after)` and `chat(messages)` give a handle: put its
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
 of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
