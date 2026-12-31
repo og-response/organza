@@ -227,7 +227,7 @@ impl Theme {
     }
 }
 
-/// The state of a checkbox, a switch or a button that stays pressed.
+/// The state of a checkbox, a switch, a button that stays pressed or a card with two sides.
 pub(crate) struct Toggle<S> {
     value: Value<bool>,
     pub(crate) root: Slot,

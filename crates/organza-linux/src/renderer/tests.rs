@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use organza::text::{AtlasGlyph, FakeText, FontId, FontSpec, GlyphKey, ShapedRun, TextBackend};
-use organza::{El, Icon, Image, Room, Slot, div, icon, img, point, rgb, size, text};
+use organza::{El, Icon, Image, Pose, Room, Slot, div, icon, img, point, rgb, size, text};
 use organza_shell::layers::room_for;
 use organza_shell::partial::How;
 
@@ -571,6 +571,37 @@ fn turning_nodes_leave_no_trail_and_repaint_only_around_them_in(way: Redraw) {
         // The first frame is whole, and so is the first that turns each of
         // the six nodes, as its paint gets draw calls of its own.
         assert_eq!(renderer.painter.partial_frames, 30 - 1 - 6);
+    }
+}
+
+#[test]
+fn nodes_that_move_in_depth_leave_no_trail() {
+    WAYS.into_iter().for_each(nodes_that_move_in_depth_leave_no_trail_in);
+}
+
+fn nodes_that_move_in_depth_leave_no_trail_in(way: Redraw) {
+    for scale in [1., 1.5] {
+        let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+        let mut kept = renderer_on(true, way);
+        let mut ui = turned_ui(scale, 0.);
+        let page = ui.children(ui.root())[0];
+        let nodes: Vec<_> = ui.children(page).to_vec();
+        for step in 0..16 {
+            let n = step % nodes.len();
+            let turn = step as f32 * 37.;
+            // One node has the eye so near that some of it is behind it.
+            let eye = if n == 1 { 16. } else { 200. };
+            let pose = Pose { turn_x: turn, turn_y: 130. - turn, z: 10. - turn % 90., eye };
+            // Each node is flat again now and then.
+            ui.set_paint(nodes[n], |p| p.pose = if step % 5 == 4 { Pose::FLAT } else { pose });
+            ui.prepare();
+            kept.draw_offscreen(&ui, w, h).unwrap();
+            let over = last_frame(&mut kept);
+            let whole = renderer_on(true, Redraw::Whole).capture(&ui, w, h).unwrap();
+            let differ = far(&over, &whole, w, 0);
+            assert!(differ.is_empty(), "scale {scale}, step {step}: {:?}", &differ[..differ.len().min(8)]);
+        }
+        assert!(kept.painter.partial_frames > 0, "no frame was drawn over the last one");
     }
 }
 

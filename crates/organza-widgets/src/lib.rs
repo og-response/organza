@@ -6,7 +6,8 @@
 //! bars, breadcrumbs, pages with numbers, steppers, tabs, accordions, carousels, settings pages, docks with
 //! panels to move, split panes, cards, dividers, charts,
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
-//! callouts, skeletons, description lists and empty states only show something, and are not used.
+//! callouts, skeletons, description lists and empty states only show something, and are not used. Rings, rows and
+//! piles of cards, cards that lean or have two sides, raised buttons and loading screens stand in depth.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
@@ -136,7 +137,7 @@ pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Slot, div};
+    use organza::{Menu, Slot, div, size};
 
     use crate::test_support::*;
     use crate::{
@@ -215,11 +216,16 @@ mod keyboard_tests {
             .child(theme.day_strip(Date::MIN, 3, 1, &CalendarOptions::default(), |_, _| {}))
             .child(theme.play_button("Play", false, |_, _| {}))
             .child(theme.round_toggle(an_icon(), "Bell", false, |_, _| {}))
+            .child(theme.raised_button("Start"))
+            .child(theme.flip_card(div(), div(), false, |_, _| {}).size(40.))
+            .child(theme.card_ring([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
+            .child(theme.card_flow([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
+            .child(theme.card_pile([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..47 {
+                for _ in 0..52 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

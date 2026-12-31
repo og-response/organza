@@ -997,6 +997,40 @@ What a rotation does:
   place of the candidate window, are the upright box around the node.
 - It is not for the root, as `scale` is not.
 
+### Depth
+
+`pose` turns a node out of the page, and an eye in front of the page sees it: the far edge is
+shorter than the near one. `hover_pose` and `active_pose` do it in a state, and `transition` eases it.
+
+```rust
+use std::time::Duration;
+
+use organza::{El, Pose, Timing, div, rgb};
+
+fn door() -> El {
+    let open = Pose { turn_y: -50., eye: 800., ..Pose::FLAT };
+    let door = div().w(160.).h(240.).rounded(12.).bg(rgb(0x2743d6));
+    door.hover_pose(open).transition(Timing::spring(Duration::from_millis(500), 0.2))
+}
+```
+
+- `turn_x` and `turn_y` are the angles of CSS's `rotateX` and `rotateY`, in degrees, `z` moves the node
+  towards the eye, and `eye` is how far the eye is, as `perspective`. A near eye sees more of a change.
+- `scale` and `rotate` come first, then the pose, then `translate`. Nodes with their centres at one place that
+  `translate` moves apart are seen by one eye, as the cards of a ring.
+- Everything in the node goes with it. Text and edges are drawn for each pixel, so they stay sharp and
+  smooth, and a new pose draws no text again.
+- The pointer finds the node where it is drawn, and `DragEvent::local` is in the node's own box.
+- A node with a pose in a node with a pose is drawn onto the plane of the outer one, as on a sheet of paper.
+- A node that is turned away is drawn mirrored. Hide it, or show another one, once it is past 90 degrees.
+- It is not for the root.
+
+Nodes in depth are drawn in tree order, however far away they are. `z_index` changes which of the children of a
+node is on top, and the pointer finds that one. `Ui::set_z_index` changes it later, also in each frame of
+an animation. Layout, Tab and screen readers keep tree order.
+
+`on_move` hears each move of the pointer over a node, with the point in its box, for what follows the pointer.
+
 Reduced motion shows changes at once. On macOS the window reads the system
 setting when it opens and again when the setting changes. A headless `Ui` keeps
 it off. An app can set it with `Ui::set_reduced_motion`. While it is on, each
@@ -1987,6 +2021,36 @@ good in `0. ..=450.`, and a battery in `20. ..=100.`.
 `Theme::rolling_number(value, format)` is a number whose digits roll to their next value, for a price or a
 counter that the user watches change. They roll up when the number grows and down when it falls. `format` says
 how it is written, as in `theme.rolling_number(&price, |v| format!("€{v:.2}"))`. Set the `Value` to change it.
+
+### Cards in depth
+
+Some widgets are there to be looked at: use one or two in an app, for what the page is about.
+
+| Widget | What it is |
+| --- | --- |
+| `card_ring(cards, size, chosen, on_change)` | Cards on a ring that turns, for 5 to 12 pictures or products |
+| `card_flow(cards, size, chosen, on_change)` | A row, of which the chosen card stands in front and the others lean away |
+| `card_pile(cards, size, chosen, on_change)` | A pile, of which the upper card is thrown aside and goes under the others |
+| `tilt_card(content)` | A card that leans to the pointer and catches the light |
+| `flip_card(front, back, turned, on_change)` | A card with two sides that turns over at a press |
+| `raised_button(label)` | A button that goes down under the finger like a key |
+| `loading_screen(label, share, on_open)` | A cover with a sign and a bar, which opens like a blind when `share` is 1 |
+
+```rust
+use organza::{El, ImageId, img, size};
+use organza_widgets::{Theme, Value};
+
+fn covers(theme: &Theme, albums: &[(String, ImageId)], playing: &Value<usize>) -> El {
+    let cards = albums.iter().map(|(name, cover)| (name.as_str(), img(*cover)));
+    theme.card_flow(cards, size(240., 240.), playing, |_, album| println!("play {album}")).access_label("Albums")
+}
+```
+
+The ring, the row and the pile are used alike: a drag, a wheel that goes sideways, a press on a card, the arrow keys, Home
+and End bring a card to the front, and `on_change` hears its index. They have one stop for Tab. The cards have the size that you
+say and round corners of 16 px. All of these rest when nobody uses them, but the loading screen, which asks for frames as
+long as it covers the page. With reduced motion the cards are at their new places at once, and nothing leans.
+`cargo run -p organza-desktop --example depth` shows all of them.
 
 ### Buttons with icons, and text areas
 

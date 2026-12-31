@@ -32,7 +32,7 @@ use std::ops::Range;
 
 use organza::hash::FastMap;
 use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT_GLYPH};
-use organza::{Point, Ui};
+use organza::{Point, Rect, Ui};
 
 use crate::blur;
 use crate::scroll::Scroll;
@@ -363,6 +363,10 @@ pub fn bounds(i: &Instance) -> Bounds {
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
 pub(crate) fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
     if item.is_turned() {
+        if item.warp.is_some_and(|warp| warp.around(Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1])).is_none()) {
+            // Some of it is behind the eye, so it may reach anywhere.
+            return [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+        }
         let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])];
         let corners = corners.map(|(x, y)| item.to_window(Point { x, y }));
         let around = |pick: fn(f32, f32) -> f32, axis: fn(&Point) -> f32| {
@@ -704,6 +708,7 @@ mod tests {
             offset: Point { x: 0., y: 0. },
             zoom: 1.,
             turn: [0., 1.],
+            warp: None,
             clip: organza::Rect::new(0., 0., 100., 100.),
             cut: None,
             opacity: 1.,

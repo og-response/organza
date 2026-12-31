@@ -14,6 +14,7 @@ use organza::scene::{
 };
 use organza::{Color, ImageId, Shader, Trim, Ui};
 use organza_shell::blur::{self, Blur};
+use organza_shell::calls::{Mapped, mapped};
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
 use crate::blocks::{self, BLOCK, View};
@@ -358,6 +359,8 @@ struct Uniforms {
     c: [f32; 4],
     cut: [f32; 4],
     turn: [f32; 4],
+    warp: [f32; 4],
+    across: [f32; 4],
 }
 
 /// An error for a Metal call that failed, with the reason Metal gives.
@@ -972,6 +975,7 @@ impl Renderer {
             // A faded call has no opaque box, and the middle of a turned box is not cut along the pixels.
             let solids = self.solids() && !has_blur && item.opacity == 1. && !item.is_turned();
             let turned = if item.is_turned() { TURNED } else { 0 };
+            let Mapped { place: [left, top, zoom], turn, warp } = mapped(item);
             let mut push = |start: u32, len: u32, kinds: u32, sides: [[usize; 4]; 4]| {
                 let solid = solids && kinds & SOLID != 0 && numbered + (len as usize) < DEPTH_NUMBERS;
                 let number = numbered as f32;
@@ -988,16 +992,13 @@ impl Renderer {
                         solid,
                         scissor: MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
                         uniforms: Uniforms {
-                            a: [tw as f32, th as f32, item.offset.x, item.offset.y],
-                            b: [scale, across, down, item.zoom],
+                            a: [tw as f32, th as f32, left, top],
+                            b: [scale, across, down, zoom],
                             c: [per, colour_size, item.opacity, number],
                             cut: item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
-                            turn: [
-                                item.turn[0],
-                                item.turn[1],
-                                f32::from(u8::from(item.is_turned())),
-                                f32::from(u8::from(solid)),
-                            ],
+                            turn: [turn[0], turn[1], f32::from(u8::from(item.is_turned())), f32::from(u8::from(solid))],
+                            warp,
+                            across: [turn[2], turn[3], 0., 0.],
                         },
                         image: image.clone(),
                         shader: item.shader,

@@ -223,8 +223,8 @@ impl Renderer {
                 continue;
             }
             let mut all = [[0.; 4]; 16];
-            all[..4].copy_from_slice(&numbers(item, bounds));
-            all[4..6].copy_from_slice(&frame_numbers(size, scale, sides, blur));
+            all[..5].copy_from_slice(&numbers(item, bounds));
+            all[5..7].copy_from_slice(&frame_numbers(size, scale, sides, blur));
             self.numbers.push(all);
             // The vertex shader cuts what lies along the pixels to its call.
             let (x, y, w, h) = if item.is_turned() { bounds } else { (0, 0, size.0 as u32, size.1 as u32) };
@@ -297,7 +297,7 @@ mod tests {
         let drawn: u32 = renderer.passes.iter().map(|pass| pass[7]).sum();
         let held = ui.plan().iter().map(|item| item.len).sum::<u32>();
         assert_eq!(drawn, held - 1);
-        assert_eq!(renderer.numbers[0][4], [200., 160., 2., 0.]);
+        assert_eq!(renderer.numbers[0][5], [200., 160., 2., 0.]);
         assert_eq!(renderer.images.len(), 0);
 
         ui.append(ui.root(), img(image).w(20.).h(20.));
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(kinds[..7], [&[sys::COPY][..], &[sys::STEP; 5], &[0]].concat());
         assert_eq!(renderer.passes[0][2..6], [0, 0, 80, 80]);
         assert_eq!(renderer.passes[6][1], sys::BLURRED[1], "five steps end in the other texture");
-        assert_eq!(renderer.numbers[6][4], [200., 160., 2., 0.125]);
+        assert_eq!(renderer.numbers[6][5], [200., 160., 2., 0.125]);
         assert_eq!(renderer.numbers.len(), renderer.passes.len());
         assert!(renderer.blurs.is_some());
         let glass = ui.children(ui.root())[0];

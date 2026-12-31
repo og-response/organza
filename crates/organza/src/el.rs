@@ -15,6 +15,7 @@ use crate::geom::{Corners, Point};
 use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent, PressEvent};
+use crate::pose::Pose;
 use crate::scene::Letter;
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
@@ -254,6 +255,8 @@ pub struct Refine {
     pub scale: Option<f32>,
     /// The move in logical pixels, as [`El::translate`].
     pub translate: Option<Point>,
+    /// How the node stands in depth, as [`El::pose`]. `None` keeps the base pose.
+    pub pose: Option<Pose>,
 }
 
 impl Refine {
@@ -270,6 +273,7 @@ impl Refine {
         p.gradient = self.gradient.or(p.gradient);
         p.transform.scale = self.scale.unwrap_or(p.transform.scale);
         p.transform.translate = self.translate.unwrap_or(p.transform.translate);
+        p.pose = self.pose.unwrap_or(p.pose);
         p.make_finite();
         p
     }
@@ -300,6 +304,7 @@ pub(crate) struct Parts {
     pub(crate) handlers: Option<Box<crate::tree::Handlers>>,
     pub(crate) focusable: bool,
     pub(crate) tab_index: i16,
+    pub(crate) z_index: i16,
     pub(crate) ignores_pointer: bool,
     pub(crate) focus: Option<Box<Refine>>,
     pub(crate) slots: Vec<Slot>,
@@ -340,6 +345,7 @@ pub fn div() -> El {
         handlers: None,
         focusable: false,
         tab_index: 0,
+        z_index: 0,
         ignores_pointer: false,
         focus: None,
         slots: Vec::new(),
@@ -537,7 +543,7 @@ impl Paint {
     pub(crate) fn make_finite(&mut self) -> bool {
         let (t, r) = (self.transform.translate, &self.radius);
         let mut sum = self.opacity + t.x + t.y + self.transform.rotate + r.tl + r.tr + r.br + r.bl;
-        sum += self.shadows.sum();
+        sum += self.shadows.sum() + self.pose.sum();
         if let Some(ring) = &self.ring {
             sum += ring.width + ring.gap;
         }
@@ -566,6 +572,7 @@ impl Paint {
             *c = finite_or(*c, 0.);
         }
         self.shadows.repair();
+        self.pose.repair();
         if let Some(ring) = &mut self.ring {
             ring.width = finite_or(ring.width, 0.);
             ring.gap = finite_or(ring.gap, 0.);
@@ -1131,6 +1138,29 @@ impl El {
         self.0.paint.transform.translate = point(x, y);
         self.moves()
     }
+    /// Turns the node and everything in it out of the page, about the centre of its box, and moves it nearer to the
+    /// eye or away from it: a card that leans to the pointer, a cover of a gallery, a ring of pictures. All of it
+    /// is drawn sharp, text too, with smooth edges, and hit testing follows it, see [`Ui::hit_test`]. Layout does not
+    /// change. The node gets its own layer, as [`El::scale`] does, and a change of the pose encodes nothing after the first,
+    /// as that of [`El::rotate`]. A box in the node with a pose of its own is drawn onto the plane of the
+    /// node, as on a sheet: it does not come out of it. Nodes are drawn in the order of the tree, however far away
+    /// they are: [`El::z_index`] changes it. Not for the root.
+    pub fn pose(mut self, pose: Pose) -> Self {
+        self.0.paint.pose = pose;
+        self.0.paint.pose.repair();
+        self.moves()
+    }
+    /// The pose shown while the pointer is over the node. It eases with [`El::transition`]. The node is hit where its
+    /// base pose has it.
+    pub fn hover_pose(mut self, pose: Pose) -> Self {
+        self.0.hover.get_or_insert_with(Default::default).pose = Some(pose);
+        self.moves()
+    }
+    /// The pose shown while the node is pressed. It eases with [`El::transition`].
+    pub fn active_pose(mut self, pose: Pose) -> Self {
+        self.0.active.get_or_insert_with(Default::default).pose = Some(pose);
+        self.moves()
+    }
     /// The background shown while the pointer is over the node. It eases with [`El::transition`].
     pub fn hover_bg(mut self, c: Color) -> Self {
         self.0.hover.get_or_insert_with(Default::default).bg = Some(c);
@@ -1454,6 +1484,13 @@ impl El {
     /// focus. Does nothing on a node that is not focusable.
     pub fn tab_index(mut self, index: i16) -> Self {
         self.0.tab_index = index;
+        self
+    }
+    /// How near to the eye the node is drawn among the children of its parent: one with a higher index is drawn over
+    /// one with a lower index, and those with the same one are drawn in tree order. The pointer finds the one on top.
+    /// Layout, Tab and a screen reader keep tree order. [`Ui::set_z_index`] changes it later.
+    pub fn z_index(mut self, index: i16) -> Self {
+        self.0.z_index = index;
         self
     }
     /// Turns the node and its subtree off, or on again, as [`Ui::set_disabled`]

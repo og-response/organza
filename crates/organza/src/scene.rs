@@ -10,6 +10,7 @@ use crate::glyph_memo::small_alphabet;
 use crate::hash::{FastMap, FastSet};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
+use crate::pose::{Pose, Warp};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
 use crate::shader::{self, Shader};
@@ -201,6 +202,9 @@ pub struct DrawItem {
     /// The cosine and sine of the angle the layer is turned by about its
     /// origin, clockwise: `[1., 0.]` unless a transform above it turns.
     pub turn: [f32; 2],
+    /// Where the layer lands in the window when it, or what it is in, has a [`crate::Pose`]. It stands in place of `offset`
+    /// and `turn`, which then say nothing, and `zoom` is the least that a pixel of the layer is drawn as.
+    pub warp: Option<Warp>,
     /// The window rectangle the call is cut to, in logical pixels.
     pub clip: Rect,
     /// A rectangle in the layer's coordinates that the call is cut to as
@@ -227,12 +231,15 @@ impl DrawItem {
     /// Whether the call is turned or has a cut that is, so that its shapes and
     /// cuts do not lie along the pixels.
     pub fn is_turned(&self) -> bool {
-        self.turn != NO_TURN || self.cut.is_some()
+        self.turn != NO_TURN || self.cut.is_some() || self.warp.is_some()
     }
 
-    /// Where the point `p` of the layer lands in window coordinates.
+    /// Where the point `p` of the layer lands in window coordinates. A point behind the eye of a [`crate::Pose`] lands far off.
     pub fn to_window(&self, p: Point) -> Point {
-        place(self.offset, self.zoom, self.turn, p)
+        match &self.warp {
+            Some(warp) => warp.map_near(p),
+            None => place(self.offset, self.zoom, self.turn, p),
+        }
     }
 }
 
@@ -249,17 +256,21 @@ struct Place {
     offset: Point,
     zoom: f32,
     turn: [f32; 2],
+    warp: Option<Warp>,
     clip: Rect,
     cut: Option<Rect>,
 }
 
 impl Place {
     fn upright(&self) -> bool {
-        self.turn == NO_TURN && self.cut.is_none()
+        self.turn == NO_TURN && self.cut.is_none() && self.warp.is_none()
     }
 
     fn to_window(self, p: Point) -> Point {
-        place(self.offset, self.zoom, self.turn, p)
+        match &self.warp {
+            Some(warp) => warp.map_near(p),
+            None => place(self.offset, self.zoom, self.turn, p),
+        }
     }
 
     /// The point of the layer that lands on the window point `p`. The zoom is not 0, as such a layer is not drawn.
@@ -668,8 +679,9 @@ impl Ui {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
             // The plan multiplies in the root's opacity, so the children start at 1.
+            let order = self.drawn_order(root);
             for k in 0..self.nodes[root as usize].children.len() {
-                let c = self.nodes[root as usize].children[k];
+                let c = order.as_ref().map_or_else(|| self.nodes[root as usize].children[k], |order| order[k]);
                 let loc = self.nodes[c as usize].layout.location;
                 let above = self.layers[l as usize].origin();
                 let origin = Point { x: above.x + loc.x, y: above.y + loc.y };
@@ -1016,10 +1028,14 @@ impl Ui {
     }
 
     /// Whether the paint of `n`, or what a transition of it starts from, is
-    /// rotated. The states keep the rotation of the base paint.
+    /// rotated or stands in depth. The states keep the rotation of the base paint, and may have a pose of their own.
     pub(crate) fn rotates(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
-        node.paint.transform.rotate != 0. || node.rare.anim.as_deref().is_some_and(|a| a.from.transform.rotate != 0.)
+        let turned = |paint: &Paint| paint.transform.rotate != 0. || !paint.pose.is_flat();
+        let states = [&node.rare.hover, &node.rare.active].into_iter().flatten();
+        turned(&node.paint)
+            || node.rare.anim.as_deref().is_some_and(|a| turned(&a.from))
+            || states.into_iter().any(|state| !state.paint.pose.is_flat())
     }
 
     /// A fade group at rest stops being one. At rest means that no transition
@@ -1032,7 +1048,7 @@ impl Ui {
         }
     }
 
-    /// Encodes the children of `n` in order. When `n` is a fade group they are
+    /// Encodes the children of `n` in the order they are drawn in. When `n` is a fade group they are
     /// encoded at 1, as its own paint is. Otherwise they fade with `n`'s
     /// opacity, which is baked in. Returns whether every child can be copied.
     fn encode_children(
@@ -1047,8 +1063,9 @@ impl Ui {
         let below = self.paint_alpha(n, opacity, self.shown_paint(n).opacity);
         let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         let mut copyable = true;
+        let order = self.drawn_order(n);
         for k in 0..self.nodes[n as usize].children.len() {
-            let c = self.nodes[n as usize].children[k];
+            let c = order.as_ref().map_or_else(|| self.nodes[n as usize].children[k], |order| order[k]);
             let loc = self.nodes[c as usize].layout.location;
             let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
             self.encode_node(c, origin, below, child_clip, false, enc);
@@ -1139,7 +1156,8 @@ impl Ui {
         let start = out.len();
         let apart = self.emit_drawing(n, origin, opacity, clip, out);
         let shown = self.shown_paint(n);
-        if !shown.transform.is_identity() {
+        // The plan does all of the transform of a node that stands in depth.
+        if !shown.transform.is_identity() && shown.pose.is_flat() {
             let node = &self.nodes[n as usize];
             let size = node.layout.size;
             let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
@@ -1574,7 +1592,7 @@ impl Ui {
         plan.clear();
         let root_layer = self.nodes[self.root as usize].own_layer;
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        let at = Place { offset: Point::default(), zoom: 1., turn: NO_TURN, clip: viewport, cut: None };
+        let at = Place { offset: Point::default(), zoom: 1., turn: NO_TURN, warp: None, clip: viewport, cut: None };
         self.plan_layer(root_layer, at, 1., &mut plan);
         let host_layer = self.nodes[self.overlay_host as usize].own_layer;
         self.plan_layer(host_layer, at, 1., &mut plan);
@@ -1605,7 +1623,7 @@ impl Ui {
         for cmd in &layer.cmds {
             match *cmd {
                 Cmd::Draw { start, len, image } => {
-                    let Place { offset, zoom, turn, clip, cut } = own.unwrap_or(at);
+                    let Place { offset, zoom, turn, warp, clip, cut } = own.unwrap_or(at);
                     if len > 0 && !(own.is_some() && clip.is_empty()) {
                         push_draw(
                             plan,
@@ -1616,6 +1634,7 @@ impl Ui {
                                 offset,
                                 zoom,
                                 turn,
+                                warp,
                                 clip,
                                 cut,
                                 opacity: top,
@@ -1631,7 +1650,7 @@ impl Ui {
                 Cmd::Blur { at: start } | Cmd::Blurred { at: start } => {
                     let place = own.unwrap_or(at);
                     if let Some((clip, blur)) = self.blur_in(&layer.instances[start as usize], place) {
-                        let Place { offset, zoom, turn, cut, .. } = place;
+                        let Place { offset, zoom, turn, warp, cut, .. } = place;
                         let len = u32::from(matches!(cmd, Cmd::Blurred { .. }));
                         let (opacity, image, blur, shader) = (top, None, Some(blur), None);
                         push_draw(
@@ -1643,6 +1662,7 @@ impl Ui {
                                 offset,
                                 zoom,
                                 turn,
+                                warp,
                                 clip,
                                 cut,
                                 opacity,
@@ -1655,7 +1675,7 @@ impl Ui {
                     }
                 }
                 Cmd::Shaded { at: start, shader } => {
-                    let Place { offset, zoom, turn, clip, cut } = own.unwrap_or(at);
+                    let Place { offset, zoom, turn, warp, clip, cut } = own.unwrap_or(at);
                     if !clip.is_empty() {
                         push_draw(
                             plan,
@@ -1666,6 +1686,7 @@ impl Ui {
                                 offset,
                                 zoom,
                                 turn,
+                                warp,
                                 clip,
                                 cut,
                                 opacity: top,
@@ -1705,23 +1726,31 @@ impl Ui {
     /// The box in the window of the blur `inst`, which is drawn at `at`, cut to what
     /// shows of it, and its radius there. `None` when there is nothing to blur: no radius, no opacity, or no box in view.
     fn blur_in(&self, inst: &Instance, at: Place) -> Option<(Rect, f32)> {
-        let radius = inst.border * at.zoom;
-        if radius <= 0. || inst.color >> 24 == 0 {
+        if inst.border <= 0. || inst.color >> 24 == 0 {
             return None;
         }
         let [x, y, w, h] = inst.rect;
+        // The picture lies in the window, so the radius is the same on all of it, also when the box stands in depth.
+        let radius = inst.border * at.warp.map_or(at.zoom, |warp| warp.zoom_at(Rect::new(x, y, w, h).center()));
         let shown = Rect::new(x, y, w, h).intersect(&array_rect(inst.clip));
         let shown = at.cut.map_or(shown, |cut| shown.intersect(&cut));
         if shown.is_empty() {
             return None;
         }
-        let mut around = Rect::around(shown.corners().map(|p| at.to_window(p)));
-        if !at.upright() {
-            // The smoothed edge reaches half a device pixel out.
-            let edge = 1. / self.scale;
-            around = Rect::new(around.x - edge, around.y - edge, around.w + 2. * edge, around.h + 2. * edge);
-        }
-        let clip = at.clip.intersect(&around);
+        let around = match &at.warp {
+            Some(warp) => warp.around(shown),
+            None => Some(Rect::around(shown.corners().map(|p| at.to_window(p)))),
+        };
+        let clip = match around {
+            // What is behind the eye in part may reach anywhere.
+            None => at.clip,
+            Some(around) if at.upright() => at.clip.intersect(&around),
+            Some(r) => {
+                // The smoothed edge reaches half a device pixel out.
+                let edge = 1. / self.scale;
+                at.clip.intersect(&Rect::new(r.x - edge, r.y - edge, r.w + 2. * edge, r.h + 2. * edge))
+            }
+        };
         (!clip.is_empty()).then_some((clip, radius))
     }
 
@@ -1731,11 +1760,21 @@ impl Ui {
     /// where it is. At zoom 1 the origin snaps to device pixels, as text needs.
     fn place_child(&self, layer: u32, origin: Point, clip: Rect, cut: Option<Rect>, above: Place) -> Place {
         let child = &self.layers[layer as usize];
-        let xf = self.shown_paint(child.root).transform;
+        let moved = self.shown_paint(child.root).moved();
+        let xf = moved.transform;
         let size = self.nodes[child.root as usize].layout.size;
         let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
         let (scroll, base) = (child.scroll, child.base);
         let scrolled = Point { x: origin.x - (scroll.x - base.x), y: origin.y - (scroll.y - base.y) };
+        if above.warp.is_some() || !moved.pose.is_flat() {
+            // About the centre of the box on whole pixels, as the own paint of the node.
+            let laid = self.snapped_box(origin, size);
+            let to = Point { x: self.snap_to_device(scrolled.x), y: self.snap_to_device(scrolled.y) };
+            let map = Warp::of(xf, moved.pose, laid.center()).after(&Warp::flat(to, 1., NO_TURN));
+            let cut = cut.map(|c| Rect::new(c.x - scrolled.x, c.y - scrolled.y, c.w, c.h));
+            let shown = Rect::new(origin.x - scrolled.x, origin.y - scrolled.y, size.width, size.height);
+            return self.warped(above, map, shown, clip, cut);
+        }
         let offset = self.snapped_offset(above, zoomed(above, xf), xf.moved(centre, scrolled));
         if above.upright() && xf.turn() == NO_TURN {
             let mut window_clip = clip.mapped(|p| above.to_window(p));
@@ -1743,7 +1782,7 @@ impl Ui {
                 window_clip = window_clip.intersect(&cut.mapped(|p| above.to_window(xf.moved(centre, p))));
             }
             let clip = above.clip.intersect(&window_clip);
-            return Place { offset, zoom: zoomed(above, xf), turn: NO_TURN, clip, cut: None };
+            return Place { offset, zoom: zoomed(above, xf), turn: NO_TURN, warp: None, clip, cut: None };
         }
         // The box of the layer, on whole device pixels as its content is, so that
         // a child that fills it turns about its own centre.
@@ -1758,8 +1797,18 @@ impl Ui {
     /// is encoded in. Its instances are scaled and moved by its transform, so
     /// what is left is the rotation, about the centre of its box.
     fn place_turned(&self, node: u32, origin: Point, clip: Rect, above: Place) -> Place {
-        let xf = self.shown_paint(node).transform;
+        let moved = self.shown_paint(node).moved();
+        let xf = moved.transform;
         let rotation = Transform { rotate: xf.rotate, ..Transform::IDENTITY };
+        if above.warp.is_some() || !moved.pose.is_flat() {
+            let laid = self.snapped_box(origin, self.nodes[node as usize].layout.size);
+            let map = if moved.pose.is_flat() {
+                Warp::of(rotation, Pose::FLAT, self.turning_centre(node, origin, xf))
+            } else {
+                Warp::of(xf, moved.pose, laid.center())
+            };
+            return self.warped(above, map, laid, clip, None);
+        }
         if above.upright() && xf.turn() == NO_TURN {
             let clip = above.clip.intersect(&clip.mapped(|p| above.to_window(p)));
             return Place { clip, ..above };
@@ -1802,6 +1851,7 @@ impl Ui {
                 let both = turned(turn, Point { x: above.turn[0], y: above.turn[1] });
                 [both.x, both.y]
             },
+            warp: None,
             clip: above.clip,
             cut: None,
         };
@@ -1823,6 +1873,50 @@ impl Ui {
             place.clip = place.clip.intersect(&r);
         }
         if nothing_left || place.cut.is_some_and(|cut| cut.is_empty()) {
+            place.clip = Rect::default();
+        }
+        place
+    }
+
+    /// The place of a layer that `map` takes into the layer at `above`, when one of the two stands in depth. `shown` is the
+    /// box of the node in the layer. The cut of the ancestors, `clip`, is upright in `above`, and `cut` in the layer itself.
+    /// As in [`Self::askew`], a cut of the ancestors that is askew in the layer becomes the box around it.
+    fn warped(&self, above: Place, map: Warp, shown: Rect, clip: Rect, cut: Option<Rect>) -> Place {
+        let whole = above.warp.unwrap_or_else(|| Warp::flat(above.offset, above.zoom, above.turn)).after(&map);
+        // The smoothed edge of a cut reaches half a device pixel out.
+        let edge = 1. / self.scale;
+        let around = |r: Option<Rect>| {
+            r.map_or(above.clip, |r| Rect::new(r.x - edge, r.y - edge, r.w + 2. * edge, r.h + 2. * edge))
+        };
+        let mut place = Place {
+            offset: Point::default(),
+            zoom: whole.least_zoom(shown),
+            turn: NO_TURN,
+            warp: Some(whole),
+            clip: above.clip,
+            cut: None,
+        };
+        let mut from_above = above.cut;
+        if above.upright() {
+            place.clip = place.clip.intersect(&clip.mapped(|p| above.to_window(p)));
+        } else {
+            from_above = join_cuts(from_above, Some(clip));
+        }
+        let nothing_left = from_above.is_some_and(|r| r.is_empty());
+        if let Some(cut) = from_above {
+            let seen = match &above.warp {
+                Some(warp) => warp.around(cut),
+                None => Some(Rect::around(cut.corners().map(|p| above.to_window(p)))),
+            };
+            place.clip = place.clip.intersect(&around(seen));
+        }
+        // What of the cut is behind the eye here has no place in the layer. Then the box in the window alone cuts.
+        let from_above = from_above.and_then(|cut| map.inverse()?.around(cut));
+        place.cut = join_cuts(from_above, cut);
+        if let Some(cut) = place.cut {
+            place.clip = place.clip.intersect(&around(whole.around(cut)));
+        }
+        if nothing_left || place.cut.is_some_and(|cut| cut.is_empty()) || whole.inverse().is_none() {
             place.clip = Rect::default();
         }
         place
@@ -1858,6 +1952,7 @@ fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem, apart: bool) {
         && last.offset == item.offset
         && last.zoom == item.zoom
         && last.turn == item.turn
+        && last.warp == item.warp
         && last.clip == item.clip
         && last.cut == item.cut
         && last.opacity == item.opacity

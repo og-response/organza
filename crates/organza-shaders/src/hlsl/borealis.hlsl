@@ -105,13 +105,40 @@ float3 lit_(float3 base, float3 light)
     return ((1.0).xxx - (((1.0).xxx - saturate(base)) * exp(-(light))));
 }
 
-float coverage(Fill f_3)
+float coverage(Fill f_3, float2 right, float2 down)
 {
+    float across_edge = (float)0;
+    float2 on_axis = (float2)0;
+    float2 across = (float2)0;
+    bool local = (bool)0;
+
     float2 half_ = (0.5 * f_3.box.xy);
     float2 q_1 = ((abs((f_3.at - half_)) - half_) + (f_3.box.z).xx);
     float edge = ((length(max(q_1, (0.0).xx)) + min(max(q_1.x, q_1.y), 0.0)) - f_3.box.z);
-    float2 cut_1 = saturate(((min((f_3.at - f_3.cut.xy), (f_3.cut.zw - f_3.at)) * f_3.box.w) + (0.5).xx));
-    return ((saturate((0.5 - (edge * f_3.box.w))) * cut_1.x) * cut_1.y);
+    across_edge = f_3.box.w;
+    on_axis = f_3.box.ww;
+    if ((f_3.box.w <= 0.0)) {
+        across = ((q_1.x > q_1.y) ? float2(1.0, 0.0) : float2(0.0, 1.0));
+        if ((q_1.x > 0.0)) {
+            local = (q_1.y > 0.0);
+        } else {
+            local = false;
+        }
+        bool _e58 = local;
+        if (_e58) {
+            across = normalize(q_1);
+        }
+        float2 _e60 = across;
+        across = (_e60 * ((f_3.at >= half_) ? (1.0).xx : (-1.0).xx));
+        float2 _e69 = across;
+        float2 _e71 = across;
+        across_edge = (1.0 / max(length(float2(dot(_e69, right), dot(_e71, down))), 1e-6));
+        on_axis = ((1.0).xx / max(float2(length(float2(right.x, down.x)), length(float2(right.y, down.y))), (1e-6).xx));
+    }
+    float2 _e103 = on_axis;
+    float2 cut_1 = saturate(((min((f_3.at - f_3.cut.xy), (f_3.cut.zw - f_3.at)) * _e103) + (0.5).xx));
+    float _e109 = across_edge;
+    return ((saturate((0.5 - (edge * _e109))) * cut_1.x) * cut_1.y);
 }
 
 float stars(float2 at, float t_1, float share)
@@ -149,13 +176,13 @@ float4 paint(Fill f_4)
 
     float t_3 = (f_4.moment.x * 0.9);
     const float2 _e5 = middle(f_4);
-    float down = (f_4.at.y / f_4.box.y);
-    color = (f_4.color0_.xyz * (0.55 + (0.75 * down)));
+    float down_1 = (f_4.at.y / f_4.box.y);
+    color = (f_4.color0_.xyz * (0.55 + (0.75 * down_1)));
     float3 _e19 = color;
-    color = (_e19 + ((f_4.color1_.xyz * 0.1) * smoothstep(0.45, 1.05, down)));
+    color = (_e19 + ((f_4.color1_.xyz * 0.1) * smoothstep(0.45, 1.05, down_1)));
     float3 _e29 = color;
     const float _e37 = stars(f_4.at, t_3, f_4.params.w);
-    color = (_e29 + ((float3(0.85, 0.92, 1.0) * _e37) * (1.0 - (0.6 * down))));
+    color = (_e29 + ((float3(0.85, 0.92, 1.0) * _e37) * (1.0 - (0.6 * down_1))));
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -186,14 +213,25 @@ float4 paint(Fill f_4)
 
 float4 fill(FragmentInput_fill fragmentinput_fill) : SV_Target0
 {
-    Fill f = { fragmentinput_fill.pos, fragmentinput_fill.at_1, fragmentinput_fill.box, fragmentinput_fill.moment, fragmentinput_fill.params, fragmentinput_fill.color0_, fragmentinput_fill.color1_, fragmentinput_fill.color2_, fragmentinput_fill.color3_, fragmentinput_fill.cut, fragmentinput_fill.opacity };
-    const float _e1 = coverage(f);
-    float covered = (_e1 * f.opacity);
-    const float4 _e4 = paint(f);
-    const float2 _e8 = chances(floor(f.pos.xy));
-    float bright = dot(_e4.xyz, float3(0.3, 0.59, 0.11));
-    float grain = ((((_e8.x + _e8.y) - 1.0) * f.params.z) * (0.12 + (bright * (1.0 - bright))));
-    float3 rgb = saturate(((_e4.xyz + (grain).xxx) + (((_e8.x - 0.5) / 255.0)).xxx));
-    float alpha = (saturate(_e4.w) * covered);
+    Fill told = { fragmentinput_fill.pos, fragmentinput_fill.at_1, fragmentinput_fill.box, fragmentinput_fill.moment, fragmentinput_fill.params, fragmentinput_fill.color0_, fragmentinput_fill.color1_, fragmentinput_fill.color2_, fragmentinput_fill.color3_, fragmentinput_fill.cut, fragmentinput_fill.opacity };
+    Fill f = (Fill)0;
+
+    float2 right_1 = ddx(told.at);
+    float2 down_2 = ddy(told.at);
+    const float _e5 = coverage(told, right_1, down_2);
+    float covered = (_e5 * told.opacity);
+    f = told;
+    if ((told.box.w <= 0.0)) {
+        f.box.w = (1.0 / sqrt(max(abs(((right_1.x * down_2.y) - (right_1.y * down_2.x))), 1e-9)));
+    }
+    Fill _e28 = f;
+    const float4 _e29 = paint(_e28);
+    float4 _e31 = f.pos;
+    const float2 _e34 = chances(floor(_e31.xy));
+    float bright = dot(_e29.xyz, float3(0.3, 0.59, 0.11));
+    float _e48 = f.params.z;
+    float grain = ((((_e34.x + _e34.y) - 1.0) * _e48) * (0.12 + (bright * (1.0 - bright))));
+    float3 rgb = saturate(((_e29.xyz + (grain).xxx) + (((_e34.x - 0.5) / 255.0)).xxx));
+    float alpha = (saturate(_e29.w) * covered);
     return float4((rgb * alpha), alpha);
 }

@@ -22,8 +22,11 @@ struct Call {
     bounds: vec4<f32>,
     // The cut of a turned call, in layer coordinates, as its corners.
     cut: vec4<f32>,
-    // The cosine and sine of the call's angle.
+    // Where a step along the x axis of a turned call's layer goes, and one along its y axis.
     turn: vec4<f32>,
+    // For a call that stands in depth: what a step along each axis adds to the distance
+    // from the eye, the distance of the layer's origin, and 1. Else 0, 0, 1 and 0.
+    warp: vec4<f32>,
     // The size of the target in device pixels, the scale, and how many pixels of a blurred
     // picture one of the target is wide.
     target_size: vec4<f32>,
@@ -80,7 +83,7 @@ struct TurnedPixel {
     @location(7) @interpolate(flat) extra: vec4<f32>,
     @location(8) world: vec2<f32>,
     @location(9) @interpolate(flat) clip: vec4<f32>,
-    // Whether the clip cuts any of the box.
+    // 1 when the clip cuts any of the box, and 2 more for a call that stands in depth.
     @location(10) @interpolate(flat) cuts: u32,
 };
 
@@ -160,16 +163,43 @@ fn place(i: Instance) -> Pixel {
     return placed(i, box, corner * box.zw + (p - whole) * px, p, px);
 }
 
+// How far the point `world` of a layer in depth is from the eye, and never 0.
+fn distance_at(world: vec2<f32>) -> f32 {
+    let away = world.x * call.warp.x + world.y * call.warp.y + call.warp.z;
+    return select(away, 1e-5, abs(away) < 1e-5);
+}
+
+// How far a device pixel reaches at the point `world` of a layer in depth, along the layer's
+// x axis across an upright edge and along its y axis across a level one. A layer seen from its
+// side has no such length, so it ends somewhere.
+fn pixel_at(world: vec2<f32>) -> vec2<f32> {
+    let away = max(distance_at(world), 1e-3);
+    let at = (call.place.xy + world.x * call.turn.xy + world.y * call.turn.zw) / away;
+    let along_x = (call.turn.xy - at * call.warp.x) / away;
+    let along_y = (call.turn.zw - at * call.warp.y) / away;
+    let area = max(abs(along_x.x * along_y.y - along_x.y * along_y.x), 1e-6);
+    let pixel = vec2<f32>(length(along_y), length(along_x)) / (area * call.target_size.z);
+    return min(pixel, vec2<f32>(64.0));
+}
+
 @vertex
 fn place_turned(i: Instance) -> TurnedPixel {
     let corner = vec2<f32>(f32(i.corner & 1u), f32((i.corner >> 1u) & 1u));
     let zoom = call.place.z;
     let scale = call.target_size.z;
-    let px = 1.0 / (scale * zoom);
-    let box = covered(i, px);
+    let deep = call.warp.w > 0.0;
+    var px = 1.0 / (scale * zoom);
+    var reach = vec2<f32>(px);
+    var box = covered(i, px);
+    if (deep) {
+        // How far a device pixel reaches in the layer, across the box and down it, here at this corner.
+        reach = pixel_at(box.xy + corner * box.zw);
+        px = max(reach.x, reach.y);
+        box = covered(i, px);
+    }
     // The edges do not lie along the pixels, so the smoothed half of one is
     // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
-    var pad = vec2<f32>(px);
+    var pad = reach;
     if (i.kind == 1u || i.kind == 8u || i.kind == 10u) {
         pad = 0.5 * box.zw / max(i.data.zw, vec2<f32>(1.0));
     } else if (i.kind >= 2u && i.kind <= 5u) {
@@ -180,13 +210,22 @@ fn place_turned(i: Instance) -> TurnedPixel {
     }
     let local = corner * (box.zw + 2.0 * pad) - pad;
     let world = box.xy + local;
-    let turn = call.turn.xy;
-    let turned = vec2<f32>(world.x * turn.x - world.y * turn.y, world.x * turn.y + world.y * turn.x) * zoom;
-    let v = placed(i, box, local, (call.place.xy + turned) * scale, px);
+    let turned = (world.x * call.turn.xy + world.y * call.turn.zw) * zoom;
+    var v: Pixel;
+    if (deep) {
+        // The place over the distance from the eye. The target gets both, so that all between the corners is seen in depth too.
+        let away = distance_at(world);
+        v = placed(i, box, local, (call.place.xy + turned) * scale / away, px);
+        v.pos = vec4<f32>(v.pos.xy * away, 0.0, away);
+        // The edges are smoothed over another length at each pixel, so no pixel is known to be inside of them here.
+        v.inner = vec2<f32>(-1.0);
+    } else {
+        v = placed(i, box, local, (call.place.xy + turned) * scale, px);
+    }
     let clip = vec4<f32>(max(i.clip.xy, call.cut.xy), min(i.clip.zw, call.cut.zw));
     let cuts = any(clip.xy > box.xy - 2.0 * px) || any(clip.zw < box.xy + box.zw + 2.0 * px);
     return TurnedPixel(
-        v.pos, v.color, v.at, v.box, v.radii, v.border_color, v.kind, v.inner, v.extra, world, clip, u32(cuts)
+        v.pos, v.color, v.at, v.box, v.radii, v.border_color, v.kind, v.inner, v.extra, world, clip, u32(cuts) + select(0u, 2u, deep)
     );
 }
 
@@ -410,10 +449,32 @@ fn shade(v: Pixel) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
+// How many device pixels one pixel of a layer in depth is, across the edge nearest to `v`. A step to
+// the next pixel to the right is `right` in the layer, and one down is `down`.
+fn pixels_across(v: TurnedPixel, right: vec2<f32>, down: vec2<f32>) -> f32 {
+    if (v.kind >= 3u && v.kind <= 5u) {
+        // The edge of a line, a quadrilateral or an arc may run any way, so this is the mean.
+        return 1.0 / sqrt(max(abs(right.x * down.y - right.y * down.x), 1e-9));
+    }
+    var r = corner_radius(v.at.xy, v.radii);
+    if (v.kind == 7u) {
+        r = v.box.z;
+    } else if (v.kind == 9u) {
+        r = corner_radius(v.at.xy, v.border_color);
+    }
+    let q = abs(v.at.xy) - v.box.xy + r;
+    var across = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), q.x > q.y);
+    if (q.x > 0.0 && q.y > 0.0) {
+        across = normalize(q);
+    }
+    across = across * select(vec2<f32>(-1.0), vec2<f32>(1.0), v.at.xy >= vec2<f32>(0.0));
+    return 1.0 / max(length(vec2<f32>(dot(across, right), dot(across, down))), 1e-6);
+}
+
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
-fn cut_coverage(v: TurnedPixel) -> f32 {
-    let scale = v.box.w;
+// `scale` is how many device pixels one pixel of the layer is on each axis.
+fn cut_coverage(v: TurnedPixel, scale: vec2<f32>) -> f32 {
     let inside = min(v.world - v.clip.xy, v.clip.zw - v.world) * scale;
     let wide = max((v.clip.zw - v.clip.xy) * scale, vec2<f32>(0.0));
     let left = min(saturate(0.5 + inside), wide);
@@ -427,11 +488,35 @@ fn shape(v: Pixel) -> @location(0) vec4<f32> {
 
 @fragment
 fn shape_turned(v: TurnedPixel) -> @location(0) vec4<f32> {
-    let color = shade(Pixel(v.pos, v.color, v.at, v.box, v.radii, v.border_color, v.kind, v.inner, v.extra));
-    if (v.cuts == 0u) {
+    // What a step to the next pixel is in the layer and in the texture. Asked for before any branch.
+    let right = vec4<f32>(dpdx(v.world), dpdx(v.at.zw));
+    let down = vec4<f32>(dpdy(v.world), dpdy(v.at.zw));
+    var p = Pixel(v.pos, v.color, v.at, v.box, v.radii, v.border_color, v.kind, v.inner, v.extra);
+    var scale = vec2<f32>(v.box.w);
+    var by = vec2<f32>(0.0);
+    var places = 1;
+    if (v.cuts >= 2u) {
+        p.box.w = pixels_across(v, right.xy, down.xy);
+        let step = vec2<f32>(length(vec2<f32>(right.x, down.x)), length(vec2<f32>(right.y, down.y)));
+        scale = 1.0 / max(step, vec2<f32>(1e-6));
+        if (v.kind == 1u || v.kind == 7u || v.kind == 8u || v.kind == 10u) {
+            // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
+            places = 4;
+            by = vec2<f32>(0.125, 0.375);
+        }
+    }
+    // A loop, so that the shader holds `shade` once.
+    var color = vec4<f32>(0.0);
+    for (var k = 0; k < places; k++) {
+        p.at = vec4<f32>(v.at.xy, v.at.zw + by.x * right.zw + by.y * down.zw);
+        color += shade(p);
+        by = vec2<f32>(by.y, -by.x);
+    }
+    color /= f32(places);
+    if ((v.cuts & 1u) == 0u) {
         return color;
     }
-    return color * cut_coverage(v);
+    return color * cut_coverage(v, scale);
 }
 
 // A step of a blur, which writes the pixels at the corner of its target. Its numbers lie where those of a call do:
@@ -452,7 +537,7 @@ struct StepPixel {
 fn place_step(@builtin(vertex_index) corner: u32) -> StepPixel {
     // One triangle, whose half with the square corner is the target.
     let at = vec2<f32>(f32(corner & 1u), f32((corner >> 1u) & 1u)) * 4.0 - 1.0;
-    return StepPixel(vec4<f32>(at, 0.0, 1.0), call.place, call.bounds, call.cut, call.turn, call.target_size);
+    return StepPixel(vec4<f32>(at, 0.0, 1.0), call.place, call.bounds, call.cut, call.turn, call.warp);
 }
 
 // The picture that is read, at the pixel `p` of it. Past its edges it goes on as in a mirror.

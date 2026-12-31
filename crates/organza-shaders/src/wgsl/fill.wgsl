@@ -6,7 +6,8 @@ struct Fill {
     @builtin(position) pos: vec4<f32>,
     // Where the pixel is, from the corner of the box, in its own pixels.
     @location(0) at: vec2<f32>,
-    // The size of the box, its corner radius, and device pixels per pixel of the box.
+    // The size of the box, its corner radius, and device pixels per pixel of the box. The last one is 0
+    // for a box that stands in depth, where it differs, until `fill` puts that of the pixel there.
     @location(1) @interpolate(flat) box: vec4<f32>,
     // The time in seconds, the pointer in the box, and how near that is, from 0 to 1.
     @location(2) @interpolate(flat) moment: vec4<f32>,
@@ -107,18 +108,38 @@ fn lit(base: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
     return 1.0 - (1.0 - saturate(base)) * exp(-light);
 }
 
-// How much of the pixel the box has: its rounded corners, and its cut.
-fn coverage(f: Fill) -> f32 {
+// How much of the pixel the box has: its rounded corners, and its cut. A step to the next pixel to the right is `right`
+// in the box, and one down is `down`.
+fn coverage(f: Fill, right: vec2<f32>, down: vec2<f32>) -> f32 {
     let half = 0.5 * f.box.xy;
     let q = abs(f.at - half) - half + f.box.z;
     let edge = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - f.box.z;
-    let cut = saturate(min(f.at - f.cut.xy, f.cut.zw - f.at) * f.box.w + 0.5);
-    return saturate(0.5 - edge * f.box.w) * cut.x * cut.y;
+    var across_edge = f.box.w;
+    var on_axis = f.box.ww;
+    if (f.box.w <= 0.0) {
+        // In depth a pixel is as wide as this across the nearest edge, and along each axis.
+        var across = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), q.x > q.y);
+        if (q.x > 0.0 && q.y > 0.0) {
+            across = normalize(q);
+        }
+        across = across * select(vec2<f32>(-1.0), vec2<f32>(1.0), f.at >= half);
+        across_edge = 1.0 / max(length(vec2<f32>(dot(across, right), dot(across, down))), 1e-6);
+        on_axis = 1.0 / max(vec2<f32>(length(vec2<f32>(right.x, down.x)), length(vec2<f32>(right.y, down.y))), vec2<f32>(1e-6));
+    }
+    let cut = saturate(min(f.at - f.cut.xy, f.cut.zw - f.at) * on_axis + 0.5);
+    return saturate(0.5 - edge * across_edge) * cut.x * cut.y;
 }
 
 @fragment
-fn fill(f: Fill) -> @location(0) vec4<f32> {
-    let covered = coverage(f) * f.opacity;
+fn fill(told: Fill) -> @location(0) vec4<f32> {
+    // Asked for before any branch.
+    let right = dpdx(told.at);
+    let down = dpdy(told.at);
+    let covered = coverage(told, right, down) * told.opacity;
+    var f = told;
+    if (told.box.w <= 0.0) {
+        f.box.w = 1.0 / sqrt(max(abs(right.x * down.y - right.y * down.x), 1e-9));
+    }
     let color = paint(f);
     // The grain is film's, strongest in the middle tones. Half a step of noise hides the steps of a slow gradient.
     let speck = chances(floor(f.pos.xy));

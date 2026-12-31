@@ -249,6 +249,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     }
     if rng.below(12) == 0 {
         el = el.absolute().left(rng.below(20) as f32).top(rng.below(20) as f32);
+        el = el.z_index(rng.below(4) as i16 - 1);
     }
     if rng.below(3) == 0 {
         el = el.w(10. + rng.below(200) as f32);

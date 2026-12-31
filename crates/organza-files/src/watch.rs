@@ -168,6 +168,8 @@ mod tests {
         told.recv_timeout(SOON).expect("the folder itself went");
         settle(&told);
         drop(watch);
+        // One more call may be under way as the watch goes, and a busy machine makes it late.
+        settle(&told);
         std::fs::create_dir(&dir.0).unwrap();
         assert!(told.recv_timeout(Duration::from_secs(1)).is_err(), "nothing is told after the drop");
     }

@@ -127,13 +127,41 @@ metal::float3 lit(
 }
 
 float coverage(
-    Fill f_4
+    Fill f_4,
+    metal::float2 right,
+    metal::float2 down
 ) {
+    float across_edge = {};
+    metal::float2 on_axis = {};
+    metal::float2 across = {};
+    bool local = {};
     metal::float2 half_ = 0.5 * f_4.box.xy;
     metal::float2 q_1 = (metal::abs(f_4.at - half_) - half_) + metal::float2(f_4.box.z);
     float edge = (metal::length(metal::max(q_1, metal::float2(0.0))) + metal::min(metal::max(q_1.x, q_1.y), 0.0)) - f_4.box.z;
-    metal::float2 cut = metal::saturate((metal::min(f_4.at - f_4.cut.xy, f_4.cut.zw - f_4.at) * f_4.box.w) + metal::float2(0.5));
-    return (metal::saturate(0.5 - (edge * f_4.box.w)) * cut.x) * cut.y;
+    across_edge = f_4.box.w;
+    on_axis = f_4.box.ww;
+    if (f_4.box.w <= 0.0) {
+        across = (q_1.x > q_1.y) ? metal::float2(1.0, 0.0) : metal::float2(0.0, 1.0);
+        if (q_1.x > 0.0) {
+            local = q_1.y > 0.0;
+        } else {
+            local = false;
+        }
+        bool _e58 = local;
+        if (_e58) {
+            across = metal::normalize(q_1);
+        }
+        metal::float2 _e60 = across;
+        across = _e60 * metal::select(metal::float2(-1.0), metal::float2(1.0), f_4.at >= half_);
+        metal::float2 _e69 = across;
+        metal::float2 _e71 = across;
+        across_edge = 1.0 / metal::max(metal::length(metal::float2(metal::dot(_e69, right), metal::dot(_e71, down))), 0.000001);
+        on_axis = metal::float2(1.0) / metal::max(metal::float2(metal::length(metal::float2(right.x, down.x)), metal::length(metal::float2(right.y, down.y))), metal::float2(0.000001));
+    }
+    metal::float2 _e103 = on_axis;
+    metal::float2 cut = metal::saturate((metal::min(f_4.at - f_4.cut.xy, f_4.cut.zw - f_4.at) * _e103) + metal::float2(0.5));
+    float _e109 = across_edge;
+    return (metal::saturate(0.5 - (edge * _e109)) * cut.x) * cut.y;
 }
 
 metal::float4 paint(
@@ -192,14 +220,24 @@ fragment fillOutput fill(
   fillInput varyings [[stage_in]]
 , metal::float4 pos [[position]]
 ) {
-    const Fill f = { pos, varyings.at, {}, varyings.box, varyings.moment, varyings.params, varyings.color0_, varyings.color1_, varyings.color2_, varyings.color3_, varyings.cut, varyings.opacity };
-    float _e1 = coverage(f);
-    float covered = _e1 * f.opacity;
-    metal::float4 _e4 = paint(f);
-    metal::float2 _e8 = chances(metal::floor(f.pos.xy));
-    float bright = metal::dot(_e4.xyz, metal::float3(0.3, 0.59, 0.11));
-    float grain = (((_e8.x + _e8.y) - 1.0) * f.params.z) * (0.12 + (bright * (1.0 - bright)));
-    metal::float3 rgb = metal::saturate((_e4.xyz + metal::float3(grain)) + metal::float3((_e8.x - 0.5) / 255.0));
-    float alpha = metal::saturate(_e4.w) * covered;
+    const Fill told = { pos, varyings.at, {}, varyings.box, varyings.moment, varyings.params, varyings.color0_, varyings.color1_, varyings.color2_, varyings.color3_, varyings.cut, varyings.opacity };
+    Fill f = {};
+    metal::float2 right_1 = metal::dfdx(told.at);
+    metal::float2 down_1 = metal::dfdy(told.at);
+    float _e5 = coverage(told, right_1, down_1);
+    float covered = _e5 * told.opacity;
+    f = told;
+    if (told.box.w <= 0.0) {
+        f.box.w = 1.0 / metal::sqrt(metal::max(metal::abs((right_1.x * down_1.y) - (right_1.y * down_1.x)), 0.000000001));
+    }
+    Fill _e28 = f;
+    metal::float4 _e29 = paint(_e28);
+    metal::float4 _e31 = f.pos;
+    metal::float2 _e34 = chances(metal::floor(_e31.xy));
+    float bright = metal::dot(_e29.xyz, metal::float3(0.3, 0.59, 0.11));
+    float _e48 = f.params.z;
+    float grain = (((_e34.x + _e34.y) - 1.0) * _e48) * (0.12 + (bright * (1.0 - bright)));
+    metal::float3 rgb = metal::saturate((_e29.xyz + metal::float3(grain)) + metal::float3((_e34.x - 0.5) / 255.0));
+    float alpha = metal::saturate(_e29.w) * covered;
     return fillOutput { metal::float4(rgb * alpha, alpha) };
 }

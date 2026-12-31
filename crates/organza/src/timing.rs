@@ -205,6 +205,8 @@ pub(crate) struct Velocity {
     pub scale: f32,
     pub translate: Point,
     pub rotate: f32,
+    /// Of the two turns of a pose and its distance.
+    pub pose: [f32; 3],
 }
 
 /// A change of paint in progress: the paint it started from, when its clock
@@ -257,6 +259,9 @@ impl Anim {
                 y: through(from.transform.translate.y, target.transform.translate.y, v.translate.y),
             };
             paint.transform.rotate = through(from.transform.rotate, target.transform.rotate, v.rotate);
+            paint.pose.turn_x = through(from.pose.turn_x, target.pose.turn_x, v.pose[0]);
+            paint.pose.turn_y = through(from.pose.turn_y, target.pose.turn_y, v.pose[1]);
+            paint.pose.z = through(from.pose.z, target.pose.z, v.pose[2]);
         }
         paint.clamp_valid();
         paint
@@ -290,6 +295,11 @@ impl Anim {
                 y: rate(from.transform.translate.y, target.transform.translate.y, v.translate.y),
             },
             rotate: rate(from.transform.rotate, target.transform.rotate, v.rotate),
+            pose: [
+                rate(from.pose.turn_x, target.pose.turn_x, v.pose[0]),
+                rate(from.pose.turn_y, target.pose.turn_y, v.pose[1]),
+                rate(from.pose.z, target.pose.z, v.pose[2]),
+            ],
         }
     }
 }

@@ -161,21 +161,25 @@ impl Ui {
             x: (0f32.min(reach.x.0), size.width.max(reach.x.1)),
             y: (0f32.min(reach.y.0), size.height.max(reach.y.1)),
         };
-        let t = node.paint.transform;
-        if t.is_identity() {
+        let moved = node.paint.moved();
+        if moved.is_identity() {
             return e;
         }
         let (cx, cy) = (size.width / 2., size.height / 2.);
+        let everywhere = Extent { x: EVERYWHERE, y: EVERYWHERE };
+        if let Some(warp) = moved.warp(Point { x: cx, y: cy }) {
+            let reach = Rect { x: e.x.0, y: e.y.0, w: e.x.1 - e.x.0, h: e.y.1 - e.y.0 };
+            // What reaches behind the eye may be drawn anywhere, and an endless reach is endless seen in depth too.
+            let drawn = warp.around(reach).filter(|r| (r.x + r.y + r.w + r.h).is_finite());
+            return drawn.map_or(everywhere, |r| Extent { x: (r.x, r.right()), y: (r.y, r.bottom()) });
+        }
+        let t = moved.transform;
         if t.rotate != 0. {
             let corners = [(e.x.0, e.y.0), (e.x.1, e.y.0), (e.x.1, e.y.1), (e.x.0, e.y.1)];
             let r = Rect::around(corners.map(|(x, y)| t.apply(Point { x: cx, y: cy }, Point { x, y })));
             // An endless reach turned is endless too.
             let endless = !(r.x + r.y + r.w + r.h).is_finite();
-            return if endless {
-                Extent { x: EVERYWHERE, y: EVERYWHERE }
-            } else {
-                Extent { x: (r.x, r.right()), y: (r.y, r.bottom()) }
-            };
+            return if endless { everywhere } else { Extent { x: (r.x, r.right()), y: (r.y, r.bottom()) } };
         }
         let x = |v: f32| cx + (v - cx) * t.scale + t.translate.x;
         let y = |v: f32| cy + (v - cy) * t.scale + t.translate.y;
