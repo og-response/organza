@@ -878,16 +878,6 @@ fn a_drag_without_files_waits_outside_and_comes_back() {
 }
 
 #[test]
-fn a_press_on_what_can_go_out_is_told_before() {
-    let (mut ui, _, _) = outgoing(&["/a"]);
-    assert!(ui.can_drag_out_from(Point { x: 10., y: 10. }));
-    assert!(!ui.can_drag_out_from(over_target()));
-    assert!(!ui.can_drag_out_from(outside()));
-    ui.set_drags_out(false);
-    assert!(!ui.can_drag_out_from(Point { x: 10., y: 10. }));
-}
-
-#[test]
 fn a_fast_pointer_takes_files_out_with_its_first_move() {
     let (mut ui, source, got) = outgoing(&["/a"]);
     down(&mut ui, Point { x: 10., y: 10. });

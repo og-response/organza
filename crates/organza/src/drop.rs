@@ -133,7 +133,14 @@ impl Ui {
     pub(crate) fn press_value(&mut self, hit: u32, pos: Point) -> bool {
         self.clear_carry();
         self.carry.dragged = false;
-        let Some(source) = self.source_of(hit) else { return false };
+        let source = self.nearest(hit, |n| drops_of(n).is_some_and(|d| d.value.is_some()));
+        if source == NONE {
+            return false;
+        }
+        let input = self.nearest(hit, |n| n.rare.input.is_some());
+        if input != NONE && self.is_under(input, source) {
+            return false;
+        }
         let Some(value) = drops_of(&self.nodes[source as usize]).and_then(|d| d.value.clone()) else { return false };
         self.carry.held = Held::Value {
             source: self.id(source),
@@ -143,16 +150,6 @@ impl Ui {
             whereabouts: Whereabouts::Inside,
         };
         true
-    }
-
-    /// The nearest node above `hit` whose value a press there holds.
-    fn source_of(&self, hit: u32) -> Option<u32> {
-        let source = self.nearest(hit, |n| drops_of(n).is_some_and(|d| d.value.is_some()));
-        if source == NONE {
-            return None;
-        }
-        let input = self.nearest(hit, |n| n.rare.input.is_some());
-        (input == NONE || !self.is_under(input, source)).then_some(source)
     }
 
     /// Starts the drag of a held value once the pointer is past
@@ -515,14 +512,6 @@ impl Ui {
             return false;
         };
         self.goes_out(source)
-    }
-
-    /// For a platform crate: whether a press at `pos` holds a value that can go
-    /// on outside of the window. The window then stays behind the others until
-    /// the button is up, where the platform can have it so.
-    pub fn can_drag_out_from(&self, pos: Point) -> bool {
-        let source = self.hit_test(pos).and_then(|hit| self.source_of(hit.idx));
-        source.is_some_and(|source| self.goes_out(self.id(source)))
     }
 
     /// Whether what is dragged from `source` can go on outside of the window.

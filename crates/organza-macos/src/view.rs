@@ -251,13 +251,6 @@ subclass! {
         true
     }
 
-    /// Files can be dragged from this window to one that covers it, so a press on them does not bring it to the front.
-    /// A click does once the button is up.
-    override "shouldDelayWindowOrderingForEvent:" fn delays_window_ordering(&self, event: &NSEvent) -> bool {
-        let pos = self.position(event);
-        self.read_ui(|ui| ui.can_drag_out_from(pos)) == Some(true)
-    }
-
     /// The page says what moves the window. The system's own title bar, when it is not drawn, does not take the
     /// presses on the page under it.
     override "mouseDownCanMoveWindow" fn mouse_down_can_move_window(&self) -> bool {
