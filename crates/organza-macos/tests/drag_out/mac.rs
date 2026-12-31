@@ -1,7 +1,9 @@
 //! See the test that this belongs to.
 
 use std::ffi::c_void;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -32,6 +34,9 @@ const ESCAPE: u16 = 53;
 const LIMIT: Duration = Duration::from_secs(15);
 const FROM: &str = "It has files";
 const TO: &str = "It takes files";
+/// The window of the other program that this one starts of itself, and what says so to it.
+const OTHER: &str = "It is another program";
+const IS_OTHER: &str = "ORGANZA_DRAG_OTHER";
 /// The middle of the place that has files, and of the one that takes them.
 const HAS: (f64, f64) = (60., 60.);
 const TAKES: (f64, f64) = (280., 150.);
@@ -80,6 +85,10 @@ fn build(ui: &mut Ui, name: &'static str) -> Box<dyn App> {
 pub fn main() {
     if std::env::var_os("ORGANZA_SHOW_WINDOWS").is_none() {
         return println!("it would take the pointer of whoever works at this Mac");
+    }
+    if std::env::var_os(IS_OTHER).is_some() {
+        std::thread::spawn(|| std::process::exit(i32::from(std::panic::catch_unwind(take_files).is_err())));
+        run(options(OTHER), |ui| build(ui, OTHER));
     }
     let [file, folder] = &files()[..] else { unreachable!("there are two") };
     std::fs::create_dir_all(folder).expect("a folder");
@@ -152,15 +161,20 @@ fn drag(from: CGPoint, to: CGPoint) {
 
 /// Drags on to `to`, a place that takes what is dragged. The system takes its time to start a drag, more so on a busy
 /// machine, so the hand stays there and trembles until the page knows.
-fn drag_over(from: CGPoint, to: CGPoint) {
+fn drag_over(from: CGPoint, to: CGPoint, mut is_over: impl FnMut() -> bool) {
     drag(from, to);
     let mut aside = 0.;
     wait("nothing is over the place", || {
         aside = 1. - aside;
         pointer(DRAGGED, CGPoint { x: to.x + aside, y: to.y });
         sleep(Duration::from_millis(50));
-        IS_OVER.load(Ordering::Relaxed).then_some(())
+        is_over().then_some(())
     });
+}
+
+/// Whether something is over the place of a page of this program.
+fn over_ours() -> bool {
+    IS_OVER.load(Ordering::Relaxed)
 }
 
 /// Looks at what the pages were told since the last time, once there is as much as is expected and some time later.
@@ -170,6 +184,22 @@ fn heard(expected: &[String]) {
     sleep(Duration::from_millis(300));
     assert_eq!(all(), expected);
     SAID.lock().expect("no page panics").clear();
+}
+
+/// The other program: it is in front, and takes the files.
+fn take_files() {
+    wait("the window", || put(OTHER, 160., 120.));
+    on_main_thread(|mtm| {
+        let app = NSApplication::shared(mtm);
+        app.activate();
+        let windows = app.windows();
+        windows.iter().filter_map(|window| window.downcast::<NSWindow>().ok()).for_each(|w| w.order_front_regardless());
+    });
+    sleep(Duration::from_secs(1));
+    println!("in front");
+    wait("nothing is over the place", || over_ours().then_some(()));
+    println!("held over it");
+    heard(&[format!("{OTHER}: {:?}", files())]);
 }
 
 fn drag_files() {
@@ -187,18 +217,18 @@ fn drag_files() {
     let out = format!("{FROM}: out");
 
     hold();
-    drag_over(has, there);
+    drag_over(has, there, over_ours);
     pointer(UP, there);
     heard(&[out.clone(), format!("{TO}: {:?}", files())]);
 
     hold();
-    drag_over(has, there);
-    drag_over(there, home);
+    drag_over(has, there, over_ours);
+    drag_over(there, home, over_ours);
     pointer(UP, home);
     heard(&[out.clone(), format!("{FROM}: its own")]);
 
     hold();
-    drag_over(has, there);
+    drag_over(has, there, over_ours);
     for down in [true, false] {
         // SAFETY: as for the pointer.
         post(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), ESCAPE, down) });
@@ -212,7 +242,22 @@ fn drag_files() {
     assert!(there.x < from.x + 400. && there.y < from.y + 250., "it is over the first page");
     sleep(Duration::from_millis(500));
     hold();
-    drag_over(has, there);
+    drag_over(has, there, over_ours);
     pointer(UP, there);
-    heard(&[out, format!("{TO}: {:?}", files())]);
+    heard(&[out.clone(), format!("{TO}: {:?}", files())]);
+
+    // So does the window of a program that is in front of this one.
+    put(TO, 520., 60.);
+    put(FROM, 60., 60.);
+    let this = std::env::current_exe().expect("it has a path");
+    let mut other = Command::new(this).env(IS_OTHER, "1").stdout(Stdio::piped()).spawn().expect("it starts");
+    let mut lines = BufReader::new(other.stdout.take().expect("it is piped")).lines().map_while(Result::ok);
+    assert_eq!(lines.next().as_deref(), Some("in front"));
+    let (tell, hear) = mpsc::channel();
+    std::thread::spawn(move || lines.for_each(|line| tell.send(line).expect("the test waits")));
+    hold();
+    drag_over(has, there, || hear.try_recv().is_ok());
+    pointer(UP, there);
+    assert!(other.wait().expect("it ends").success(), "it did not take the files");
+    heard(&[out]);
 }

@@ -10,11 +10,11 @@
 use std::path::PathBuf;
 
 use crate::clipboard::file_url;
-use crate::sys::appkit::{NSApplication, NSDragOperation, NSDraggingItem, NSEvent, NSView, NSWorkspace};
+use crate::sys::Retained;
+use crate::sys::appkit::{NSDragOperation, NSDraggingItem, NSEvent, NSView, NSWorkspace};
 use crate::sys::foundation::{NSArray, NSString};
 use crate::sys::geometry::{CGPoint, CGRect};
 use crate::sys::runtime::ObjectType;
-use crate::sys::{MainThreadMarker, Retained};
 
 /// How many files show their icon at the pointer. The system draws them on each other, with their number beside.
 const ICONS: usize = 10;
@@ -28,10 +28,6 @@ pub(crate) fn drag(view: &NSView, press: &NSEvent, files: &[PathBuf]) -> bool {
     let items = items(files, view.point_from(press.location(), None));
     if items.is_empty() {
         return false;
-    }
-    if let Some(mtm) = MainThreadMarker::new() {
-        // The window would come to the front as the files are let go, and get them in the place of one that covered it.
-        NSApplication::shared(mtm).leave_windows_in_order();
     }
     let items: Vec<_> = items.iter().map(|item| &**item).collect();
     // SAFETY: the array holds only items, and the caller vouches that the view is a source.

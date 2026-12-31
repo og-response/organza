@@ -326,9 +326,6 @@ messages! {
         call windows() -> Retained<NSArray> = "windows";
         /// Handles events until the application ends.
         call run() = "run";
-        /// The window of the last press stays behind the others, where it would come to the front once the button is
-        /// up. Its view says with `shouldDelayWindowOrderingForEvent:` that this waits.
-        call leave_windows_in_order() = "preventWindowOrdering";
     }
 
     impl NSAppearance {
@@ -433,6 +430,8 @@ messages! {
         /// below the window of the number `below`, or at all of them for 0.
         main_class_call number_at(point: CGPoint, below: isize) -> isize
             = "windowNumberAtPoint:belowWindowWithWindowNumber:";
+        /// Whether presses and drags go to what is behind the window.
+        call set_gives_way(gives: bool) = "setIgnoresMouseEvents:";
         /// `point` of the screen as a point of the window.
         call point_from_screen(point: CGPoint) -> CGPoint = "convertPointFromScreen:";
     }

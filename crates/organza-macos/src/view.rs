@@ -199,6 +199,8 @@ pub(crate) struct ViewState {
     is_over_another: Cell<bool>,
     /// Whether the system drags files of the page.
     is_dragging_out: Cell<bool>,
+    /// The number of the window that covers this one where the system drags files of the page.
+    covered_by: Cell<Option<isize>>,
     /// The window and its menu bar, while it is open.
     kept: RefCell<Option<Kept>>,
     /// Where the system's window buttons go over the page.
@@ -568,6 +570,10 @@ subclass! {
         files_out::offered(context == NSDraggingContext::WithinApplication)
     }
 
+    override "draggingSession:movedToPoint:" fn drag_moved(&self, _session: &NSDraggingSession, at: CGPoint) {
+        self.give_way(at);
+    }
+
     override "draggingSession:endedAtPoint:operation:" fn drag_ended(
         &self,
         _session: &NSDraggingSession,
@@ -764,8 +770,33 @@ impl OrganzaView {
         }
     }
 
+    /// The files are dragged at `at` of the screen. While that is on a window that covers this one, this one takes
+    /// nothing of the pointer: the system brings it to the front as the button goes up, and would give it the files.
+    fn give_way(&self, at: CGPoint) {
+        let (Some(mtm), Some(window)) = (MainThreadMarker::new(), self.window()) else { return };
+        let before = self.state().covered_by.get();
+        let top = NSWindow::number_at(mtm, at, 0);
+        let is_covered = || {
+            let (place, size) = (self.point_from(window.point_from_screen(at), None), self.bounds().size);
+            let is_in_page = (0. ..size.width).contains(&place.x) && (0. ..size.height).contains(&place.y);
+            is_in_page && top != window.number()
+        };
+        // A window that gives way is not found, so only the one that covered it says that it still does.
+        let is_covered = before.map_or_else(is_covered, |before| before == top);
+        self.cover(is_covered.then_some(top));
+    }
+
+    fn cover(&self, by: Option<isize>) {
+        if self.state().covered_by.replace(by).is_some() != by.is_some()
+            && let Some(window) = self.window()
+        {
+            window.set_gives_way(by.is_some());
+        }
+    }
+
     /// The drag of files out of the window is over, and the system had the release of the button.
     fn end_drag_out(&self) {
+        self.cover(None);
         self.state().is_dragging_out.set(false);
         self.state().is_over_another.set(false);
         self.act(|ui| {
