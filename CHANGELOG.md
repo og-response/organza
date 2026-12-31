@@ -4,7 +4,32 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.0, 31 December 2026
+
+The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.
+
+```sh
+cargo add organza organza-desktop organza-widgets
+```
+
+- **One app for every system.** A window, a renderer and text of Organza's own on each, with Metal, Direct3D and Vulkan. The
+  same app also runs in a browser, on iOS and on Android.
+- **A page that follows from its state.** A `View` describes it, and only what differs is laid out and drawn. At rest an app
+  draws nothing.
+- **Widgets for a whole app**, light and dark, by pointer and by keys: from buttons and fields to tables, trees, charts, a dock,
+  the header of a window with tabs, a code editor, a terminal, Markdown, a chat, a board, and effects and backgrounds that move.
+- **Tools.** `organza-reload` shows a change of the code in the running app. `organza-devtools` has an inspector, and lets an
+  AI agent use the app. `Headless` draws a page to a PNG for a test.
+
+Begin with [the guide](https://organza.ostinos.com/guide/your-first-app.html), or copy
+[the starter project](https://github.com/og-response/organza/tree/main/skills/organza/assets/starter). It needs Rust 1.90.
+
+What was not tried yet: Linux on a desktop with a real GPU, screen readers by hand, and real phones. The browser and the phones
+are new. Until 1.0 a second number, such as 0.2, may change names that an app uses; a third one, such as 0.1.1, does not.
+
+### Every change before it
+
+This list was kept while Organza had no release.
 
 - The header of a window: `Theme::window_bar`, with the room for the buttons of macOS and with buttons of its own on Windows and
   Linux, `Theme::tab_strip` for what is open, which the user closes, adds, moves and scrolls, `Theme::search_field`, and
@@ -31,34 +56,6 @@ All notable changes to Organza are listed here. The format follows
   `FlowItem` and `FlowLink`. The example `studio` shows them on a page.
 - `Ui::let_press_through`: a press outside an overlay dismisses it and goes on to what it lands on. `Ui::overlay_owner`
   gives the node that an open overlay belongs to, and `Ui::is_button_down` says whether a hand still holds something.
-
-## 0.1.0, 31 December 2026
-
-The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.
-
-```sh
-cargo add organza organza-desktop organza-widgets
-```
-
-- **One app for every system.** A window, a renderer and text of Organza's own on each, with Metal, Direct3D and Vulkan. The
-  same app also runs in a browser, on iOS and on Android.
-- **A page that follows from its state.** A `View` describes it, and only what differs is laid out and drawn. At rest an app
-  draws nothing.
-- **Widgets for a whole app**, light and dark, by pointer and by keys: from buttons and fields to tables, trees, charts, a dock,
-  a code editor, a terminal, Markdown, a chat, a board, and effects and backgrounds that move.
-- **Tools.** `organza-reload` shows a change of the code in the running app. `organza-devtools` has an inspector, and lets an
-  AI agent use the app. `Headless` draws a page to a PNG for a test.
-
-Begin with [the guide](https://organza.ostinos.com/guide/your-first-app.html), or copy
-[the starter project](https://github.com/og-response/organza/tree/main/skills/organza/assets/starter). It needs Rust 1.90.
-
-What was not tried yet: Linux on a desktop with a real GPU, screen readers by hand, and real phones. The browser and the phones
-are new. Until 1.0 a second number, such as 0.2, may change names that an app uses; a third one, such as 0.1.1, does not.
-
-### Every change before it
-
-This list was kept while Organza had no release.
-
 - Linux: a window that a page opens while the only other one closes is always there. On X11 it could be missing.
 - `Headless::save` writes the page to a PNG on Windows and Linux too. The starter project of the skill uses it, and did not
   build there without it. New for a platform crate: `organza_shell::png`.
