@@ -3,6 +3,7 @@
 //! keys are given to it with [`Headless::key`].
 
 use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use organza::text::TextBackend;
@@ -10,7 +11,7 @@ use organza::{App, El, Key, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
 use crate::text::Text;
-use organza_shell::{Shell, Turn};
+use organza_shell::{Shell, Turn, png};
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {
@@ -151,6 +152,12 @@ impl Headless {
         self.shell.ui().prepare();
         self.renderer.capture(self.shell.ui(), self.width, self.height)
     }
+
+    /// Draws the current state, as [`Headless::pixels`] does, and writes it
+    /// to `path` as a PNG.
+    pub fn save(&mut self, path: &Path) -> io::Result<()> {
+        png::write(path, self.pixels()?, self.width, self.height)
+    }
 }
 
 #[cfg(test)]
@@ -210,6 +217,19 @@ mod tests {
         app.ui().request_frame();
         assert_eq!(app.step(now).expect("a step"), Turn::Wait);
         assert_eq!(seen.get(), (frames + 1, 1));
+    }
+
+    #[test]
+    fn the_page_is_saved_as_a_png_of_its_pixels() {
+        let options = WindowOptions { width: 40., height: 30., clear: organza::rgb(0x336699), ..Default::default() };
+        let mut app = Headless::with_text(&options, 2., fake, |_| Box::new(())).expect("a headless app");
+        let path = std::env::temp_dir().join(format!("organza-headless-{}.png", std::process::id()));
+        app.save(&path).expect("a file");
+        let file = std::fs::read(&path).expect("the file");
+        std::fs::remove_file(&path).expect("the file is there");
+        let pixels: Vec<u8> = [0x33, 0x66, 0x99, 255].repeat(80 * 60);
+        assert_eq!(file, png::encode(&organza::Image::new(80, 60, pixels).expect("an image")));
+        assert!(app.save(&path.join("no folder")).is_err());
     }
 
     #[test]

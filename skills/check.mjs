@@ -1,6 +1,7 @@
 // Builds what we tell people and agents to write: every block of Rust in
 // SKILL.md, references/recipes.md and docs/GUIDE.md, and the starter project
-// with its tests and its picture. Against this checkout and offline.
+// with its tests and its picture. Against this checkout and offline. A block that
+// names organza_macos is built on a Mac alone.
 //   node skills/check.mjs [--keep-pictures DIR]
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ mkdirSync(join(work, "blocks/src"), { recursive: true });
 const files = ["skills/organza/SKILL.md", "skills/organza/references/recipes.md", "docs/GUIDE.md"];
 let all = "";
 let count = 0;
+let left = 0;
 for (const file of files) {
   let title = "";
   let code = null;
@@ -32,6 +34,11 @@ for (const file of files) {
       const text = code.join("\n");
       // It names a crate that is not ours, and a program has one of them.
       if (text.includes("#[global_allocator]")) {
+        code = null;
+        continue;
+      }
+      if (process.platform !== "darwin" && text.includes("organza_macos")) {
+        left++;
         code = null;
         continue;
       }
@@ -61,4 +68,4 @@ for (const [name, ...more] of [["light"], ["dark", "--dark"]]) {
   if (statSync(file).size < 2000) throw new Error(`${file} is empty`);
   if (pictures) copyFileSync(file, join(pictures, `starter-${name}.png`));
 }
-console.log(`${count} blocks and the starter project build, and its tests pass`);
+console.log(`${count} blocks and the starter project build, and its tests pass${left ? `. ${left} are for a Mac alone` : ""}`);
