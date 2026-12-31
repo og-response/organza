@@ -2,6 +2,7 @@
 
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind};
+use std::mem;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,9 @@ use crate::system;
 const SMALL: u64 = 1 << 20;
 /// The most files that wait for a lane, and the most folders that wait for theirs. The walk goes no further ahead than that.
 pub(crate) const AHEAD: usize = 1024;
+
+/// The most files that go to a lane together. To wake it for each small file costs about as much as to copy the file.
+const TOGETHER: usize = 16;
 
 /// A copy that runs.
 pub(crate) struct Job<'a> {
@@ -124,7 +128,7 @@ impl Walk<'_> {
     fn hear(&mut self, left: usize) -> io::Result<()> {
         if let Some(lanes) = &mut self.lanes {
             while let Some(copied) = lanes.next(left) {
-                self.job.done += copied?;
+                self.job.done += copied?.bytes;
                 self.job.size = 0;
                 if !self.job.goes_on(0) {
                     break;
@@ -148,27 +152,33 @@ fn keep_facts(folder: &File) -> io::Result<()> {
 
 /// Threads that copy small files side by side. They end when this goes.
 struct Lanes {
-    files: Sender<File>,
-    copied: Receiver<io::Result<u64>>,
+    files: Sender<Vec<File>>,
+    copied: Receiver<io::Result<Copied>>,
+    /// Those that go to a lane next, and their bytes.
+    next: Vec<File>,
+    size: u64,
     /// How many files are with them.
     out: usize,
+}
+
+struct Copied {
+    files: usize,
+    bytes: u64,
 }
 
 impl Lanes {
     /// None when the system gives no thread.
     fn open<'s>(scope: &'s Scope<'s, '_>, count: usize, ended: &'s AtomicBool) -> Option<Lanes> {
-        let ((files, next), (tell, copied)) = (channel(), channel());
-        let next = Arc::new(Mutex::new(next));
+        let ((files, given), (tell, copied)) = (channel(), channel());
+        let given = Arc::new(Mutex::new(given));
         let open = |_: &usize| {
-            let (next, tell) = (next.clone(), tell.clone());
+            let (given, tell) = (given.clone(), tell.clone());
             let lane = move || {
-                while let Some(file) = take(&next).filter(|_| !ended.load(Ordering::Relaxed)) {
-                    let mut goes_on = |_| !ended.load(Ordering::Relaxed);
-                    let copy = || Job::new(&mut goes_on).copy(&file);
-                    // The walk waits for word of each file, also of one that ended in a panic.
-                    let copied = catch_unwind(AssertUnwindSafe(copy))
-                        .unwrap_or_else(|_| Err(named(&file.from, io::Error::other("the copy broke off"))));
-                    if tell.send(copied.map(|()| file.facts.len())).is_err() {
+                while let Some(files) = take(&given).filter(|_| !ended.load(Ordering::Relaxed)) {
+                    // The walk waits for word of all files, also of one that ended in a panic.
+                    let copied = catch_unwind(AssertUnwindSafe(|| copy_all(&files, ended)))
+                        .unwrap_or_else(|_| Err(io::Error::other("the copy broke off")));
+                    if tell.send(copied).is_err() {
                         return;
                     }
                 }
@@ -176,23 +186,44 @@ impl Lanes {
             thread::Builder::new().spawn_scoped(scope, lane).is_ok()
         };
         let opened = (0..count).filter(open).count();
-        (opened > 0).then_some(Lanes { files, copied, out: 0 })
+        (opened > 0).then_some(Lanes { files, copied, next: Vec::new(), size: 0, out: 0 })
     }
 
     fn give(&mut self, file: File) {
-        // The lanes take files until the sender goes, so it is received.
-        self.out += usize::from(self.files.send(file).is_ok());
+        self.size += file.facts.len();
+        self.next.push(file);
+        if self.next.len() == TOGETHER || self.size >= SMALL {
+            self.send();
+        }
     }
 
-    /// The next file that is copied, if there is one or if more than `left` are out.
-    fn next(&mut self, left: usize) -> Option<io::Result<u64>> {
+    fn send(&mut self) {
+        let files = mem::take(&mut self.next);
+        self.size = 0;
+        self.out += files.len();
+        // The lanes take files until the sender goes, so they are received.
+        let _ = self.files.send(files);
+    }
+
+    /// The next files that are copied, if there are some or if more than `left` are not.
+    fn next(&mut self, left: usize) -> Option<io::Result<Copied>> {
+        if self.out + self.next.len() > left && !self.next.is_empty() {
+            self.send();
+        }
         let copied = match self.out > left {
             true => self.copied.recv().ok(),
             false => self.copied.try_recv().ok(),
         }?;
-        self.out -= 1;
+        self.out -= copied.as_ref().map_or(0, |copied| copied.files);
         Some(copied)
     }
+}
+
+fn copy_all(files: &[File], ended: &AtomicBool) -> io::Result<Copied> {
+    let mut goes_on = |_| !ended.load(Ordering::Relaxed);
+    let mut job = Job::new(&mut goes_on);
+    files.iter().try_for_each(|file| job.copy(file))?;
+    Ok(Copied { files: files.len(), bytes: job.done })
 }
 
 /// Does the work with each of the items, so many at a time, and gives the first error. After one it begins no more.
@@ -224,7 +255,7 @@ pub(crate) fn side_by_side<T: Sync>(
     first.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn take(files: &Mutex<Receiver<File>>) -> Option<File> {
+fn take(files: &Mutex<Receiver<Vec<File>>>) -> Option<Vec<File>> {
     files.lock().ok()?.recv().ok()
 }
 
