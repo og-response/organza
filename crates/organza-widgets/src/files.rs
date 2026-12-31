@@ -62,7 +62,8 @@ impl Default for FileDropOptions {
 impl FileDropOptions {
     fn takes(&self, path: &Path) -> bool {
         let its = path.extension().map(|its| its.to_string_lossy());
-        let is_it = |wanted: &String| its.as_ref().is_some_and(|its| its.eq_ignore_ascii_case(wanted.trim_start_matches('.')));
+        let is_it =
+            |wanted: &String| its.as_ref().is_some_and(|its| its.eq_ignore_ascii_case(wanted.trim_start_matches('.')));
         self.extensions.is_empty() || self.extensions.iter().any(is_it)
     }
 
@@ -158,7 +159,8 @@ impl Zone {
         let round = theme.radius + 6.;
         let all = Rect::new(0., 0., c.size.w, c.size.h);
         c.rounded_rect(all, Corners::all(round), theme.accent.opacity(0.07 * over));
-        let color = theme.muted.opacity(0.7).lerp(theme.accent, over);
+        // Its dashes are drawn in pieces, which would show through each other.
+        let color = resting(&theme).lerp(theme.accent, over);
         dashes(c, round, 1.5, self.ran.get(), color);
     }
 
@@ -185,6 +187,11 @@ impl Lasting for Zone {
     }
 }
 
+/// The colour of the border while no files are over it.
+fn resting(theme: &Theme) -> Color {
+    theme.border.lerp(theme.muted, 0.6)
+}
+
 /// The name of the file at `path`.
 fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
@@ -204,7 +211,9 @@ fn dashes(c: &mut Canvas, round: f32, width: f32, ran: f32, color: Color) {
     let place = |way: f32| -> Point {
         let mut way = way.rem_euclid(around);
         // Each side with the corner after it: where it begins, which way it goes, and how long it is.
-        for (x, y, angle, long) in [(r, 0., 0., across), (w, r, FRAC_PI_2, down), (w - r, h, PI, across), (0., h - r, -FRAC_PI_2, down)] {
+        for (x, y, angle, long) in
+            [(r, 0., 0., across), (w, r, FRAC_PI_2, down), (w - r, h, PI, across), (0., h - r, -FRAC_PI_2, down)]
+        {
             let (dx, dy) = (f32::cos(angle), f32::sin(angle));
             if way <= long {
                 return point(inset + x + dx * way, inset + y + dy * way);
@@ -618,7 +627,9 @@ impl Theme {
             .justify_center()
             .pb(5.)
             .child(page.absolute().left(0.).top(0.).size_full())
-            .child(text(kind).text_size(9.).font_weight(700).line_height(11.).whitespace_nowrap().text_color(self.muted))
+            .child(
+                text(kind).text_size(9.).font_weight(700).line_height(11.).whitespace_nowrap().text_color(self.muted),
+            )
     }
 
     fn file_button(
@@ -729,7 +740,7 @@ mod tests {
         for reduced in [false, true] {
             let mut film = Film::with_motion(Theme::light().file_drop(&pictures(), |_, _| {}), reduced);
             assert_eq!(film.rest(), 0);
-            let muted = Theme::light().muted.opacity(0.7).pack_premul();
+            let muted = resting(&Theme::light()).pack_premul();
             let dashes = |film: &Film| film.drawn(|i| i.color == muted).len();
             assert!(dashes(&film) > 60);
             let at = centre(&film.ui, widget(&film.ui));

@@ -39,6 +39,7 @@
 mod activity;
 mod badge;
 mod bar;
+mod board;
 mod breadcrumb;
 mod button;
 mod calendar;
@@ -119,6 +120,7 @@ mod redraw_tests;
 mod test_support;
 
 pub use activity::ActivityOptions;
+pub use board::{BoardCard, BoardColumn, BoardOptions};
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
 pub use chart::{Chart, Series};
