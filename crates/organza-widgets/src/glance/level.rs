@@ -26,7 +26,7 @@ impl Theme {
         let gauge = Gauge::new(value.into(), Reach::UNIT, |p, size, _| {
             // The fill is as high as wide at 0, so that the icon has its place in it.
             let (foot, room) = (size.h - size.w / 2., size.h - size.w);
-            (room > 0.).then(|| (foot - p.y) / room)
+            (room > 0.).then_some((foot - p.y) / room)
         });
         let (moving, fill) = (gauge.moving.clone(), self.accent);
         let face = canvas(move |c: &mut Canvas| {

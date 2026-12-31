@@ -32,7 +32,7 @@ impl Theme {
         on_change: impl FnMut(&mut Ui, f32) + 'static,
     ) -> El {
         let levels: Vec<f32> = levels.into_iter().collect();
-        let gauge = Gauge::new(place.into(), Reach::UNIT, |p, size, _| (size.w > 0.).then(|| p.x / size.w));
+        let gauge = Gauge::new(place.into(), Reach::UNIT, |p, size, _| (size.w > 0.).then_some(p.x / size.w));
         let (moving, played, rest) = (gauge.moving.clone(), self.accent, self.muted.lerp(self.surface, 0.55));
         let face = canvas(move |c: &mut Canvas| {
             let count = ((c.size.w + GAP) / (BAR + GAP)).floor().max(1.);

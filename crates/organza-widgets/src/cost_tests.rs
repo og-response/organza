@@ -302,7 +302,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
         ("soft card", cost(t.soft_card(), |_, _| {})),
         ("progress ring", cost_of_set(0.2, 0.7, |v| t.progress_ring(v))),
-        ("dial", cost(t.dial(0., 0. ..=1., 0.1, |_, _| {}), |ui, _| _ = press(ui, point(84., 8.)))),
+        ("dial", cost(t.dial(0., 0. ..=1., 0.1, |_, _| {}), |ui, _| press(ui, point(84., 8.)))),
         ("level", cost(t.level(an_icon(), 0., |_, _| {}), press_on(&[]))),
         ("waveform", cost(t.waveform([0.5; 60], 0., |_, _| {}), press_on(&[]))),
         ("sparkline", cost_of_set(vec![1., 2., 3.], vec![3., 1., 2.], |v| t.sparkline(v))),
