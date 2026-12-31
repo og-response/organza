@@ -60,9 +60,9 @@ app. Speed claims are measured.
   split button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, multi select, number field, time field,
   one-time code field, shortcut field, rating, calendar, date picker, colour picker, field with a label, a hint and an error, a question before
-  something is done, sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table with sorting and column widths, tree, chart, diff, chat, split pane, card, divider,
+  something is done, sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table with sorting, column widths, icons, several selected rows and rows to drag, tree with the same, chart, diff, chat, split pane, card, divider,
   avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
-  description list, context menu, command palette, dialog, popover, hover card, drawer, toasts, tooltip, scroll area (its
+  description list, context menu with submenus and check marks, command palette, dialog, popover, hover card, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)
 - A code editor with colours, line numbers, undo, and nodes only for the lines in view
 - A terminal in which the shell of the user or any other program runs, on macOS, Windows and Linux (`organza-terminal`)

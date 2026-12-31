@@ -95,8 +95,7 @@ fn bar_with(mtm: MainThreadMarker, title: &str, menus: &[Menu], quit: &'static s
     bar.add_item(&submenu(mtm, "Edit", title, EDIT));
     let mut tag = 0;
     for menu in menus {
-        bar.add_item(&app_submenu(mtm, menu, tag));
-        tag += menu.items.len();
+        bar.add_item(&holder(mtm, &menu.title, &app_menu(mtm, menu, &mut tag)));
     }
     bar.add_item(&submenu(mtm, "Window", title, WINDOW));
     bar
@@ -117,17 +116,22 @@ fn submenu(mtm: MainThreadMarker, title: &str, app: &str, items: &[Item]) -> Ret
     holder(mtm, title, &menu)
 }
 
-/// A menu bar entry for one of the app's menus. Its items are numbered from
-/// `first_tag`, as [`item_at`] reads them.
-fn app_submenu(mtm: MainThreadMarker, menu: &Menu, first_tag: usize) -> Retained<NSMenuItem> {
+/// One of the app's menus, with those in it. Its items are numbered from
+/// `tag` on, as [`organza::menu::item_at`] reads them, and `tag` is then the next number.
+fn app_menu(mtm: MainThreadMarker, menu: &Menu, tag: &mut usize) -> Retained<NSMenu> {
     let ns_menu = NSMenu::with_title(mtm, &NSString::from_text(&menu.title));
-    for (i, item) in menu.items.iter().enumerate() {
-        ns_menu.add_item(&app_entry(mtm, item, first_tag + i));
+    for item in &menu.items {
+        let own = std::mem::replace(tag, *tag + 1);
+        let entry = match item.menu() {
+            Some(menu) => holder(mtm, item.title(), &app_menu(mtm, menu, tag)),
+            None => app_entry(mtm, item, own),
+        };
+        ns_menu.add_item(&entry);
     }
-    holder(mtm, &menu.title, &ns_menu)
+    ns_menu
 }
 
-/// The bar entry that opens `menu`.
+/// The entry that opens `menu`.
 fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuItem> {
     // SAFETY: the item has no action.
     let holder = unsafe { NSMenuItem::new(mtm, &NSString::from_text(title), None, &NSString::new()) };
@@ -207,11 +211,10 @@ fn key_text(name: &str) -> Option<String> {
     Some(named.to_string())
 }
 
-/// The item of the app's `menus` with `tag`. Items are numbered across the
+/// The item of the app's `menus` with `tag`, after those that hold it. Items are numbered across the
 /// menus in order, separators included, as the menu bar tags them.
-pub fn app_item(menus: &[Menu], tag: isize) -> Option<&MenuItem> {
-    let index = usize::try_from(tag).ok()?;
-    menus.iter().flat_map(|menu| &menu.items).nth(index)
+pub fn app_item(menus: &[Menu], tag: isize) -> Option<Vec<&MenuItem>> {
+    organza::menu::item_at(menus, usize::try_from(tag).ok()?)
 }
 
 /// The AppKit item for `item`: an action with its key, or a separator.
@@ -437,9 +440,10 @@ mod tests {
             Menu::new("One").item(MenuItem::new("a", |_: &mut organza::Ui| {})).separator(),
             Menu::new("Two").item(MenuItem::new("b", |_: &mut organza::Ui| {})),
         ];
-        assert_eq!(app_item(&menus, 0).map(MenuItem::title), Some("a"));
-        assert!(app_item(&menus, 1).is_some_and(MenuItem::is_separator));
-        assert_eq!(app_item(&menus, 2).map(MenuItem::title), Some("b"));
+        let item = |tag| app_item(&menus, tag).and_then(|path| path.last().copied());
+        assert_eq!(item(0).map(MenuItem::title), Some("a"));
+        assert!(item(1).is_some_and(MenuItem::is_separator));
+        assert_eq!(item(2).map(MenuItem::title), Some("b"));
         assert!(app_item(&menus, 3).is_none());
         assert!(app_item(&menus, -1).is_none());
     }

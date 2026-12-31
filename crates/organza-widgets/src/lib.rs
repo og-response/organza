@@ -43,6 +43,7 @@ mod carousel;
 mod chart;
 mod chat;
 mod choice;
+mod chosen;
 mod code;
 mod code_field;
 mod color;
@@ -126,7 +127,7 @@ pub use table::{Column, Table};
 pub use theme::Theme;
 pub use time::{Time, TimeOptions};
 pub use toast::Toasts;
-pub use tree::{Tree, TreeItem};
+pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
 
 #[cfg(test)]
