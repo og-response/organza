@@ -12,7 +12,7 @@ use organza::{
 
 use super::holds;
 use crate::Theme;
-use crate::button::{PADDING, ink_on};
+use crate::button::ink_on;
 use crate::callback::Callback;
 use crate::effects::is_shown;
 use crate::theme::DISABLED;
@@ -238,7 +238,8 @@ impl Theme {
                 .items_center()
                 .justify_center()
                 .px(14.)
-                .py(PADDING)
+                // The edge is around it.
+                .h(self.control_height() - 2.)
                 .child(text(label).whitespace_nowrap().text_size(self.text_size).text_color(ink))
         };
         let over = words(ink_on(self.danger, [self.on_accent, self.text])).h_full();

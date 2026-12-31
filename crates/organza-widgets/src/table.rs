@@ -338,7 +338,7 @@ impl State {
         State {
             titles: source.columns.iter().map(|_| Title::default()).collect(),
             head: Slot::default(),
-            rows: Rows::new(&source.theme.get(), ROW, 0., source.listing.clone()),
+            rows: Rows::new(&source.theme.get(), source.theme.get().row_height(ROW), 0., source.listing.clone()),
             body: Slot::default(),
             drag: Cell::new((0., 0.)),
             source,
@@ -357,7 +357,7 @@ impl State {
             .sized(div(), column)
             .slot(&self.titles[column].cell)
             .relative()
-            .h(ROW)
+            .h(theme.row_height(ROW))
             .flex_row()
             .items_center()
             .gap(6.)

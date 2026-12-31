@@ -32,10 +32,12 @@ impl Theme {
             .border_color(self.border)
             .rounded(self.radius + 4.)
             .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
-            .transition(COME)
-            .enter_from(|p| {
-                p.opacity = 0.;
-                p.transform.translate = point(0., -4.);
+            // Who works with the keys does not wait for what they open.
+            .when(!ui.used_keyboard(), |panel| {
+                panel.transition(COME).enter_from(|p| {
+                    p.opacity = 0.;
+                    p.transform.translate = point(0., -4.);
+                })
             })
             // A press on the panel itself is not one outside it.
             .on_click(|_, _| {})

@@ -3,7 +3,7 @@
 
 use organza::style::Dimension;
 use organza::style::Display;
-use organza::{DragEvent, DragPhase, El, Local, NodeId, ScrollMetrics, Slot, Ui, div, point};
+use organza::{DragEvent, DragPhase, El, Local, NodeId, Point, Rect, ScrollMetrics, Slot, Ui, div, point};
 
 use crate::Theme;
 
@@ -13,6 +13,23 @@ pub(crate) const TRACK: f32 = 8.;
 const THUMB: f32 = 6.;
 /// The shortest a thumb gets, in logical pixels.
 const MIN_THUMB: f32 = 24.;
+
+/// An `on_wheel` for a row that scrolls sideways: the wheel of a mouse, which only turns up and down, goes along it.
+pub(crate) fn along(ui: &mut Ui, row: NodeId, delta: Point) -> bool {
+    let from = ui.scroll_x(row);
+    if let Some(from) = from.filter(|_| delta.x == 0.) {
+        ui.scroll_to_x(row, from + delta.y);
+    }
+    delta.x == 0. && ui.scroll_x(row) != from
+}
+
+/// Scrolls `row`, whose box is `room`, as little as shows the `item` in it, and nothing around the row.
+pub(crate) fn show_in(ui: &mut Ui, row: NodeId, room: Rect, item: Rect) {
+    let by = (item.x - room.x).min(0.) + (item.right() - room.right()).min(item.x - room.x).max(0.);
+    if by != 0. {
+        ui.scroll_to_x(row, ui.scroll_x(row).unwrap_or(0.) + by);
+    }
+}
 
 impl Theme {
     /// A scroll area that shows `content` and scrolls it vertically, with a

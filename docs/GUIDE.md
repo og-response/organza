@@ -1810,13 +1810,32 @@ fn volume(theme: &Theme) -> El {
 }
 ```
 
+The controls of a theme that stand in one line are of one height, `Theme::control`: buttons, fields, selects, segments,
+toggles and dates. It is 36 pixels. `Theme::compact` makes them 28 pixels high with words of 13, and the rows of lists,
+menus and trees lower too, for an app that shows many things at once, such as one for files or mail:
+
+```rust
+use organza::{El, div};
+use organza_widgets::Theme;
+
+fn tools() -> El {
+    let theme = Theme::light().compact();
+    let view = theme.segmented(&["Grid", "List"], 0, |_, _| {});
+    div().flex_row().gap(6.).child(theme.text_field("").placeholder("Search").w(200.)).child(view).child(theme.button("New"))
+}
+```
+
+The filled accent is for what a page is for, its `primary_button`. What is merely chosen or on, such as a segment, a toggle
+button or the number of a page, is quieter: it is raised, or has a tint of the accent.
+
 A select's menu is anchored to its field with `Anchor`: it sits under the field,
 or above it when there is no room, is at least as wide as the field and up to
 the window less 16 px for a long option, and follows the field when the window
 is resized or the page scrolls. The chosen option has a check mark, and the
-hover colour is on the option under the pointer only. A tooltip shows while the
-pointer is over its element, and while the element or a widget in it has the
-focus from the keyboard. It is anchored centred under the element,
+hover colour is on the option under the pointer only. A tooltip shows when the
+pointer has rested on its element for 400 ms, so that a pointer on its way elsewhere
+opens none. Once one has shown, that of a neighbour opens at once. It also shows
+while the element or a widget in it has the focus from the keyboard, without a wait. It is anchored centred under the element,
 6 px away. It is at most 280 px wide, longer text wraps, and empty text shows
 nothing. A press or Escape closes it. Handlers add up: an `on_click` or `on_hover` set on a widget or an
 element with a tooltip runs next to the widget's own.
@@ -1866,6 +1885,9 @@ shows it when a key opened the dialog, not after a click. The same holds for the
 options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_any_press`
 to those of the element it wraps, so both run.
 
+A dialog that a click opened comes in within 200 ms. One that a key opened is there at once, as is a popover, because
+who works by keys does it often and doesn't wait.
+
 `Theme::open_confirm` is a ready dialog with a question and two buttons. The words on the button say what
 will be done, and only that button runs the closure:
 
@@ -1911,7 +1933,8 @@ fn settings(theme: &Theme) -> El {
 ```
 
 `Theme::tabs` makes all its pages at once. Those that do not show are neither laid out
-nor drawn, and keep what the user typed in them.
+nor drawn, and keep what the user typed in them. Titles that have no room scroll sideways, by the wheel of a mouse too, and
+the chosen one is always brought into view.
 
 `Theme::accordion` puts sections under each other, of which at most one is open, and
 `Theme::disclosure` is one such section alone. The first tells of the open one as an

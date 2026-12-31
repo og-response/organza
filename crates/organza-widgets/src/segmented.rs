@@ -11,8 +11,6 @@ use crate::{Theme, Value};
 
 /// The space between the pill and the edge of the control.
 pub(crate) const INSET: f32 = 2.;
-/// The height of a segment, without the inset.
-pub(crate) const HEIGHT: f32 = 28.;
 /// How long the pill takes to reach another segment.
 const SLIDE: Duration = Duration::from_millis(160);
 
@@ -32,21 +30,17 @@ impl Theme {
         let count = options.len();
         let held = chosen.into();
         let chosen = held.get();
-        let labels: Vec<Slot> = options.iter().map(|_| Slot::default()).collect();
         let pill = Slot::default();
-        let (ink, on_ink) = (self.text, self.on_accent);
+        let (trough, fill) = self.trough_and_pill();
         let share = move |index: usize| index as f32 / count as f32;
         let choice = Choice::new(
             self,
             count,
             held,
             {
-                let (labels, pill) = (labels.clone(), pill.clone());
+                let pill = pill.clone();
                 let before = Cell::new(None);
                 move |ui: &mut Ui, index: usize, on: bool| {
-                    if let Some(label) = labels[index].get() {
-                        ui.set_text_color(label, if on { on_ink } else { ink });
-                    }
                     let Some(pill) = pill.get() else { return };
                     // The item that was chosen is drawn first, so the pill stays hidden when none is now.
                     ui.set_opacity(pill, if on { 1. } else { 0. });
@@ -61,16 +55,11 @@ impl Theme {
             on_change,
         );
         let segments = options.iter().enumerate().map(|(i, option)| {
-            let label = text(*option)
-                .slot(&labels[i])
-                .truncate()
-                .min_w_0()
-                .text_size(self.text_size)
-                .text_color(if i == chosen { on_ink } else { ink });
+            let label = text(*option).truncate().min_w_0().text_size(self.text_size).text_color(self.text);
             let segment = div()
                 .cursor(Cursor::Pointer)
                 .min_w_0()
-                .h(HEIGHT)
+                .h(self.control_height() - 2. * INSET)
                 .px(12.)
                 .flex_row()
                 .items_center()
@@ -86,14 +75,16 @@ impl Theme {
             .top(0.)
             .bottom(0.)
             .rounded(self.radius - INSET)
-            .bg(self.accent)
+            .bg(fill)
+            .border(1.)
+            .border_color(self.border)
             .opacity(if chosen < count { 1. } else { 0. })
             .style(|s| {
                 s.inset.left = LengthPercentageAuto::Percent(if chosen < count { share(chosen) } else { 0. });
                 s.size.width = Dimension::Percent(share(1));
             });
         let row = div().relative().grid_cols(count).child(pill).children(segments);
-        let el = div().role(Role::RadioGroup).flex_shrink_0().p(INSET).rounded(self.radius).bg(self.hover).child(row);
+        let el = div().role(Role::RadioGroup).flex_shrink_0().p(INSET).rounded(self.radius).bg(trough).child(row);
         choice.root(choice.row(el))
     }
 }

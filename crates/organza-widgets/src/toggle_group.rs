@@ -6,7 +6,7 @@ use std::rc::Rc;
 use organza::{AccessValue, Color, Cursor, El, Key, Lasting, Local, Role, Slot, Ui, div, text};
 
 use crate::callback::Callback;
-use crate::segmented::{HEIGHT, INSET};
+use crate::segmented::INSET;
 use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
@@ -36,7 +36,7 @@ fn in_order(mut on: Vec<usize>) -> Vec<usize> {
 
 /// The fill and the ink of an option.
 fn look(theme: &Theme, on: bool) -> (Color, Color) {
-    if on { (theme.accent, theme.on_accent) } else { (Color::TRANSPARENT, theme.text) }
+    (if on { theme.on_fill() } else { Color::TRANSPARENT }, theme.text)
 }
 
 impl Group {
@@ -157,7 +157,7 @@ impl Theme {
                 .tab_index(if index == 0 { 0 } else { -1 })
                 .cursor(Cursor::Pointer)
                 .min_w_0()
-                .h(HEIGHT)
+                .h(self.control_height() - 2. * INSET)
                 .px(12.)
                 .flex_row()
                 .items_center()
@@ -211,8 +211,8 @@ mod tests {
         }
         assert_eq!(*log.borrow(), [vec![0, 2], vec![0, 1, 2], vec![1, 2]]);
         assert_eq!(heard(&ui), [false, true, true].map(AccessValue::Toggled));
-        assert!(filled_with(&ui, option(&ui, 1), theme.accent));
-        assert!(!filled_with(&ui, option(&ui, 0), theme.accent));
+        assert!(filled_with(&ui, option(&ui, 1), theme.on_fill()));
+        assert!(!filled_with(&ui, option(&ui, 0), theme.on_fill()));
         assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
     }
 

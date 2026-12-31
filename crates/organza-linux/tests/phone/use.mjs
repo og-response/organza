@@ -93,11 +93,11 @@ try {
   check('the colour of the page goes from edge to edge', !far(first.at(5, 5), first.at(5, first.height - 5), 2))
   const row = points => button + points * density
   const tap = (x, points) => shell('input', 'tap', Math.round(x * density), Math.round(row(points)))
-  const [field, list] = [[91, 133], [560, 660]].map(rows => rows.map(row))
+  const [field, list] = [[85, 127], [541, 637]].map(rows => rows.map(row))
 
   const isShown = () => /mInputShown=true/.test(shell('dumpsys input_method'))
   check('no keyboard is shown at first', !isShown())
-  tap(100, 112)
+  tap(100, 106)
   await wait(3000)
   check('a tap on a field brings the keyboard', isShown())
   const empty = look('2-keyboard')

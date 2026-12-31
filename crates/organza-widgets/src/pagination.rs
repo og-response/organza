@@ -14,8 +14,6 @@ use crate::{Theme, Value};
 
 /// How many places there are for a number or a gap.
 const PLACES: usize = 7;
-/// The least width and the height of a place.
-const CELL: f32 = 32.;
 /// The opacity of an arrow that has no more to go.
 const SPENT: f32 = 0.35;
 
@@ -72,7 +70,7 @@ struct Pages {
 
 /// The fill and the ink of a page.
 fn look(theme: &Theme, is_now: bool) -> (Color, Color) {
-    if is_now { (theme.accent, theme.on_accent) } else { (Color::TRANSPARENT, theme.text) }
+    (if is_now { theme.on_fill() } else { Color::TRANSPARENT }, theme.text)
 }
 
 /// What stands in a place, as words.
@@ -122,7 +120,7 @@ impl Pages {
                 ui.set_text_color(label, ink);
             }
             ui.set_bg(cell, fill);
-            ui.set_hover(cell, |r| r.bg = Some(if is_now { theme.accent } else { theme.hover }));
+            ui.set_hover(cell, |r| r.bg = Some(if is_now { theme.on_fill() } else { theme.hover }));
             ui.set_style(cell, |s| s.display = if place == Place::Nothing { Display::None } else { Display::Flex });
             ui.set_disabled(cell, place == Place::Gap);
             ui.set_tab_index(cell, if is_now { 0 } else { -1 });
@@ -242,7 +240,7 @@ impl Theme {
                 .focusable()
                 .tab_index(if is_now { 0 } else { -1 })
                 .bg(fill)
-                .hover_bg(if is_now { self.accent } else { self.hover })
+                .hover_bg(if is_now { self.on_fill() } else { self.hover })
                 .focus_ring(self.focus, 2., 0.)
                 .when(place == Place::Gap, |cell| cell.disabled(true).access_hidden())
                 .when(place == Place::Nothing, El::hidden)
@@ -289,8 +287,8 @@ impl Theme {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .min_w(CELL)
-            .h(CELL)
+            .min_w(self.control_height())
+            .h(self.control_height())
             .px(4.)
             .rounded(self.radius)
     }
@@ -353,7 +351,7 @@ mod tests {
         }
         // The fifth page, then two gaps.
         assert_eq!((log.borrow().clone(), row(&ui, root).as_str()), (vec![4], "1 … 4 5 6 … 20"));
-        assert!(filled_with(&ui, place(&ui, root, 3), theme.accent));
+        assert!(filled_with(&ui, place(&ui, root, 3), theme.on_fill()));
         let (back, on) = (child(&ui, root, 0), child(&ui, root, PLACES + 1));
         click_on(&mut ui, on);
         click_on(&mut ui, back);
@@ -420,6 +418,6 @@ mod tests {
         view.update(&mut ui, |count| *count = 3);
         ui.prepare();
         assert_eq!(row(&ui, root), "1 2 3");
-        assert!(filled_with(&ui, place(&ui, root, 2), Theme::light().accent));
+        assert!(filled_with(&ui, place(&ui, root, 2), Theme::light().on_fill()));
     }
 }

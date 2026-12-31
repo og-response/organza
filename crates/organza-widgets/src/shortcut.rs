@@ -15,7 +15,7 @@ use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// The size of the field.
-const FIELD: [f32; 2] = [180., 36.];
+const FIELD: f32 = 180.;
 /// The side of the cross, and of the box around it that takes the press.
 const CROSS: f32 = 8.;
 const CROSS_BOX: f32 = 20.;
@@ -228,9 +228,9 @@ impl Theme {
             .items_center()
             .gap(8.)
             .min_w_0()
-            .w(FIELD[0])
-            .h(FIELD[1])
-            .min_h(FIELD[1])
+            .w(FIELD)
+            .h(self.control_height())
+            .min_h(self.control_height())
             .px(10.)
             .rounded(self.radius)
             .bg(self.surface)

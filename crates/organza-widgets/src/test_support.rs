@@ -99,6 +99,13 @@ pub(crate) fn move_to(ui: &mut Ui, p: Point) {
     ui.prepare();
 }
 
+/// A move to `p`, where the pointer rests until what waits for that has come.
+pub(crate) fn rest_at(ui: &mut Ui, p: Point) {
+    move_to(ui, p);
+    settle(ui);
+    settle(ui);
+}
+
 /// A key press, then a frame. Returns whether a handler used it.
 pub(crate) fn key(ui: &mut Ui, name: &str) -> bool {
     let used = ui.key(&Key { name: name.into(), ..Default::default() });

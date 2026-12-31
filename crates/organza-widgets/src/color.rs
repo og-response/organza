@@ -25,7 +25,7 @@ const KNOB: f32 = 18.;
 /// The side of a ready colour.
 const READY: f32 = 22.;
 /// The width of the field of a colour picker the app does not size, and its height.
-const FIELD: [f32; 2] = [140., 36.];
+const FIELD: f32 = 140.;
 /// The degrees of the hue, and the shares of the rest, that an arrow key goes by.
 const DEGREES: f32 = 360.;
 const SHARES: f32 = 100.;
@@ -557,8 +557,12 @@ impl Theme {
                     leave.get().read(ui);
                 }
             });
-        let last =
-            div().flex_row().items_center().gap(10.).child(self.sample(&state.sample, color, FIELD[1])).child(code);
+        let last = div()
+            .flex_row()
+            .items_center()
+            .gap(10.)
+            .child(self.sample(&state.sample, color, self.control_height()))
+            .child(code);
         let ready = (!options.ready.is_empty()).then(|| {
             let all = options.ready.iter().zip(&state.ready).map(|(&ready, slot)| {
                 let press = shared.clone();
@@ -635,9 +639,9 @@ impl Theme {
             .items_center()
             .gap(8.)
             .min_w_0()
-            .w(FIELD[0])
-            .h(FIELD[1])
-            .min_h(FIELD[1])
+            .w(FIELD)
+            .h(self.control_height())
+            .min_h(self.control_height())
             .px(8.)
             .rounded(self.radius)
             .bg(self.surface)

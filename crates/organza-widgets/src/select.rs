@@ -19,8 +19,6 @@ use crate::{Theme, Value};
 
 /// The field's width. The menu is as wide.
 const FIELD_WIDTH: f32 = 180.;
-/// The field's height.
-const FIELD_HEIGHT: f32 = 36.;
 /// The height of one option, whatever the menu's height.
 const ROW: f32 = 32.;
 /// The side of the check mark at the right of the chosen option.
@@ -123,7 +121,7 @@ impl Select {
             .flex()
             .flex_shrink_0()
             .w_full()
-            .h(ROW)
+            .h(self.theme.get().row_height(ROW))
             .px(10.)
             .gap(MARK_GAP)
             .items_center()
@@ -278,8 +276,8 @@ impl Theme {
             .gap(LABEL_ARROW_GAP)
             .min_w_0()
             .w(FIELD_WIDTH)
-            .h(FIELD_HEIGHT)
-            .min_h(FIELD_HEIGHT)
+            .h(self.control_height())
+            .min_h(self.control_height())
             .px(10.)
             .rounded(self.radius)
             .bg(self.surface)

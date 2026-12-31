@@ -141,7 +141,7 @@ impl Theme {
             .access_label(name)
             .access_value(AccessValue::Toggled(shown))
             .flex_shrink_0()
-            .size(self.button_height())
+            .size(self.control_height())
             .child(canvas(move |c: &mut Canvas| paint_sky(c, night.get(), ink)).size(ICON).slot(&sky))
             .on_click(move |ui, button| {
                 let toggle = toggle.get();

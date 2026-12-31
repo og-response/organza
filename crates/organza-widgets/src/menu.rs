@@ -12,7 +12,6 @@ use organza::{
 };
 
 use crate::Theme;
-use crate::button::PADDING as BUTTON_PADDING;
 use crate::select::chevron;
 use crate::theme::DISABLED;
 use crate::toggle::check_mark;
@@ -329,7 +328,8 @@ impl Theme {
         let arrow = self
             .pressable(self.surface, self.hover, self.pressed, self.border)
             .flex_shrink_0()
-            .px(BUTTON_PADDING)
+            .h(self.control_height())
+            .px(8.)
             .rounded_corners(Corners { tl: 0., bl: 0., ..Corners::all(round) })
             .access_label(name)
             .access_expanded(false)
@@ -412,7 +412,7 @@ impl Theme {
             .flex_shrink_0()
             .items_center()
             .gap(KEY_GAP)
-            .h(ROW)
+            .h(self.row_height(ROW))
             .px(10.)
             .rounded(self.radius)
             .text_size(self.text_size)

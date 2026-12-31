@@ -9,9 +9,9 @@ use organza::{
     AccessValue, Canvas, Color, Cursor, El, IconId, Lasting, Local, Role, Slot, Ui, canvas, div, icon, point, text,
 };
 
-use crate::button::{ICON, PADDING};
+use crate::button::ICON;
 use crate::callback::Callback;
-use crate::theme::DISABLED;
+use crate::theme::{DISABLED, EDGE, ON};
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -145,8 +145,8 @@ impl Theme {
             .on_click(move |ui, _| toggle.get().flip(ui))
     }
 
-    /// A button with `label` that stays pressed: in the accent colour while it
-    /// is `on`, and as [`Theme::button`] while it is not. A press, Enter or
+    /// A button with `label` that stays pressed: tinted with the accent colour while
+    /// it is `on`, and as [`Theme::button`] while it is not. A press, Enter or
     /// Space flips it, shows the new state and calls `on_change` once with it.
     /// For something that is on or off and acts at once, such as Bold or a
     /// filter. A screen reader says it as a checkbox. For several side by side
@@ -158,9 +158,9 @@ impl Theme {
         on: impl Into<Value<bool>>,
         on_change: impl FnMut(&mut Ui, bool) + 'static,
     ) -> El {
-        let face = self.pressable(self.surface, self.hover, self.pressed, self.border).px(14.).py(PADDING);
+        let face = self.wordy(self.pressable(self.surface, self.hover, self.pressed, self.border));
         let off = [self.surface, self.hover, self.pressed, self.border];
-        self.stays_pressed(face, text(label).text_size(self.text_size), off, on.into(), on_change)
+        self.stays_pressed(face, self.button_words(label), off, on.into(), on_change)
     }
 
     /// A square button with an icon that stays pressed, as [`Theme::toggle_button`]
@@ -175,7 +175,7 @@ impl Theme {
     ) -> El {
         let clear = Color::TRANSPARENT;
         let face = self.pressable(clear, self.hover, self.pressed, clear);
-        let face = face.access_label(name).flex_shrink_0().size(self.button_height());
+        let face = face.access_label(name).flex_shrink_0().size(self.control_height());
         self.stays_pressed(
             face,
             icon(picture).size(ICON),
@@ -196,23 +196,22 @@ impl Theme {
         on_change: impl FnMut(&mut Ui, bool) + 'static,
     ) -> El {
         let on = value.get();
-        let (button, words) = (Slot::default(), Slot::default());
-        let accent = self.accent;
-        let looks = [(off, self.text), ([accent, accent.opacity(0.85), accent.opacity(0.7), accent], self.on_accent)];
+        let button = Slot::default();
+        // The tint lies on the fill that it has while it is off, or the page would shine through that.
+        let looks = [off, [ON, ON + 0.06, ON + 0.12, EDGE].map(|tint| off[0].lerp(self.accent, tint))];
         let show = {
-            let (button, words) = (button.clone(), words.clone());
+            let button = button.clone();
             move |ui: &mut Ui, on: bool, _: bool| {
-                let ([fill, hover, held, edge], ink) = looks[usize::from(on)];
-                if let (Some(button), Some(words)) = (button.get(), words.get()) {
+                let [fill, hover, held, edge] = looks[usize::from(on)];
+                if let Some(button) = button.get() {
                     ui.set_paint(button, |p| (p.bg, p.border_color) = (fill, edge));
                     ui.set_hover(button, |r| r.bg = Some(hover));
                     ui.set_active(button, |r| r.bg = Some(held));
-                    ui.set_text_color(words, ink);
                 }
             }
         };
         let toggle = Toggle::new(self, value, show, on_change);
-        let ([fill, hover, held, edge], ink) = looks[usize::from(on)];
+        let [fill, hover, held, edge] = looks[usize::from(on)];
         face.local(&toggle)
             .slot(&toggle.get().root)
             .slot(&button)
@@ -222,7 +221,7 @@ impl Theme {
             .hover_bg(hover)
             .active_bg(held)
             .border_color(edge)
-            .child(mark.slot(&words).text_color(ink))
+            .child(mark.text_color(self.text))
             .on_click(move |ui, _| toggle.get().flip(ui))
     }
 }
@@ -306,6 +305,7 @@ mod tests {
 
     use crate::Theme;
     use crate::test_support::*;
+    use crate::theme::ON;
 
     type Log = Rc<RefCell<Vec<bool>>>;
 
@@ -569,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn a_toggle_button_stays_in_the_accent_colour_until_the_next_press() {
+    fn a_toggle_button_keeps_a_tint_of_the_accent_colour_until_the_next_press() {
         let theme = Theme::light();
         let log = Log::default();
         let mut ui = ui_with(theme.toggle_button("Bold", false, logging(&log)));
@@ -577,8 +577,8 @@ mod tests {
         assert!(filled_with(&ui, button, theme.surface));
         click_on(&mut ui, button);
         move_to(&mut ui, organza::point(390., 290.));
-        assert!(filled_with(&ui, button, theme.accent));
-        assert!(focus_drawn(&ui, theme.on_accent), "its words can be read on it");
+        assert!(filled_with(&ui, button, theme.surface.lerp(theme.accent, ON)));
+        assert!(!filled_with(&ui, button, theme.accent), "the full accent is for the main button of a view");
         ui.focus(button);
         key(&mut ui, "space");
         assert!(filled_with(&ui, button, theme.surface));
@@ -591,14 +591,14 @@ mod tests {
         let theme = Theme::light();
         let mut ui = ui_with(theme.toggle_button("Bold", false, |_, _| {}));
         let (button, at) = (widget(&ui), centre(&ui, widget(&ui)));
-        for fill in [theme.pressed, theme.accent.opacity(0.7), theme.pressed] {
+        for fill in [theme.pressed, theme.surface.lerp(theme.accent, ON + 0.12), theme.pressed] {
             press(&mut ui, at);
             assert!(filled_with(&ui, button, fill));
             release(&mut ui, at);
         }
         let mut ui = ui_with(theme.icon_toggle(an_icon(), "Bold", true, |_, _| {}));
         press(&mut ui, organza::point(10., 10.));
-        assert!(filled_with(&ui, widget(&ui), theme.accent.opacity(0.7)), "also one that is on from the start");
+        assert!(filled_with(&ui, widget(&ui), theme.accent.opacity(ON + 0.12)), "also one that is on from the start");
     }
 
     #[test]
@@ -609,7 +609,7 @@ mod tests {
         let mut ui = ui_with(row.child(theme.icon_button(an_icon(), "Close")));
         let [toggle, button] = [0, 1].map(|index| child(&ui, widget(&ui), index));
         assert_eq!(ui.layout_size(toggle), ui.layout_size(button));
-        assert!(filled_with(&ui, toggle, theme.accent));
+        assert!(filled_with(&ui, toggle, theme.on_fill()));
         let heard = |ui: &organza::Ui| {
             let node = ui.access_tree().remove(0);
             (node.role, node.label, node.value)

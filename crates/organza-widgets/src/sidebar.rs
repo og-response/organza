@@ -158,7 +158,7 @@ impl Theme {
                 .flex_row()
                 .flex_shrink_0()
                 .items_center()
-                .h(ROW)
+                .h(self.row_height(ROW))
                 .rounded(self.radius)
                 .bg(fill)
                 .hover_bg(if is_chosen { self.pressed } else { self.hover })
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(told, ["Inbox 12", "Sent mail", "Work"]);
         assert!(filled_with(&ui, child(&ui, rows[0], 1), theme.accent), "a dot for the badge");
         let to = centre(&ui, rows[1]);
-        move_to(&mut ui, to);
+        rest_at(&mut ui, to);
         let tip = ui.overlays()[0];
         assert_eq!(ui.text(child(&ui, tip, 0)), Some("Sent mail"));
     }

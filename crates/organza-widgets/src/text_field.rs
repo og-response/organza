@@ -6,7 +6,7 @@ use organza::{El, text_input};
 use crate::Theme;
 use crate::theme::DISABLED;
 
-/// The padding above and below the text, in logical pixels.
+/// The padding above and below the text of a text area, in logical pixels.
 const PADDING: f32 = 8.;
 /// The border's width, in logical pixels.
 const BORDER: f32 = 1.;
@@ -24,10 +24,10 @@ impl Theme {
     /// `placeholder`, `on_change`, `on_submit` and `password` on it.
     pub fn text_field(&self, initial: &str) -> El {
         text_input(initial)
-            .min_h(self.room_for(1.))
+            .min_h(self.control_height())
             .w(200.)
             .px(10.)
-            .py(PADDING)
+            .py(self.field_padding(BORDER))
             .rounded(self.radius)
             .bg(self.surface)
             .border(BORDER)
@@ -48,10 +48,10 @@ impl Theme {
     /// chat, where Enter sends and Shift-Enter starts a line. The rest is as in
     /// [`Theme::text_field`].
     pub fn text_area(&self, initial: &str) -> El {
-        self.text_field(initial).multiline().min_h(self.room_for(LINES)).w(320.)
+        self.text_field(initial).multiline().py(PADDING).min_h(self.room_for(LINES)).w(320.)
     }
 
-    /// The height of a field with room for `lines`.
+    /// The height of a text area with room for `lines`.
     fn room_for(&self, lines: f32) -> f32 {
         lines * self.line() + 2. * PADDING + 2. * BORDER
     }

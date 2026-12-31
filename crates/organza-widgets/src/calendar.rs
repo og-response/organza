@@ -24,8 +24,6 @@ const APART: f32 = 2.;
 /// The width of the field of a date picker the app does not size, for one day and for all from one to another.
 const WIDTH: f32 = 180.;
 const SPAN_WIDTH: f32 = 300.;
-/// The height of that field.
-const HEIGHT: f32 = 36.;
 
 /// The words of a calendar and the days that can be chosen in it. The
 /// default is in English, with Monday first and every day free.
@@ -588,8 +586,8 @@ impl Theme {
             .gap(8.)
             .min_w_0()
             .w(WIDTH)
-            .h(HEIGHT)
-            .min_h(HEIGHT)
+            .h(self.control_height())
+            .min_h(self.control_height())
             .px(10.)
             .rounded(self.radius)
             .bg(self.surface)

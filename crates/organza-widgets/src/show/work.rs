@@ -328,7 +328,7 @@ impl Theme {
                 drawn.play(ui);
             }
         });
-        let height = self.button_height();
+        let height = self.control_height();
         div()
             .local(&button)
             .slot(&button_root)
