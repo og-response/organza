@@ -114,6 +114,16 @@ something was drawn, not that it is right.
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) when
   users will notice the change.
 
+## A release
+
+1. Give the new version to `Cargo.toml`, under `[workspace.package]` and to each crate of `[workspace.dependencies]`, and
+   in `CHANGELOG.md` turn `Unreleased` into a section of the version with its day: `## 0.2.0, 14 March 2027`. Before 1.0
+   a change that can break an app raises the second number, and any other the third.
+2. When that is on `main`, start the workflow [release](.github/workflows/release.yml) there with the version. It
+   rehearses: it builds each crate from its package and says which ones are new.
+3. Start it again with `publish`. It puts the crates on crates.io, and makes the tag and the page of the version on GitHub.
+   **What is published stays for good.** When it stops halfway, start it again: it goes on where it was.
+
 ## Licence
 
 Organza is under the Apache License 2.0. Unless you say otherwise, a contribution

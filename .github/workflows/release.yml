@@ -1,0 +1,77 @@
+# Releases a version: all crates on crates.io, then a tag and a page on GitHub.
+#
+# It is started by hand, on main: `version` is the one in Cargo.toml, with a section in CHANGELOG.md. Without `publish`
+# it only rehearses: it builds each crate from its package and says what is new. What is published stays for good. A run
+# that stopped halfway can be started again.
+name: release
+
+on:
+  pull_request:
+    paths: [".github/publish.py", ".github/workflows/release.yml"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version in Cargo.toml, such as 0.1.0
+        required: true
+      publish:
+        description: Publish it. This cannot be undone
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - id: version
+        env:
+          ASKED: ${{ inputs.version }}
+        run: |
+          here=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "organza") | .version')
+          echo "version=${ASKED:-$here}" >> "$GITHUB_OUTPUT"
+      - name: What is new on crates.io
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 .github/publish.py "$VERSION" --check
+      - name: Build each crate from its package
+        run: cargo publish --workspace --dry-run --locked
+
+  publish:
+    needs: rehearse
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.rehearse.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: What the version has
+        run: python3 .github/publish.py "$VERSION" --notes > "$RUNNER_TEMP/notes.md"
+      - name: Publish on crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          [ -n "$CARGO_REGISTRY_TOKEN" ] || { echo "The secret CARGO_REGISTRY_TOKEN is not set"; exit 1; }
+          python3 .github/publish.py "$VERSION"
+      - name: The page of the version on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$VERSION" > /dev/null 2>&1 ||
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Organza $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
