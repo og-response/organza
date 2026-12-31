@@ -401,6 +401,14 @@ fn give(signal: &OwnedHandle) {
     unsafe { ReleaseSemaphore(signal.as_raw_handle(), 1, ptr::null_mut()) };
 }
 
+/// Has the system open the menu of the oldest window soon. It need not be the active one: whether the system
+/// activates a window depends on what else runs.
+fn open_the_menu() {
+    let window = program::windows()[0].handle();
+    // SAFETY: the message opens a menu, and has no pointers.
+    unsafe { PostMessageW(window, WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' ')) };
+}
+
 /// Whether this thread shows a menu.
 fn in_a_menu() -> bool {
     const GUI_INMENUMODE: u32 = 0x0004;
@@ -966,10 +974,7 @@ fn what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu() {
     let output = in_own_program(name, Place::Desktop, || {
         run(WindowOptions { activate: true, ..options() }, |_| {
             std::thread::spawn(|| {
-                // SAFETY: the message opens a menu, and has no pointers.
-                on_main(|_| unsafe {
-                    PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
-                });
+                on_main(|_| open_the_menu());
                 let end = Instant::now() + Duration::from_secs(10);
                 let is_open = || {
                     let (tell, told) = std::sync::mpsc::channel();
@@ -1358,12 +1363,14 @@ fn two_windows_share_the_program_and_go_on_while_one_of_them_has_a_menu_open() {
                 ui.in_window(first, move |ui| println!("told the first: {}", ui.window_id() == first));
             });
             std::thread::spawn(move || {
-                let open_a_menu = |_: &mut Ui| {
-                    // SAFETY: the message opens a menu, and has no pointers.
-                    unsafe { PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' ')) };
-                };
-                on_window(first, open_a_menu);
-                while !answer_of(second, |_| in_a_menu()) {}
+                on_window(first, |_| open_the_menu());
+                let end = Instant::now() + Duration::from_secs(10);
+                while !answer_of(second, |_| in_a_menu()) {
+                    if Instant::now() > end {
+                        println!("no menu opened");
+                        process::exit(2);
+                    }
+                }
                 // Long enough for the menu to sleep until it is woken.
                 std::thread::sleep(Duration::from_millis(50));
                 println!("in a menu: {}", answer_of(second, |_| in_a_menu()));
