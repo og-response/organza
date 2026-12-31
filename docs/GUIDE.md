@@ -2067,6 +2067,45 @@ say and round corners of 16 px. All of these rest when nobody uses them, but the
 long as it covers the page. With reduced motion the cards are at their new places at once, and nothing leans.
 `cargo run -p organza-desktop --example depth` shows all of them.
 
+### Widgets that move for a reason
+
+In these the motion says something: where a page came from, how far the finger has to hold, or that the work goes on.
+
+| Widget | What it is |
+| --- | --- |
+| `launch_bar(items, on_launch)` | Icons that grow under the pointer, for the few places that are used all the time |
+| `opening_card(name, card, page, open, on_change)` | A card that opens to a page from where it stands |
+| `island(face, more, open, on_change)` | A pill with a word or two that grows to show more, as for the song that plays |
+| `before_after(before, after, at, on_change)` | Two pictures on each other with a line between them to drag |
+| `wheel_picker(options, chosen, on_change)` | A drum that is turned to an option, for a small window |
+| `work_button(labels, work, on_press)` | A button that shows whether its work goes on, is done or has failed |
+| `hold_button(label, on_confirm)` | A button to hold for what cannot be taken back |
+| `busy_card(content, busy)` | A card with a light that runs round its border while something goes on |
+| `endless_row(items, speed)` | Items that go by without an end, such as the names of customers |
+| `confetti(page, bursts)` | A page over which confetti flies when something long is done |
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value, Work};
+
+fn publish(theme: &Theme, work: &Value<Work>, done: &Value<usize>) -> El {
+    let begins = work.clone();
+    let send = theme.work_button(["Publish", "Publishing", "Published", "Try again"], work, move |ui, _| {
+        // Send it from here, and set `Work::Done` or `Work::Failed` when the answer is there.
+        begins.set(ui, Work::Busy);
+    });
+    let discard = theme.hold_button("Hold to discard", |_, _| println!("discarded"));
+    theme.confetti(div().size_full().flex_row().items_start().gap(12.).p(24.).child(send).child(discard), done)
+}
+```
+
+The bar, the drum and the line have one stop for Tab, and the arrow keys, Home and End move them. The card and the island open by
+Enter or Space and close by Escape, and then have the focus again. Who cannot hold a key presses the button to hold twice. All
+rest when nobody uses them, but three: `work_button` and `busy_card` ask for frames while the work goes on, and `endless_row` for as
+long as it is in view and nobody is on it, so have one on a page at most. With reduced motion everything is at its new place at once,
+and there is no confetti: say in words too what has been done.
+`cargo run --release -p organza-desktop --example motion` shows all of them.
+
 ### Buttons with icons, and text areas
 
 `Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a

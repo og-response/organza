@@ -8,6 +8,8 @@
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
 //! callouts, skeletons, description lists and empty states only show something, and are not used. Rings, rows and
 //! piles of cards, cards that lean or have two sides, raised buttons and loading screens stand in depth.
+//! A bar of icons that grow, a card that opens to a page, a pill that grows, a drum, a button to hold and one that shows
+//! its work ([`Work`]) move for a reason.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
@@ -83,6 +85,7 @@ mod segmented;
 mod select;
 mod settings;
 mod shortcut;
+mod show;
 mod sidebar;
 mod slider;
 mod split;
@@ -127,6 +130,7 @@ pub use field::Field;
 pub use glance::{Eyes, PulseLine, RoutePlan};
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
+pub use show::Work;
 pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
 pub use theme::Theme;
@@ -221,11 +225,21 @@ mod keyboard_tests {
             .child(theme.card_ring([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
             .child(theme.card_flow([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
             .child(theme.card_pile([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
+            .child(theme.before_after(div(), div(), 0.5, |_, _| {}).h(20.))
+            .child(theme.hold_button("Hold", |_, _| {}))
+            .child(theme.island(div(), div(), false, |_, _| {}))
+            .child(theme.launch_bar([("A", div()), ("B", div())], |_, _| {}))
+            .child(theme.opening_card("Open", div, div, false, |_, _| {}).h(20.))
+            .child(theme.wheel_picker(&["A", "B"], 0, |_, _| {}))
+            .child(theme.work_button(["Save", "", "", ""], crate::Work::Idle, |_, _| {}))
+            .child(theme.endless_row([theme.button("One")], 0.))
+            .child(theme.busy_card(theme.button("Two"), false))
+            .child(theme.confetti(theme.button("Three"), 0))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..52 {
+                for _ in 0..62 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

@@ -13,7 +13,7 @@ use super::{chance, ease_out, part};
 use crate::Theme;
 
 /// A state that is drawn over a page.
-trait Drawn: 'static {
+pub(crate) trait Drawn: 'static {
     /// Moves on by so many seconds, or to the end when that is `None`. Returns whether something still moves.
     fn step(&self, secs: Option<f32>) -> bool;
     fn draw(&self, c: &mut Canvas);
@@ -22,8 +22,8 @@ trait Drawn: 'static {
 }
 
 /// The state with the canvas that it is drawn on.
-struct Over<S> {
-    state: S,
+pub(crate) struct Over<S> {
+    pub state: S,
     canvas: Slot,
     moves: Moves,
 }
@@ -35,10 +35,10 @@ impl<S: Drawn> Lasting for Over<S> {
     }
 }
 
-type Shared<S> = Local<Rc<Over<S>>>;
+pub(crate) type Shared<S> = Local<Rc<Over<S>>>;
 
 /// Draws `over` in each frame until it is at rest.
-fn play<S: Drawn>(ui: &mut Ui, over: Rc<Over<S>>) {
+pub(crate) fn play<S: Drawn>(ui: &mut Ui, over: Rc<Over<S>>) {
     let Some(id) = over.canvas.get() else { return };
     let moves = over.moves.clone();
     run(ui, id, &moves, move |ui, id, secs| {
@@ -49,7 +49,7 @@ fn play<S: Drawn>(ui: &mut Ui, over: Rc<Over<S>>) {
 }
 
 /// The page with a canvas over it that shows `state`, and hears nothing itself.
-fn over<S: Drawn>(page: El, state: S) -> (El, Shared<S>) {
+pub(crate) fn over<S: Drawn>(page: El, state: S) -> (El, Shared<S>) {
     let over = Rc::new(Over { state, canvas: Slot::default(), moves: Moves::default() });
     let shared = Local::of(&over);
     let drawn = shared.clone();

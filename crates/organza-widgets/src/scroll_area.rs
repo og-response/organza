@@ -31,10 +31,23 @@ impl Theme {
         self.thumbed(&view, viewport)
     }
 
+    /// A scroll area whose thumb lies over `content`, which so reaches the right edge. While the content fits, nothing lies
+    /// over it.
+    pub(crate) fn scroll_over(&self, content: El) -> El {
+        let view = Slot::default();
+        let viewport = div().slot(&view).flex_1().min_w_0().min_h_0().overflow_y_scroll().child(content);
+        self.with_track(&view, viewport, true)
+    }
+
     /// Puts the thumb of a scroll area at the right of `viewport`, a box that
     /// scrolls down and whose [`Slot`] is `view`. For a view that makes its own
     /// rows, as one with a [`VirtualGrid`](organza::VirtualGrid) does.
     pub fn thumbed(&self, view: &Slot, viewport: El) -> El {
+        self.with_track(view, viewport, false)
+    }
+
+    /// Puts the track with the thumb beside `viewport`, or `over` its right edge.
+    fn with_track(&self, view: &Slot, viewport: El, over: bool) -> El {
         let (view, thumb) = (view.clone(), Slot::default());
         let drag = Local::new(None);
         let thumb_el = div()
@@ -47,7 +60,13 @@ impl Theme {
             .bg(self.muted.opacity(0.6));
         let viewport = viewport.on_scroll_metrics({
             let thumb = thumb.clone();
-            move |ui, _, m| place_thumb(ui, thumb.get(), m)
+            move |ui, _, m| {
+                place_thumb(ui, thumb.get(), m);
+                if let Some(track) = thumb.get().filter(|_| over).and_then(|thumb| ui.parent(thumb)) {
+                    let shows = m.content.h > m.view.h;
+                    ui.set_style(track, |s| s.display = if shows { Display::Block } else { Display::None });
+                }
+            }
         });
         let track = div()
             .local(&drag)
@@ -56,8 +75,9 @@ impl Theme {
                 let (view, thumb, drag) = (view.clone(), thumb.clone(), drag.clone());
                 move |ui, _, e| drag_track(ui, &view, &thumb, &drag, e)
             })
+            .when(over, |track| track.absolute().top(0.).right(0.).bottom(0.))
             .child(thumb_el);
-        div().flex_row().on_wheel(move |ui, _, d| scroll_by(ui, &view, d.y)).child(viewport).child(track)
+        div().relative().flex_row().on_wheel(move |ui, _, d| scroll_by(ui, &view, d.y)).child(viewport).child(track)
     }
 }
 
