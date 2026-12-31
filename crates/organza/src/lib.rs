@@ -140,7 +140,7 @@ pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
-pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
+pub use image::{Fit, Hole, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
 pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers, PointerButton, PressEvent};
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;

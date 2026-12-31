@@ -82,7 +82,8 @@ pub const KIND_ARC: u32 = 5;
 pub const KIND_GRADIENT: u32 = 6;
 /// An image: `rect` is where it is drawn, `data` the part of it shown as UV
 /// (u0, v0, u1, v1), `border` the corner radius, `color` white at the shown
-/// opacity. The shader multiplies the sample by `color`.
+/// opacity. The shader multiplies the sample by `color`. A `border` below zero is
+/// the radius of a round hole in the middle of `rect`, times -1.
 pub const KIND_IMAGE: u32 = 7;
 /// An emoji: like [`KIND_GLYPH`], but drawn from the colour atlas with its own
 /// colours. `color` is white at the alpha the text is shown with.
@@ -2325,6 +2326,24 @@ fn largest_corner(r: Corners) -> f32 {
 /// `size`, with corner radius `radius`, clamped to the drawn rectangle.
 fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, alpha: f32, clip: [f32; 4]) -> Instance {
     let (shown, uv) = fit(rect, (size.0 as f32, size.1 as f32), fill.fit);
+    if let Some(hole) = fill.hole.filter(|hole| hole.radius > 0. && !shown.is_empty()) {
+        // The hole is in the middle of what the shader draws, so that is larger than the image and cut to it.
+        let (x, y) = (rect.x + hole.centre.x, rect.y + hole.centre.y);
+        let w = (x - shown.x).abs().max((shown.right() - x).abs());
+        let h = (y - shown.y).abs().max((shown.bottom() - y).abs());
+        let across = |to: f32| uv[0] + (to - shown.x) / shown.w * (uv[2] - uv[0]);
+        let down = |to: f32| uv[1] + (to - shown.y) / shown.h * (uv[3] - uv[1]);
+        let [x0, y0, x1, y1] = clip;
+        return Instance {
+            rect: [x - w, y - h, 2. * w, 2. * h],
+            data: [across(x - w), down(y - h), across(x + w), down(y + h)],
+            clip: [x0.max(shown.x), y0.max(shown.y), x1.min(shown.right()), y1.min(shown.bottom())],
+            color: Color::WHITE.opacity(alpha).pack_premul(),
+            border_color: 0,
+            border: -hole.radius,
+            kind: KIND_IMAGE,
+        };
+    }
     Instance {
         rect: [shown.x, shown.y, shown.w, shown.h],
         data: uv,

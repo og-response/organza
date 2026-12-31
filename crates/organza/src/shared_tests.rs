@@ -197,7 +197,12 @@ fn every_field_of_a_paint_is_in_its_print() {
         |p| p.transform.translate.y = 3.,
         |p| p.transform.rotate = 3.,
     ]);
-    let with = |fit| Paint { image: Some(ImageFill { id, fit }), ..Paint::default() }.print();
+    let holed = |fit, hole| Paint { image: Some(ImageFill { id, fit, hole }), ..Paint::default() }.print();
+    let with = |fit| holed(fit, None);
     assert_ne!(with(Fit::Fill), with(Fit::Cover));
     assert_ne!(with(Fit::Fill), Paint::default().print());
+    let hole = |x, radius| holed(Fit::Fill, Some(crate::Hole { centre: point(x, 2.), radius }));
+    assert_ne!(hole(1., 5.), with(Fit::Fill));
+    assert_ne!(hole(1., 5.), hole(1., 6.));
+    assert_ne!(hole(1., 5.), hole(3., 5.));
 }

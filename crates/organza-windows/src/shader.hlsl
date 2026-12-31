@@ -386,8 +386,9 @@ float4 shade(Pixel v) {
         // An emoji: its premultiplied colours, faded by the alpha of the text colour and the opacity.
         color = emoji.SampleLevel(linear_clamp, v.at.zw, 0.0) * v.color.a;
     } else if (has(7) && v.kind == 7u) {
-        // The image fills the box, cut to the rounded corner.
-        float coverage = saturate(0.5 - rounded_box(v.at.xy, v.box.xy, v.box.z) * v.box.w);
+        // The image fills the box, cut to the rounded corner, or has a round hole in its middle.
+        float outside = v.box.z < 0.0 ? -v.box.z - length(v.at.xy) : rounded_box(v.at.xy, v.box.xy, v.box.z);
+        float coverage = saturate(0.5 - outside * v.box.w);
         color = picture.SampleLevel(linear_clamp, v.at.zw, 0.0) * (coverage * v.color.a);
     } else if (has(6) && v.kind == 6u) {
         color = gradient_color(v) * box_coverage(v);

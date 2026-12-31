@@ -923,6 +923,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     let fill = (rng.below(3) > 0).then(|| ImageFill {
                         id: images[rng.below(images.len())],
                         fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)],
+                        hole: (rng.below(3) == 0).then(|| Hole {
+                            centre: point(rng.below(80) as f32 - 20., rng.below(60) as f32 - 10.),
+                            radius: rng.below(40) as f32,
+                        }),
                     });
                     ui.set_paint(n, move |p| p.image = fill);
                 }
@@ -2692,7 +2696,7 @@ fn a_new_image_id_encodes_and_a_new_fit_only_patches() {
     let (a, b) = (ui.add_image(picture(8, 4)), ui.add_image(picture(8, 4)));
     let node = ui.append(ui.root(), img(a).w(10.).h(10.)).unwrap();
     ui.prepare();
-    ui.set_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Fill }));
+    ui.set_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Fill, hole: None }));
     ui.prepare();
     assert_eq!((ui.stats().layers_encoded, ui.stats().patches), (1, 0));
     assert_eq!(ui.plan().iter().find_map(|d| d.image), Some(b));
