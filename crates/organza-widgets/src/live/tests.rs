@@ -136,6 +136,22 @@ fn the_keys_go_through_the_places_and_turn_the_globe_to_them() {
 }
 
 #[test]
+fn the_words_of_a_place_behind_the_globe_are_there_once_it_has_come_round() {
+    let mut film = on_page(&globe());
+    film.go(0.1);
+    film.ui.focus_next();
+    film.go(0.1);
+    let letters = |film: &Film| film.picture().iter().filter(|drawn| drawn.ends_with("kind: 1 }")).count();
+    // On the way nothing is seen of the words.
+    assert!(film.press_key("end"));
+    film.go(3.);
+    assert_eq!(letters(&film), "Behind".len());
+    assert!(film.press_key("escape"));
+    film.go(0.1);
+    assert_eq!(letters(&film), 0);
+}
+
+#[test]
 fn a_light_flies_to_a_place_and_is_gone_after_its_wave() {
     let globe = globe();
     let mut film = on_page(&globe);

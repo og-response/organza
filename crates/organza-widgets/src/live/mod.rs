@@ -95,9 +95,6 @@ impl Tip {
     /// Puts the box over `at`, `away` from it, or under it where there is no room. It stays within the width of `room`.
     /// `shown` is how much of it is seen, from 0 to 1.
     fn put(&self, ui: &mut Ui, at: Point, away: f32, room: Size, shown: f32) {
-        if shown <= 0. {
-            return self.hide(ui);
-        }
         let Some(root) = self.root.get() else { return };
         let Some(own) = ui.layout_size(root) else { return };
         let left = (at.x - own.w / 2.).min(room.w - own.w).max(0.);

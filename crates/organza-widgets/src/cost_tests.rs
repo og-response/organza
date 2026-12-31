@@ -655,7 +655,7 @@ fn every_widget_costs_what_the_table_says() {
         ("node graph", budget(29, 273, 0, 76, 20)),
         ("day plan", budget(66, 69, 557, 738, 24)),
         ("globe", budget(7, 546, 0, 42, 42)),
-        ("flow ribbons", budget(22, 170, 12, 59, 29)),
+        ("flow ribbons", budget(22, 170, 6, 64, 29)),
         ("notice pile", budget(29, 34, 473, 1140, 44)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
