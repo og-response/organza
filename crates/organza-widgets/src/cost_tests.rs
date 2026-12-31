@@ -367,7 +367,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("busy card", cost(t.busy_card(div().h(20.), false), |_, _| {})),
         ("confetti", cost(t.confetti(div().h(20.), 0), |_, _| {})),
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
-        ("prompt box", cost(t.prompt_box("One", |_, _| {}).el(), |_, _| {})),
+        ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
@@ -591,7 +591,7 @@ fn a_page_of_every_widget_rests() {
         .child(t.busy_card(div(), false))
         .child(t.confetti(div(), 2))
         .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
-        .child(t.prompt_box("One", |_, _| {}).el())
+        .child(t.prompt_box("One", |_, _, _| {}).el())
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

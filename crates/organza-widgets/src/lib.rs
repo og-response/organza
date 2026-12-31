@@ -239,7 +239,7 @@ mod keyboard_tests {
             .child(theme.endless_row([theme.button("One")], 0.))
             .child(theme.busy_card(theme.button("Two"), false))
             .child(theme.confetti(theme.button("Three"), 0))
-            .child(theme.prompt_box("Ask", |_, _| {}).el())
+            .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);

@@ -2774,8 +2774,11 @@ struct Assistant {
 fn assistant(theme: &Theme) -> (Assistant, El) {
     let (voice, level) = (Value::new(Voice::Idle), Value::new(0.));
     let ask = theme
-        .prompt_box("Ask anything", |_, prompt| println!("{} and {} files", prompt.words, prompt.attachments.len()))
-        .on_stop(|_| println!("stop"));
+        .prompt_box("Ask anything", |ui, ask, prompt| {
+            println!("{} and {} files", prompt.words, prompt.attachments.len());
+            ask.set_busy(ui, true);
+        })
+        .on_stop(|ui, ask| ask.set_busy(ui, false));
     let steps = theme.thinking_steps("Thinking");
     let ball = theme.voice_bead(["Ready", "Listening", "Thinking", "Speaking"], &voice, &level);
     let page = div().size_full().flex_col().gap(16.).p(24.).child(ball).child(steps.el()).child(ask.el());
@@ -2784,7 +2787,6 @@ fn assistant(theme: &Theme) -> (Assistant, El) {
 
 fn thinks(ui: &mut Ui, assistant: &Assistant) {
     assistant.voice.set(ui, Voice::Thinking);
-    assistant.ask.set_busy(ui, true);
     assistant.steps.push(ui, "Reading the report");
 }
 
@@ -2801,7 +2803,7 @@ a `size`: the ball itself takes six tenths of that, and its light the rest.
 
 `prompt_box` grows with its lines. Enter sends and Shift-Enter starts a line. `attach` puts an `Attachment` with a name, a
 note and a picture over the words, `on_files` hears of files that are dropped on it, and `tools` puts what you like before the
-button, such as a choice of the model. While `set_busy` says that the assistant works, light runs round the box and its button
+button, such as a choice of the model. Each of these gets the box, to change it there. While `set_busy` says that the assistant works, light runs round the box and its button
 stops the work.
 
 `thinking_steps` counts the time. `push` begins the next step and gives the one before a check mark, `note` writes under it, and

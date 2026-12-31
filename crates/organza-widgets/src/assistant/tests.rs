@@ -132,7 +132,7 @@ type Sent = Rc<RefCell<Vec<Prompt>>>;
 fn asking() -> (Film, PromptBox, Sent) {
     let sent = Sent::default();
     let log = sent.clone();
-    let ask = theme().prompt_box("Ask", move |_, prompt| log.borrow_mut().push(prompt));
+    let ask = theme().prompt_box("Ask", move |_, _, prompt| log.borrow_mut().push(prompt));
     let film = Film::of(div().w(360.).flex_col().child(ask.el()));
     (film, ask, sent)
 }
@@ -185,8 +185,8 @@ fn what_is_attached_goes_with_the_words_and_can_be_taken_away() {
 fn a_box_that_is_busy_sends_nothing_and_can_be_stopped() {
     let (sent, stopped) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let (sends, stops) = (sent.clone(), stopped.clone());
-    let ask = theme().prompt_box("Ask", move |_, _| sends.set(sends.get() + 1));
-    let ask = ask.on_stop(move |_| stops.set(stops.get() + 1));
+    let ask = theme().prompt_box("Ask", move |_, _, _| sends.set(sends.get() + 1));
+    let ask = ask.on_stop(move |_, _| stops.set(stops.get() + 1));
     let mut film = Film::of(div().w(360.).flex_col().child(ask.el()));
     film.go(0.5);
     ask.set_words(&mut film.ui, "One");
@@ -208,7 +208,7 @@ fn a_box_that_is_busy_sends_nothing_and_can_be_stopped() {
 fn files_dropped_on_the_box_come_to_the_app() {
     let files = Rc::new(RefCell::new(Vec::new()));
     let log = files.clone();
-    let ask = theme().prompt_box("Ask", |_, _| {}).on_files(move |_, files| log.borrow_mut().extend(files));
+    let ask = theme().prompt_box("Ask", |_, _, _| {}).on_files(move |_, _, files| log.borrow_mut().extend(files));
     let mut film = Film::of(div().w(360.).flex_col().child(ask.el()));
     let pos = point(100., 20.);
     let dropped = vec!["a.txt".into()];
@@ -223,7 +223,7 @@ fn files_dropped_on_the_box_come_to_the_app() {
 
 #[test]
 fn a_box_in_a_view_that_is_drawn_again_keeps_its_words() {
-    let ask = theme().prompt_box("Ask", |_, _| {});
+    let ask = theme().prompt_box("Ask", |_, _, _| {});
     let kept = ask.clone();
     let view = View::new(0, move |n: &u32, _: &View<_>| div().w(360.).child(kept.el()).child(text(n.to_string())));
     let mut film = Film::of(view.el());
@@ -237,6 +237,28 @@ fn a_box_in_a_view_that_is_drawn_again_keeps_its_words() {
     view.update(&mut film.ui, |n| *n += 1);
     film.go(0.1);
     assert!(film.heard("a.txt").is_some());
+}
+
+#[test]
+fn what_the_app_does_with_the_box_in_its_handlers_shows() {
+    let ask = theme().prompt_box("Ask", |ui, ask, _| {
+        ask.attach(ui, Attachment::new(1, "answer.txt"));
+        ask.set_busy(ui, true);
+    });
+    let ask = ask.on_stop(|ui, ask| ask.set_busy(ui, false)).tools(|ask| {
+        let ask = ask.clone();
+        theme().button("Attach").on_click(move |ui, _| ask.attach(ui, Attachment::new(2, "a.txt")))
+    });
+    let mut film = Film::of(div().w(360.).flex_col().child(ask.el()));
+    film.go(0.3);
+    film.click_the("Attach");
+    film.go(0.3);
+    film.click_the("Send");
+    film.go(0.3);
+    assert!(ask.is_busy());
+    assert_eq!(ask.attachments(), [Attachment::new(1, "answer.txt")]);
+    film.click_the("Stop");
+    assert!(!ask.is_busy());
 }
 
 // The steps.

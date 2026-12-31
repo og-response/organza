@@ -9,9 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{
-    Cursor, FONT_SEMIBOLD, Icon, Image, ImageId, NodeId, Role, Slot, Ui, WindowOptions, div, icons, rgb, text,
-};
+use organza::{Cursor, FONT_SEMIBOLD, Icon, Image, NodeId, Role, Slot, Ui, WindowOptions, div, icons, rgb, text};
 use organza_widgets::{Attachment, Prompt, PromptBox, Theme, ThinkingSteps, Value, Voice};
 
 /// The size of the page in logical pixels.
@@ -98,7 +96,6 @@ struct Assistant {
     ask: RefCell<Option<PromptBox>>,
     talk: Slot,
     clock: Slot,
-    cover: ImageId,
     /// The steps and the answer to the question that was asked last.
     turn: RefCell<Option<(ThinkingSteps, Value<String>)>>,
     beat: Cell<u32>,
@@ -140,10 +137,6 @@ impl Assistant {
             Voice::Listening => self.rest(ui),
             Voice::Thinking | Voice::Speaking => {}
         }
-    }
-
-    fn attach(&self, ui: &mut Ui) {
-        self.ask().attach(ui, Attachment::new(1, "report.pdf").note("1.2 MB").picture(self.cover));
     }
 
     /// Takes the question, and begins to think.
@@ -262,28 +255,28 @@ fn page(ui: &mut Ui, theme: &Theme) {
         ask: RefCell::default(),
         talk: Slot::default(),
         clock: Slot::default(),
-        cover,
         turn: RefCell::default(),
         beat: Cell::new(0),
     });
 
-    let (sends, stops, attaches, drops) = (assistant.clone(), assistant.clone(), assistant.clone(), assistant.clone());
+    let (sends, stops) = (assistant.clone(), assistant.clone());
+    let report = Attachment::new(1, "report.pdf").note("1.2 MB").picture(cover);
     let (model, tools) = (Value::new(0), theme.clone());
     let ask = theme
-        .prompt_box("Ask anything", move |ui, prompt| sends.asked(ui, prompt))
-        .on_stop(move |ui| stops.rest(ui))
-        .on_files(move |ui, files| {
+        .prompt_box("Ask anything", move |ui, _, prompt| sends.asked(ui, prompt))
+        .on_stop(move |ui, _| stops.rest(ui))
+        .on_files(move |ui, ask, files| {
             for (key, file) in files.iter().enumerate() {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
-                drops.ask().attach(ui, Attachment::new(key as u64 + 2, name));
+                ask.attach(ui, Attachment::new(key as u64 + 2, name));
             }
         })
-        .tools(move || {
-            let attaches = attaches.clone();
+        .tools(move |ask| {
+            let (ask, report) = (ask.clone(), report.clone());
             let plus = tools.icon_button(plus, "Attach the report").rounded_full().bg(tools.hover);
             let model = tools.select(&["Quick", "Thorough"], &model, |_, _| {}).access_label("Model");
             let row = div().flex_row().items_center().gap(8.);
-            row.child(plus.on_click(move |ui, _| attaches.attach(ui))).child(model)
+            row.child(plus.on_click(move |ui, _| ask.attach(ui, report.clone()))).child(model)
         });
     assistant.ask.replace(Some(ask.clone()));
 

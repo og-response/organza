@@ -1591,8 +1591,8 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.radius: f32` The corner radius of boxes, in logical pixels.
 - `.text_size: f32` The text size of labels, in logical pixels.
 - `.voice_bead(&self, names: [&str; 4], voice: impl Into<Value<Voice>>, level: impl Into<Value<f32>>) -> El` A ball of glass in which colours flow, for an assistant that one speaks with.
-- `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
-- `.prompt_box_with(&self, options: PromptOptions, on_send: impl FnMut(&mut Ui, Prompt)) -> PromptBox` The same with other words, for an app in another language.
+- `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
+- `.prompt_box_with(&self, options: PromptOptions, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` The same with other words, for an app in another language.
 - `.thinking_steps(&self, title: &str) -> ThinkingSteps` The steps in which an assistant thinks, under a `title` such as "Thinking" with the time that it has taken.
 - `.badge(&self, words: &str, tone: Tone) -> El` A few words on a small tinted pill, such as "New", "Paid" or a count.
 - `.key_cap(&self, key: &Key) -> El` A key or a shortcut drawn as the cap of a key, with the words of `Key::label`: `⇧⌘N` on macOS and `Ctrl+Shift+N` elsewhere.
@@ -1754,9 +1754,9 @@ What the user sent with a `PromptBox`. Has `Default`.
 
 The box to write to an assistant in.
 
-- `.on_stop(f: impl FnMut(&mut Ui)) -> PromptBox` Calls `f` when the user presses the button while the assistant works.
-- `.on_files(f: impl FnMut(&mut Ui, Vec<PathBuf>)) -> PromptBox` Calls `f` with the files that the user drops on the box, for the app to `PromptBox::attach`.
-- `.tools(tools: impl Fn() -> El) -> PromptBox` Puts what `tools` gives before the button in the lower row, such as a button that attaches a file and a choice of the model.
+- `.on_stop(f: impl FnMut(&mut Ui, &PromptBox)) -> PromptBox` Calls `f` with the box when the user presses the button while the assistant works.
+- `.on_files(f: impl FnMut(&mut Ui, &PromptBox, Vec<PathBuf>)) -> PromptBox` Calls `f` with the box and the files that the user drops on it, for the app to `PromptBox::attach`.
+- `.tools(tools: impl Fn(&PromptBox) -> El) -> PromptBox` Puts what `tools` gives before the button in the lower row, such as a button that attaches a file and a choice of the model.
 - `.colors(colors: [Color; 3]) -> PromptBox` Other colours for the light that runs round the box while the assistant works.
 - `.el(&self) -> El` The box for the page, as wide as its parent.
 - `.set_busy(&self, ui: &mut Ui, is_busy: bool)` Shows whether the assistant works.
