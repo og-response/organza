@@ -10,9 +10,10 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date,
-    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, Picture,
-    PictureOptions, RangeOptions, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions,
-    SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Voice, Work,
+    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphLink,
+    GraphNode, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting, SettingsOptions,
+    SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep,
+    TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -86,6 +87,28 @@ fn press_on(at: &'static [usize]) -> impl FnOnce(&mut Ui, NodeId) {
         ui.dispatch(organza::Event::MouseDown { pos });
         ui.dispatch(organza::Event::MouseUp { pos });
     }
+}
+
+/// Moves the first thing on a graph or a plan to the right with the keys.
+fn move_first(ui: &mut Ui, _: NodeId) {
+    ui.focus_next();
+    assert!(ui.key(&"alt-right".parse().expect("a key")));
+}
+
+/// Three cards in two columns.
+/// Three nodes with two links.
+fn node_graph(t: &Theme) -> El {
+    let nodes = WORDS.iter().zip(0..).map(|(word, id)| GraphNode::new(id, *word, div().size(20.)));
+    let places = [(0, point(0., 0.)), (1, point(90., 40.)), (2, point(180., 0.))];
+    let layout = GraphLayout::new(places).links([GraphLink::new(0, 1), GraphLink::new(1, 2)]);
+    t.node_graph(nodes, layout, &Default::default(), |_, _| {}).size(300.)
+}
+
+/// Three tasks in a week, one after the other.
+fn day_plan(t: &Theme) -> El {
+    let tasks = [PlanTask::new(0, "One"), PlanTask::new(1, "Two").after(0), PlanTask::new(2, "Six").after(1)];
+    let spans: Vec<_> = (0..3).map(|id| PlanSpan::new(id, Date::MIN.plus_days(id as i64 * 2), 2)).collect();
+    t.day_plan(Date::MIN, 7, tasks, spans, &CalendarOptions::default(), |_, _| {}).size(300.)
 }
 
 /// A table of a thousand rows, of which six are in view.
@@ -438,6 +461,8 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
         ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
+        ("node graph", cost(node_graph(&t), move_first)),
+        ("day plan", cost(day_plan(&t), move_first)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -566,6 +591,8 @@ fn every_widget_costs_what_the_table_says() {
         ("voice bead", budget(2, 2, 0, 0, 0)),
         ("prompt box", budget(14, 10, 0, 0, 0)),
         ("thinking steps", budget(11, 11, 138, 64, 16)),
+        ("node graph", budget(29, 273, 0, 76, 20)),
+        ("day plan", budget(66, 69, 557, 738, 24)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -685,6 +712,8 @@ fn a_page_of_every_widget_rests() {
         .child(t.picture_grid(two_pictures(), &PictureOptions::default()))
         .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
         .child(t.prompt_box("One", |_, _, _| {}).el())
+        .child(node_graph(&t))
+        .child(day_plan(&t))
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
