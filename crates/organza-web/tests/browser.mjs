@@ -282,17 +282,18 @@ try {
   check('and the first row is back at the top', back > -2 && back < 12, back)
 
   // The wheel, over the same rows.
-  await tab.mouse('mouseMoved', 200, 700)
+  const low = Math.round(top + 50)
+  await tab.mouse('mouseMoved', 200, low)
   await tab.rest()
   const before = await tab.look('window-before-scroll')
-  await tab.mouse('mouseWheel', 200, 700, { deltaX: 0, deltaY: 120 })
+  await tab.mouse('mouseWheel', 200, low, { deltaX: 0, deltaY: 120 })
   const scrolled = await tab.look('window-scrolled')
   check('the wheel scrolls', differ(before, scrolled) > 300, differ(before, scrolled))
 
   const finger = (type, ...places) =>
     tab.ask('Input.dispatchTouchEvent', { type, touchPoints: places.map(([x, y]) => ({ x, y })) })
-  await finger('touchStart', [200, 710])
-  for (let y = 700; y >= 670; y -= 10) await finger('touchMove', [200, y])
+  await finger('touchStart', [200, low + 10])
+  for (let y = low; y >= low - 30; y -= 10) await finger('touchMove', [200, y])
   await finger('touchEnd')
   const thrown = await tab.look('window-finger')
   check('a finger scrolls too', differ(scrolled, thrown) > 300, differ(scrolled, thrown))

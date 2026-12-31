@@ -21,7 +21,7 @@ final class PhoneTests: XCTestCase {
         XCTAssertGreaterThan(first.ink(rows: 0.10..<0.95), 5_000, "the page is there")
 
         // The first field is empty. A tap brings the keyboard.
-        point(100, 230).tap()
+        point(100, 225).tap()
         XCTAssert(app.keyboards.element.waitForExistence(timeout: 20), "the field brings the keyboard")
         // The system may first show over the keys what they can do.
         let tutorial = app.buttons["Continue"]
@@ -39,7 +39,7 @@ final class PhoneTests: XCTestCase {
 
         // A finger scrolls the list, and a page at rest stays as it is.
         let before = try shot("4-before") { $0.differing(from: typed, rows: 0.7..<0.95) > 5_000 }
-        point(200, 760).press(forDuration: 0.05, thenDragTo: point(200, 700))
+        point(200, 740).press(forDuration: 0.05, thenDragTo: point(200, 680))
         let scrolled = try shot("5-scrolled") { $0.differing(from: before, rows: 0.7..<0.95) > 300 }
         XCTAssertGreaterThan(scrolled.differing(from: before, rows: 0.7..<0.95), 300, "a finger scrolls")
         var (last, rests) = (scrolled, false)
