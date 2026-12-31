@@ -2200,7 +2200,7 @@ A terminal.
 - `.on_exit(f: impl FnMut(&mut Ui, Result<ExitStatus>)) -> Terminal` Calls `f` when the program has ended, or with an error when it could not start.
 - `.on_input(f: impl FnMut(&mut Ui, Vec<u8>)) -> Terminal` Calls `f` with what is typed into a terminal without a program, as the bytes that a program would get.
 - `.on_resize(f: impl FnMut(&mut Ui, (usize, usize))) -> Terminal` Calls `f` with the number of columns and rows when the terminal gets another size.
-- `.on_key(f: impl FnMut(&mut Ui, &Key) -> bool) -> Terminal` Calls `f` with each key before the program gets it.
+- `.on_key(f: impl FnMut(&mut Ui, &Terminal, &Key) -> bool) -> Terminal` Calls `f` with each key before the program gets it.
 - `.el(&self) -> El` The terminal for the page.
 - `.feed(&self, ui: &mut Ui, bytes: impl AsRef<[u8]>)` Writes `bytes` on the terminal, as the output of a program.
 - `.send(&self, ui: &mut Ui, bytes: impl Into<Vec<u8>>)` Gives `bytes` to the program as if they were typed.

@@ -70,8 +70,8 @@ impl Default for TerminalOptions {
 /// What the app wants to hear of. It is taken out while it runs, so what it does itself is not told to it.
 type Hear<A> = RefCell<Option<Box<dyn FnMut(&mut Ui, A)>>>;
 
-/// What the app wants to hear of before the program does. It returns whether it used it.
-type HearFirst<A> = RefCell<Option<Box<dyn FnMut(&mut Ui, &A) -> bool>>>;
+/// The keys that the app hears of before the program does. It returns whether it used one.
+type HearKeys = RefCell<Option<Box<dyn FnMut(&mut Ui, &Terminal, &Key) -> bool>>>;
 
 fn tell<A>(hear: &Hear<A>, ui: &mut Ui, what: A) {
     let Some(mut f) = hear.borrow_mut().take() else { return };
@@ -209,7 +209,7 @@ struct State {
     on_exit: Hear<io::Result<ExitStatus>>,
     on_input: Hear<Vec<u8>>,
     on_resize: Hear<(usize, usize)>,
-    on_key: HearFirst<Key>,
+    on_key: HearKeys,
 }
 
 impl Drop for State {
@@ -358,8 +358,8 @@ impl Terminal {
     }
 
     /// Calls `f` with each key before the program gets it. When it returns true the program does not hear of the key. This
-    /// is for the few keys that an app keeps for itself.
-    pub fn on_key(self, f: impl FnMut(&mut Ui, &Key) -> bool + 'static) -> Terminal {
+    /// is for the few keys that an app keeps for itself. `f` gets the terminal too, as one that it owned would never end.
+    pub fn on_key(self, f: impl FnMut(&mut Ui, &Terminal, &Key) -> bool + 'static) -> Terminal {
         self.0.on_key.replace(Some(Box::new(f)));
         self
     }
@@ -1024,7 +1024,7 @@ impl State {
         let first = self.on_key.take();
         if let Some(mut f) = first {
             let mut used = false;
-            ui.changes_view(|ui| used = f(ui, key));
+            ui.changes_view(|ui| used = f(ui, &Terminal(self.clone()), key));
             self.on_key.borrow_mut().get_or_insert(f);
             if used {
                 return true;

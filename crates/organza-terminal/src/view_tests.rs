@@ -142,9 +142,9 @@ fn the_app_can_keep_a_key_for_itself() {
     let k = keys.clone();
     let terminal = Terminal::new(&Theme::light())
         .on_input(move |_, bytes| h.borrow_mut().push(String::from_utf8(bytes).unwrap()))
-        .on_key(move |_, key| {
+        .on_key(move |_, terminal, key| {
             k.borrow_mut().push(key.name.clone());
-            key.name == "f9"
+            key.name == "f9" && !terminal.runs_program()
         });
     let mut ui = page(&terminal);
     terminal.focus(&mut ui);
