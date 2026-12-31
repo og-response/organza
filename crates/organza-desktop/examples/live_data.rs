@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{El, FONT_BOLD, FONT_SEMIBOLD, NodeId, Slot, Ui, WindowOptions, div, rgb, text};
-use organza_widgets::{CalendarOptions, Date, DayHeatmap, FlowRibbons, Globe, GlobePlace, Theme, Value};
+use organza::{El, FONT_BOLD, FONT_SEMIBOLD, NodeId, Slot, Ui, View, WindowOptions, div, rgb, text};
+use organza_widgets::{ActivityOptions, CalendarOptions, Date, FlowRibbons, Globe, GlobePlace, Theme, Value};
 
 /// The size of the page in logical pixels.
 const SIZE: (f64, f64) = (1280., 720.);
@@ -109,29 +109,23 @@ fn dark() -> Theme {
 }
 
 /// How many tasks were done on a day of the year: more in some weeks, and few at a weekend.
-fn tasks(day: usize) -> f64 {
+fn tasks(day: usize) -> u32 {
     let (week, of_week) = ((day / 7) as f32, day % 7);
     let mood = 0.5 + 0.32 * (week * 0.55 + 1.).sin() + 0.24 * (week * 0.17).sin();
     // The year began with a Thursday.
     let rest = if matches!(of_week, 2 | 3) { 0.45 } else { 0. };
     let luck = ((day * 7919 + 13) % 101) as f32 / 101.;
-    f64::from(((mood + 0.7 * (luck - 0.5) - rest) * 12.).max(0.).floor())
+    ((mood + 0.7 * (luck - 0.5) - rest) * 12.).max(0.) as u32
 }
 
 /// What happens on the page.
 struct Data {
     globe: Globe,
-    year: DayHeatmap,
-    first: Date,
+    /// The tasks that are done today.
+    done: View<u32>,
     online: Value<f64>,
-    done: Cell<f64>,
     beat: Cell<usize>,
     clock: Slot,
-}
-
-/// The days until the last one of the year, on which `done` tasks are done by now.
-fn days(done: f64) -> impl Iterator<Item = f64> {
-    (0..364).map(tasks).chain([done])
 }
 
 impl Data {
@@ -142,8 +136,7 @@ impl Data {
         self.globe.send(ui, from, to);
         self.online.set(ui, self.online.get() + [2., 1., 4., 3.][beat % 4]);
         if beat % 4 == 3 {
-            self.done.set(self.done.get() + 1.);
-            self.year.set(ui, self.first, days(self.done.get()));
+            self.done.update(ui, |done| *done += 1);
         }
         let Some(clock) = self.clock.get() else { return };
         ui.after(clock, BEAT, move |ui, _| self.go_on(ui));
@@ -185,14 +178,18 @@ fn page(ui: &mut Ui, theme: &Theme) {
         .child(globe.el().size(512.).access_label("Who is online, on a globe"))
         .child(head);
 
-    let first = Date::new(2026, 1, 1).expect("a day");
-    let options = CalendarOptions { today: Date::new(2026, 12, 31), ..Default::default() };
-    let year = theme.day_heatmap(first, days(3.)).options(&options).most(12.).color(ink).format(move |day, tasks| {
-        let months = CalendarOptions::default().months;
-        format!("{} {} · {tasks} tasks", day.day(), months[usize::from(day.month()) - 1])
+    let options = ActivityOptions { color: Some(ink), today: Date::new(2026, 12, 31), ..Default::default() };
+    let colors = theme.clone();
+    let done = View::new(3, move |done: &u32, _: &View<u32>| {
+        let first = Date::new(2026, 1, 1).expect("a day");
+        let words = |day: Date, tasks: u32| {
+            let months = CalendarOptions::default().months;
+            format!("{} {} · {tasks} tasks", day.day(), months[usize::from(day.month()) - 1])
+        };
+        let year = colors.activity_grid(first, (0..364).map(tasks).chain([*done]), &options, words);
+        year.access_label("Tasks done on each day of 2026")
     });
-    let calendar = div().flex_col().gap(12.).child(title("A year of tasks"));
-    let calendar = calendar.child(year.el().access_label("Tasks done on each day of 2026"));
+    let calendar = div().flex_col().gap(12.).child(title("A year of tasks")).child(done.el());
 
     let flows: FlowRibbons = theme
         .flow_ribbons(MONTHS[0])
@@ -213,8 +210,7 @@ fn page(ui: &mut Ui, theme: &Theme) {
     let flow = div().flex_1().min_h_0().flex_col().gap(14.).child(head);
     let flow = flow.child(flows.el().h(0.).flex_1().access_label("Where the money goes"));
 
-    let data =
-        Rc::new(Data { globe, year, first, online, done: Cell::new(3.), beat: Cell::new(0), clock: Slot::default() });
+    let data = Rc::new(Data { globe, done, online, beat: Cell::new(0), clock: Slot::default() });
     let clock = div().slot(&data.clock).absolute().size(0.);
     let right = div().flex_1().min_w_0().flex_col().gap(20.).child(card(calendar)).child(card(flow).flex_1().min_h_0());
     let page = div()
@@ -270,7 +266,7 @@ mod film {
         (11.6, 1175., 160., 1., Rests),
         (13., 960., 440., 1., Rests),
         (14.2, 1080., 470., 0.8, Rests),
-        (15.4, 1187., 303., 0.9, Clicks),
+        (15.4, 1187., 293., 0.9, Clicks),
         (17., 1060., 560., 0.9, Rests),
         (18.2, 878., 540., 0.8, Rests),
         (19.4, 800., 660., 0.9, Rests),

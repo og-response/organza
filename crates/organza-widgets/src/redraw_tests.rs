@@ -8,9 +8,10 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, GlobePlace,
-    RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions,
-    TreeItem, Value, Voice, Work,
+    ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, Date, DiffOptions,
+    DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GlobePlace, Picture,
+    PictureOptions, RangeOptions, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions,
+    SidebarItem, Theme, Time, TimeOptions, TimelineItem, TreeItem, Value, Voice, Work,
 };
 
 /// A generator of numbers for the random test.
@@ -45,6 +46,9 @@ struct State {
     color: Color,
     keys: Option<Key>,
     layout: Option<DockLayout>,
+    range: (f32, f32),
+    days: Option<(Date, Date)>,
+    board: Vec<Vec<usize>>,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -305,16 +309,12 @@ fn draw_live(state: &State, view: &View<State>) -> El {
         let place = GlobePlace::new(name, 20. * i as f64, 30. * i as f64);
         if state.tip { place.note("Here") } else { place }
     });
-    let first = Date::new(2026, 12, 1).unwrap().plus_days(state.chosen as i64);
-    let days = (0..60 + state.options).map(|day| (day as f64 * f64::from(state.share)) % 7.);
-    let options = CalendarOptions { sunday_first: state.on, ..Default::default() };
-    let days = theme.day_heatmap(first, days).options(&options).legend("Less", if state.tip { "More" } else { "Most" });
     let flows = names.iter().enumerate().map(|(i, &name)| ("All", name, i as f64 + f64::from(state.share)));
     let cents = state.cents;
     let ribbons =
         theme.flow_ribbons(flows).format(move |v| if cents { format!("{v:.2} c") } else { format!("${v:.0}") });
     let globe = theme.globe(places).ways([(0, 1), (state.chosen, 0)]).facing(0., 0.).on_pick(chosen);
-    let rows = [globe.el(), days.el(), if state.on { ribbons.color("All", state.color).el() } else { ribbons.el() }];
+    let rows = [globe.el(), if state.on { ribbons.color("All", state.color).el() } else { ribbons.el() }];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
@@ -323,8 +323,47 @@ fn unheard_live(dark: &bool, _: &View<bool>) -> El {
     let theme = if *dark { Theme::dark() } else { Theme::light() };
     let rows = [
         theme.globe([GlobePlace::new("Ant", 0., 0.), GlobePlace::new("Bee", 30., 40.)]).ways([(0, 1)]).el(),
-        theme.day_heatmap(Date::new(2026, 12, 1).unwrap(), (0..90).map(|day| f64::from(day % 5))).el(),
         theme.flow_ribbons([("Ant", "Bee", 2.), ("Ant", "Cat", 3.), ("Cat", "Dog", 1.)]).el(),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// Those for days, files, cards and pictures. A calendar on the page is not here, as the month that it shows is in no
+/// state, and the boards have one card, as Tab stops at the one that had the focus last.
+fn draw_everyday(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let turn = view.on_value(|s: &mut State, on| s.on = on);
+    let days = CalendarOptions { today: Date::new(2026, 12, 30).filter(|_| state.tip), ..Default::default() };
+    let range = RangeOptions {
+        bars: names.iter().map(|name| name.len() as f32 + state.share).collect(),
+        step: if state.cents { 0.25 } else { 0.01 },
+        ..Default::default()
+    };
+    let counts = (0..40).map(|day| day * state.chosen as u32);
+    let file = [FileState::Waiting, FileState::Sending(state.share), FileState::Done, FileState::Failed("No".into())];
+    let drop = FileDropOptions { words: names.join(", "), ..Default::default() };
+    let card = || BoardCard::new(names[state.chosen % names.len()], text("One"));
+    let columns = names.iter().map(|&name| if state.tip { BoardColumn::new(name) } else { name.into() });
+    let words = if state.cents { |at: f32| format!("{at:.2} c") } else { |at: f32| format!("{at:.0}") };
+    let image = an_image();
+    let rows = [
+        theme.date_range_picker(state.days, &days, view.on_value(|s: &mut State, days| s.days = Some(days))),
+        theme.range_slider(state.range, &range, words, view.on_value(|s: &mut State, range| s.range = range)).w(300.),
+        theme.activity_grid(Date::MIN, counts, &ActivityOptions::default(), |day, n| format!("{n} on {}", day.day())),
+        theme.timeline(names.iter().map(|&name| TimelineItem::new(name).words("Two")), state.chosen),
+        theme.file_drop(&drop, |_, _| {}),
+        theme.file_row(names[0], state.number as u64, file[state.chosen % 4].clone(), &FileRowOptions::default(), {
+            view.on_value(|s: &mut State, _| s.chosen = 0)
+        }),
+        theme
+            .board(columns, [card()], &state.board, &BoardOptions::default(), {
+                view.on_value(|s: &mut State, board| s.board = board)
+            })
+            .h(160.),
+        theme.sortable([card()], vec![0], &BoardOptions::default(), |_, _| {}),
+        theme.dark_switch("Dark", state.on, turn),
+        theme.picture_grid(names.iter().map(|&name| Picture::new(image, name)), &PictureOptions::default()),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
@@ -336,6 +375,7 @@ fn seeds() -> u64 {
 fn window<S: 'static>(view: &View<S>) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 1400.), 1., div().size_full().child(view.el()));
     ui.set_reduced_motion(true);
+    add_image(&mut ui);
     ui.prepare();
     ui
 }
@@ -384,7 +424,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(16) {
+    match rng.below(19) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -399,6 +439,12 @@ fn change(s: &mut State, rng: &mut Rng) {
         11 => s.error = [None, Some("Wrong"), Some("")][rng.below(3)].map(str::to_string),
         12 => s.color = organza::rgba([0xff0000ff, 0x808080ff, 0x00000000, 0x12ab56cd][rng.below(4)]),
         14 => s.layout = [None, Some(DockLayout::tabs(NAMES[1..].iter().copied()))][rng.below(2)].clone(),
+        15 => s.range = [(0.2, 0.8), (0.5, 0.5), (0., 0.25)][rng.below(3)],
+        16 => {
+            let day = |day| Date::new(2026, 12, day).expect("a day");
+            s.days = [None, Some((day(3), day(9))), Some((day(30), day(30)))][rng.below(3)];
+        }
+        17 => s.board = [vec![vec![0]], vec![vec![], vec![0]], vec![]][rng.below(3)].clone(),
         13 => s.keys = [None, Some("f5"), Some("cmd-s")][rng.below(3)].map(|keys| keys.parse().expect("a key")),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
@@ -408,7 +454,12 @@ fn change(s: &mut State, rng: &mut Rng) {
 /// Does what a user may.
 fn act(ui: &mut Ui, rng: &mut Rng) {
     let at = point(rng.below(420) as f32, rng.below(1400) as f32);
-    match rng.below(8) {
+    let what = rng.below(8);
+    if what < 5 {
+        // No hand is so quick that a key and what takes the focus after it are in one frame.
+        ui.prepare();
+    }
+    match what {
         0..3 => {
             ui.dispatch(Event::MouseDown { pos: at });
             if rng.below(3) == 0 {
@@ -468,6 +519,11 @@ fn a_page_in_depth_drawn_again_is_the_page_made_anew() {
 }
 
 #[test]
+fn a_page_of_everyday_widgets_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_everyday);
+}
+
+#[test]
 fn a_page_of_what_moves_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_show);
 }
@@ -486,7 +542,9 @@ fn is_as_made_anew(draw: fn(&State, &View<State>) -> El) {
             if rng.below(4) != 0 {
                 continue;
             }
-            // Nothing is open, pointed at or focused in a page that is new.
+            // Nothing is open, pointed at or focused in a page that is new. A widget hears of a focus in the next frame, and
+            // only then that it ends.
+            ui.prepare();
             ui.dispatch(Event::MouseMove { pos: point(419., 1399.) });
             ui.blur();
             ui.prepare();
@@ -641,8 +699,32 @@ fn unheard_show(dark: &bool, _: &View<bool>) -> El {
     div().bg(theme.background).child(theme.confetti(page, 0))
 }
 
+/// Those for days, files, cards and pictures, in the same way.
+fn unheard_everyday(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let cards = || NAMES.map(|name| BoardCard::new(name, text(name)));
+    let options = CalendarOptions::default();
+    let image = an_image();
+    let page = div().flex_col().gap(4.).items_start().children([
+        theme.range_calendar(None, &options, |_, _| {}),
+        theme.date_range_picker(None, &options, |_, _| {}),
+        theme.range_slider((0.2, 0.8), &RangeOptions::default(), |at| at.to_string(), |_, _| {}).w(300.),
+        theme.activity_grid(Date::MIN, 0..90, &ActivityOptions::default(), |_, n| n.to_string()),
+        theme.board(NAMES, cards(), vec![vec![0, 1], vec![2]], &BoardOptions::default(), |_, _| {}).w(400.).h(220.),
+        theme.sortable(cards(), vec![4, 3, 2, 1, 0], &BoardOptions::default(), |_, _| {}).w(200.),
+        theme.dark_switch("Dark", false, |_, _| {}),
+        theme.picture_grid(NAMES.map(|name| Picture::new(image, name)), &PictureOptions::default()).w(400.),
+    ]);
+    div().bg(theme.background).child(page)
+}
+
 fn story() -> El {
     div().flex_col().child(div().h(300.)).child(Theme::light().button("Six"))
+}
+
+#[test]
+fn a_page_of_everyday_widgets_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_everyday);
 }
 
 #[test]

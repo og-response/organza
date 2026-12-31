@@ -339,7 +339,7 @@ fn an_enter_ignores_an_image_change() {
             img(own)
                 .h(20.)
                 .transition(ms(100))
-                .enter_from(move |p| p.image = Some(ImageFill { id: other, fit: Fit::Fill })),
+                .enter_from(move |p| p.image = Some(ImageFill { id: other, fit: Fit::Fill, hole: None })),
         )
         .unwrap();
     ui.prepare();

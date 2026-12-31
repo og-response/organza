@@ -377,7 +377,7 @@ pub fn canvas(paint: impl Fn(&mut crate::Canvas) + 'static) -> El {
 /// in its style, each missing size is the image's own, in logical pixels.
 pub fn img(id: ImageId) -> El {
     let mut el = div();
-    el.0.paint.image = Some(ImageFill { id, fit: Fit::Fill });
+    el.0.paint.image = Some(ImageFill { id, fit: Fit::Fill, hole: None });
     el
 }
 
@@ -561,6 +561,9 @@ impl Paint {
         if let Some(fill) = &self.shader {
             sum += fill.sum();
         }
+        if let Some(hole) = self.image.and_then(|fill| fill.hole) {
+            sum += hole.centre.x + hole.centre.y + hole.radius;
+        }
         if sum.is_finite() {
             return false;
         }
@@ -588,6 +591,10 @@ impl Paint {
             g.angle = finite_or(g.angle, 0.);
         }
         self.backdrop_blur = finite_or(self.backdrop_blur, 0.);
+        if let Some(hole) = self.image.as_mut().and_then(|fill| fill.hole.as_mut()) {
+            hole.centre = point(hole.centre.x, hole.centre.y);
+            hole.radius = finite_or(hole.radius, 0.);
+        }
         if let Some(fill) = &mut self.shader {
             **fill = fill.repaired();
         }

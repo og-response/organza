@@ -21,7 +21,7 @@ mod spark;
 mod tests;
 mod wave;
 
-use organza::{Canvas, Color, Corners, El, NodeId, Point, Rect, Shadow, Ui, div, point};
+use organza::{Canvas, Color, Corners, El, NodeId, Point, Rect, Shadow, Size, Ui, div, point};
 
 use crate::Theme;
 
@@ -45,6 +45,25 @@ fn marker(c: &mut Canvas, p: Point, radius: f32, color: Color, behind: Color) {
     dot(c, p, radius * 2.4, color.opacity(0.18));
     dot(c, p, radius * 1.5, behind);
     dot(c, p, radius, color);
+}
+
+/// Calls `f` with the size of what this is in, now and as that changes.
+pub(crate) fn on_size(f: impl Fn(&mut Ui, Size) + 'static) -> El {
+    let sized = move |ui: &mut Ui, id: NodeId, _| {
+        if let Some(size) = ui.parent(id).and_then(|parent| ui.layout_size(parent)) {
+            f(ui, size);
+        }
+    };
+    div()
+        .access_hidden()
+        .ignore_pointer()
+        .absolute()
+        .left(0.)
+        .right(0.)
+        .top(0.)
+        .bottom(0.)
+        .overflow_y_scroll()
+        .on_scroll_metrics(sized)
 }
 
 /// An element without a look that calls `f` when the width of what it lies in changes, and once at first.

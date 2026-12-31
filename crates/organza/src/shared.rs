@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crate::color::Color;
 use crate::geom::Corners;
-use crate::image::ImageFill;
+use crate::image::{Hole, ImageFill};
 use crate::pose::Pose;
 use crate::style::{
     AlignContent, AlignItems, Dimension, Display, LengthPercentage, LengthPercentageAuto, Position, Rect, Size, Style,
@@ -334,9 +334,13 @@ impl Look for Paint {
             print.color(*from);
             print.color(*to);
         }
-        if let Some(ImageFill { id, fit }) = image {
+        if let Some(ImageFill { id, fit, hole }) = image {
             print.word(5 + *fit as u64);
             print.word(u64::from(id.idx) << 32 | u64::from(id.generation));
+            if let Some(Hole { centre, radius }) = hole {
+                print.floats(centre.x, centre.y);
+                print.floats(*radius, 13.);
+            }
         }
         if let Some(color) = text_color {
             print.word(9);

@@ -1,14 +1,12 @@
-//! Widgets for data that lives: a globe with places and the ways between them, the days of a year by how much there was on
-//! each, and ribbons that show how much goes from where to where.
+//! Widgets for data that lives: a globe with places and the ways between them, and ribbons that show how much goes from
+//! where to where.
 
 mod globe;
-mod heatmap;
 mod ribbons;
 #[cfg(test)]
 mod tests;
 
 pub use globe::{Globe, GlobePlace};
-pub use heatmap::DayHeatmap;
 pub use ribbons::FlowRibbons;
 
 use std::cell::Cell;

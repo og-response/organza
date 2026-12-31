@@ -130,7 +130,7 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
 `button` `primary_button` `danger_button` `icon_button` `toggle_button` `icon_toggle` `toggle_group` `menu_button` `split_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
 `switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `color_picker` `color_panel` `shortcut_field` `rating` `tabs` `accordion`
-`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `card_ring` `card_flow` `card_pile` `tilt_card` `flip_card` `raised_button` `loading_screen` `launch_bar` `opening_card` `island` `before_after` `wheel_picker` `work_button` `hold_button` `busy_card` `endless_row` `settings` `dock` `split_row` `split_column` `card` `group_box`
+`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `card_ring` `card_flow` `card_pile` `tilt_card` `flip_card` `raised_button` `loading_screen` `launch_bar` `opening_card` `island` `before_after` `wheel_picker` `work_button` `hold_button` `busy_card` `endless_row` `board` `sortable` `date_range_picker` `range_calendar` `range_slider` `file_drop` `file_row` `timeline` `activity_grid` `picture_grid` `dark_switch` `settings` `dock` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area`.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
@@ -144,14 +144,17 @@ of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, sh
 For an app that one talks to: `voice_bead(names, &voice, &level)` is a ball that moves with a voice, and `prompt_box("Ask", on_send)` and
 `thinking_steps("Thinking")` are handles with an `.el()`. `set_busy` the box while the answer comes, and `push` each step and `finish` them.
 
-For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, `day_heatmap(first, values)` for
-the days of a year, and `flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. All are handles with an `.el()`, and `set` gives new data.
+For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, and
+`flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. Both are handles with an `.el()`, and `set` gives new data. For
+the days of a year there is `activity_grid`.
 
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
-`open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
+`open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`,
+or `toasts.add(ui, Toast::new("Not sent").tone(Tone::Danger))`, and `toasts.task(ui, "Sending")` for what goes on. `open_pictures(ui, pictures, at, options)` shows
+pictures large, and `open_tour(ui, steps, options, |ui, is_done| …)` goes through the page part by part.
 
 Texts that move, for one or two places on a page: `reveal_text("Hello", Reveal::Focus)` `decode_text(value)` `stream_text(value)` for the
 answer of a language model `shimmer_text("Thinking…")` `morph_text(value)` `morph_code("rust", value)` `lens_text("Hello")`. At the
