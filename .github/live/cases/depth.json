@@ -19,7 +19,7 @@
     { "move": [580, 200] },
     { "wait": 1 },
     { "picture": "cards-used", "differs": "cards" },
-    { "click": [480, 598] },
+    { "click": [480, 580] },
     { "picture": "loading", "differs": "cards-used" }
   ]
 }
