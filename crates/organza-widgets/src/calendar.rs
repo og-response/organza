@@ -397,7 +397,7 @@ fn look(
     };
     let border = if options.today == Some(date) { theme.muted } else { Color::TRANSPARENT };
     let round = |is_end: bool| if !within || is_end { theme.radius } else { 0. };
-    let left = round(place % 7 == 0 || span.is_some_and(|(first, _)| date == first));
+    let left = round(place.is_multiple_of(7) || span.is_some_and(|(first, _)| date == first));
     let right = round(place % 7 == 6 || span.is_some_and(|(_, last)| date == last));
     Look { ink, bg, hover, border, corners: Corners { tl: left, tr: right, br: right, bl: left } }
 }

@@ -133,9 +133,12 @@ struct Tour {
     skip: Slot,
     moves: Moves,
     is_over: Cell<bool>,
-    on_end: Cell<Option<Box<dyn FnOnce(&mut Ui, bool)>>>,
+    on_end: Cell<Option<End>>,
     me: Weak<Tour>,
 }
+
+/// What runs once at the end, with whether the last step was seen.
+type End = Box<dyn FnOnce(&mut Ui, bool)>;
 
 impl Tour {
     /// The part of the page that the step is about, with the light around it.

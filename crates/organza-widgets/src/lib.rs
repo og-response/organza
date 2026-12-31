@@ -10,11 +10,14 @@
 //! piles of cards, cards that lean or have two sides, raised buttons and loading screens stand in depth.
 //! A bar of icons that grow, a card that opens to a page, a pill that grows, a drum, a button to hold and one that shows
 //! its work ([`Work`]) move for a reason.
+//! For every day there are boards of cards and lists that the user puts in order, ranges of days and of values, places
+//! to drop files and rows that say how they go, timelines, grids of activity and of pictures, and a switch from light to
+//! dark ([`theme_wave`]).
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
-//! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! cards, drawers, tours, viewers of pictures and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.

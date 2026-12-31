@@ -164,6 +164,9 @@ struct Message {
     is_pulled: Cell<bool>,
 }
 
+/// A message and the pile that it is in.
+type Placed = (Rc<Pile>, Rc<Message>);
+
 /// Where a message is and how it looks.
 #[derive(Clone, Copy, Default)]
 struct Place {
@@ -400,7 +403,7 @@ impl Toasts {
         ToastTask { toasts: self.clone(), at: Rc::new(RefCell::new(Some(self.put(ui, Toast::new(title), true)))) }
     }
 
-    fn put(&self, ui: &mut Ui, toast: Toast, is_task: bool) -> (Rc<Pile>, Rc<Message>) {
+    fn put(&self, ui: &mut Ui, toast: Toast, is_task: bool) -> Placed {
         let pile = self.pile(ui);
         let message = Rc::new(Message::new(self.0.theme.borrow().clone(), is_task));
         let passing = pile.staying().into_iter().filter(|old| old.stay.get().is_some()).skip(MOST - 1);
@@ -545,7 +548,7 @@ impl Toasts {
 pub struct ToastTask {
     toasts: Toasts,
     /// The message, until the task has ended.
-    at: Rc<RefCell<Option<(Rc<Pile>, Rc<Message>)>>>,
+    at: Rc<RefCell<Option<Placed>>>,
 }
 
 impl ToastTask {
