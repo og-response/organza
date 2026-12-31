@@ -17,7 +17,7 @@
     { "press": "escape", "wait": 1 },
     { "press": "cmd-f" },
     { "type": "o", "wait": 1 },
-    { "picture": "found", "differs": "tab-moved" },
+    { "picture": "found", "differs": "tab-moved", "in": [20, 170, 400, 60] },
     { "press": "escape", "wait": 1 },
     { "drag": [858, 300], "to": [500, 300], "wait": 1.5 },
     { "picture": "narrow", "differs": "start" },
