@@ -1,4 +1,4 @@
-//! The boards in use: by the pointer, a finger, the keyboard and a screen reader, with reduced motion, with a value from
+//! Nodes with links and a plan by days in use: by the pointer, a finger, the keyboard and a screen reader, with reduced motion, with a value from
 //! outside and in a view that draws them again.
 
 use std::cell::{Cell, RefCell};
@@ -9,10 +9,7 @@ use organza::{
 };
 
 use crate::test_support::{Film, Log, logging};
-use crate::{
-    BoardCard, BoardColumn, BoardMove, CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask,
-    Theme, Value,
-};
+use crate::{CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask, Theme, Value};
 
 fn theme() -> Theme {
     Theme::light()
@@ -72,168 +69,9 @@ fn key(film: &mut Film, keys: &str) -> bool {
     used
 }
 
-/// Four cards in three columns, 390 wide.
-fn cards() -> (Vec<BoardColumn>, Vec<BoardCard>) {
-    let columns = vec![BoardColumn::new("Ideas"), BoardColumn::new("Work").most(1), BoardColumn::new("Done")];
-    let cards = ["One", "Two", "Three", "Four"].iter().zip(1..);
-    (columns, cards.map(|(name, id)| BoardCard::new(id, *name, div().h(16.))).collect())
-}
-
-fn board(places: impl Into<Value<Vec<Vec<u64>>>>, log: &Log<BoardMove>) -> El {
-    let (columns, cards) = cards();
-    theme().board(columns, cards, places, logging(log)).w(600.).h(280.)
-}
-
-fn start() -> Vec<Vec<u64>> {
-    vec![vec![1, 2, 3], vec![4], vec![]]
-}
-
 fn on(film: &Film, label: &str) -> Point {
     place(film, label).center()
 }
-
-#[test]
-fn a_card_is_carried_to_another_column_and_the_others_make_room() {
-    let log = Log::default();
-    let mut film = Film::of(board(start(), &log));
-    let (one, two, four) = (on(&film, "One"), on(&film, "Two"), on(&film, "Four"));
-    take(&mut film, one);
-    go_to(&mut film, point(one.x + 3., one.y));
-    film.rest();
-    assert_eq!(on(&film, "One"), one, "it may still be a click");
-    go_to(&mut film, point(four.x + 5., four.y - 3.));
-    film.rest();
-    assert!((on(&film, "Two").y - one.y).abs() < 1., "the next one closes the gap");
-    assert!(on(&film, "Four").y > four.y + 20., "and that in the other column makes room");
-    assert!((on(&film, "One").x - four.x - 5.).abs() < 1.5, "the card is at the pointer");
-    assert!(log.borrow().is_empty(), "nothing is said before the end");
-    let_go(&mut film, point(four.x + 5., four.y - 3.));
-    film.rest();
-    let moved = BoardMove { card: 1, column: 1, index: 0, places: vec![vec![2, 3], vec![1, 4], vec![]] };
-    assert_eq!(*log.borrow(), [moved]);
-    assert_eq!(on(&film, "One"), four);
-    assert_eq!(on(&film, "Two"), point(two.x, one.y));
-    assert_eq!(value(&film, "One"), "Work, 1/2");
-}
-
-#[test]
-fn a_card_goes_to_an_empty_column_and_back_with_escape_or_where_it_was() {
-    let log = Log::default();
-    let mut film = Film::of(board(start(), &log));
-    let (one, four) = (on(&film, "One"), on(&film, "Four"));
-    let empty = point(2. * four.x - one.x, 200.);
-    take(&mut film, one);
-    go_to(&mut film, empty);
-    assert!(key(&mut film, "escape"));
-    film.rest();
-    assert_eq!(on(&film, "One"), one);
-    let_go(&mut film, empty);
-    film.rest();
-    assert!(log.borrow().is_empty());
-    carry(&mut film, one, point(one.x + 20., one.y + 4.));
-    assert!(log.borrow().is_empty(), "the same place is no move");
-    assert_eq!(on(&film, "One"), one);
-    carry(&mut film, one, empty);
-    assert_eq!(log.borrow()[0].places, [vec![2, 3], vec![4], vec![1]]);
-}
-
-#[test]
-fn a_click_opens_a_card_and_a_move_does_not() {
-    let opened = Rc::new(Cell::new(0));
-    let count = opened.clone();
-    let card = BoardCard::new(1, "One", div().h(16.)).on_open(move |_| count.set(count.get() + 1));
-    let columns = [BoardColumn::new("A"), BoardColumn::new("B")];
-    let mut film = Film::of(theme().board(columns, [card], vec![vec![1], vec![]], |_, _| {}).w(390.).h(200.));
-    let one = on(&film, "One");
-    take(&mut film, one);
-    let_go(&mut film, one);
-    assert_eq!(opened.get(), 1);
-    // Also when it comes back to where it was.
-    take(&mut film, one);
-    go_to(&mut film, point(one.x + 200., one.y));
-    go_to(&mut film, one);
-    let_go(&mut film, one);
-    film.rest();
-    assert_eq!(opened.get(), 1);
-    film.ui.focus_next();
-    key(&mut film, "enter");
-    assert_eq!(opened.get(), 2);
-}
-
-#[test]
-fn the_keys_go_from_card_to_card_and_carry_them() {
-    let log = Log::default();
-    let mut film = Film::of(board(start(), &log));
-    film.ui.focus_next();
-    assert_eq!(focused(&film), "One");
-    for (keys, to) in [("down", "Two"), ("end", "Three"), ("up", "Two"), ("right", "Four"), ("left", "One")] {
-        assert!(key(&mut film, keys), "{keys}");
-        assert_eq!(focused(&film), to, "{keys}");
-    }
-    assert!(!key(&mut film, "up"), "there is none above");
-    assert!(key(&mut film, "alt-down"));
-    assert!(key(&mut film, "alt-right"));
-    assert!(key(&mut film, "alt-right"));
-    film.rest();
-    assert_eq!(focused(&film), "One");
-    let places: Vec<_> = log.borrow().iter().map(|moved| moved.places.clone()).collect();
-    assert_eq!(places[0], [vec![2, 1, 3], vec![4], vec![]]);
-    assert_eq!(places[2], [vec![2, 3], vec![4], vec![1]]);
-    let said = film.ui.access_tree().into_iter().find(|node| node.role == Role::Status).expect("a status");
-    assert!(said.label.contains("One: Done, 1/1") || said.value == AccessValue::Text("One: Done, 1/1".into()));
-}
-
-#[test]
-fn a_finger_scrolls_the_board_and_carries_a_card_once_it_rests() {
-    let log = Log::default();
-    let columns = [BoardColumn::new("A"), BoardColumn::new("B")];
-    let cards = (0..9).map(|id| BoardCard::new(id, id.to_string(), div().h(30.)));
-    let places = vec![(0..9).collect(), vec![]];
-    let mut film = Film::of(theme().board(columns, cards, places, logging(&log)).w(390.).h(250.));
-    film.ui.set_pointer_is_finger(true);
-    let from = on(&film, "2");
-    carry(&mut film, from, point(from.x, from.y - 60.));
-    assert!(on(&film, "2").y < from.y - 40., "it scrolls");
-    assert!(log.borrow().is_empty());
-    let from = on(&film, "3");
-    take(&mut film, from);
-    film.go(0.4);
-    go_to(&mut film, point(from.x + 200., from.y));
-    let_go(&mut film, point(from.x + 200., from.y));
-    film.rest();
-    assert_eq!(log.borrow()[0].places[1], [3]);
-}
-
-#[test]
-fn a_value_moves_the_cards_and_none_that_is_unknown_or_twice_shows() {
-    let (log, places) = (Log::default(), Value::new(start()));
-    let mut film = Film::of(board(&places, &log));
-    let one = on(&film, "One");
-    places.set(&mut film.ui, vec![vec![3, 9, 3, 1], vec![1], vec![], vec![4]]);
-    film.go(0.);
-    assert_ne!(on(&film, "Three"), one, "it glides");
-    film.rest();
-    assert_eq!(on(&film, "Three"), one);
-    assert_eq!(value(&film, "One"), "Ideas, 2/2");
-    assert!(heard(&film, "Two").is_none() && heard(&film, "Four").is_none());
-    assert!(log.borrow().is_empty());
-    places.set(&mut film.ui, start());
-    film.rest();
-    assert_eq!(on(&film, "One"), one);
-}
-
-#[test]
-fn with_reduced_motion_a_card_is_there_at_once() {
-    let places = Value::new(start());
-    let mut film = Film::with_motion(board(&places, &Log::default()), true);
-    let one = on(&film, "One");
-    places.set(&mut film.ui, vec![vec![2, 1], vec![3], vec![4]]);
-    film.go(0.);
-    assert_eq!(on(&film, "Two"), one);
-    assert!(!film.ui.wants_frame());
-}
-
-// The graph.
 
 const HOUR: &str = "Hour";
 
@@ -549,23 +387,17 @@ fn a_plan_that_is_wider_than_its_view_starts_at_today() {
 }
 
 #[test]
-fn a_view_draws_the_boards_again_while_something_is_carried() {
-    let state = RefCell::new((start(), flow(), work()));
+fn a_view_draws_them_again_while_something_is_carried() {
+    let state = RefCell::new((flow(), work()));
     let shared = Rc::new(state);
     let held = shared.clone();
     let view = View::new(0, move |count: &i32, _: &View<i32>| {
-        let (places, layout, spans) = held.borrow().clone();
-        let (columns, cards) = cards();
-        let [one, two, three] = [held.clone(), held.clone(), held.clone()];
-        let board = theme().board(columns, cards, places, move |_, moved| one.borrow_mut().0 = moved.places);
+        let (layout, spans) = held.borrow().clone();
+        let [one, two] = [held.clone(), held.clone()];
         let options = CalendarOptions::default();
         div().flex_col().child(text(count.to_string()).h(10.)).children([
-            board.w(400.).h(90.),
-            theme().node_graph(nodes(), layout, &Default::default(), move |_, l| two.borrow_mut().1 = l).w(400.).h(80.),
-            theme()
-                .day_plan(day(0), 10, tasks(), spans, &options, move |_, s| three.borrow_mut().2 = s)
-                .w(400.)
-                .h(120.),
+            theme().node_graph(nodes(), layout, &Default::default(), move |_, l| one.borrow_mut().0 = l).w(400.).h(80.),
+            theme().day_plan(day(0), 10, tasks(), spans, &options, move |_, s| two.borrow_mut().1 = s).w(400.).h(120.),
         ])
     });
     let mut film = Film::of(view.el());
@@ -574,7 +406,7 @@ fn a_view_draws_the_boards_again_while_something_is_carried() {
         view.update(&mut film.ui, |count| *count += 1);
         film.go(0.);
     };
-    let ways = [("One", point(200., 0.)), ("Mail", point(20., 10.)), ("Draw", point(80., 0.))];
+    let ways = [("Mail", point(20., 10.)), ("Draw", point(80., 0.))];
     for (name, by) in ways {
         let from = on(&film, name);
         take(&mut film, from);
@@ -587,8 +419,7 @@ fn a_view_draws_the_boards_again_while_something_is_carried() {
         again(&mut film);
         film.rest();
     }
-    let (places, layout, spans) = shared.borrow().clone();
-    assert_eq!(places[1], [1, 4]);
+    let (layout, spans) = shared.borrow().clone();
     assert_ne!(layout.place(1), flow().place(1));
     assert_eq!(days(&spans)[0], (1, 2, 3));
 }

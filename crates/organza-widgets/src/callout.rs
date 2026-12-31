@@ -8,7 +8,7 @@ use organza::{Canvas, Color, El, FONT_SEMIBOLD, Role, canvas, div, point, text};
 use crate::Theme;
 
 /// The side of the sign before the words.
-const SIGN: f32 = 18.;
+pub(crate) const SIGN: f32 = 18.;
 /// The width of its strokes.
 const STROKE: f32 = 1.75;
 /// The weight of words that are not bold.
@@ -75,7 +75,7 @@ impl Theme {
 }
 
 /// Draws the sign of `tone` in the middle of the canvas.
-fn sign(c: &mut Canvas, tone: Tone, ink: Color) {
+pub(crate) fn sign(c: &mut Canvas, tone: Tone, ink: Color) {
     let (x, y, r) = (c.size.w / 2., c.size.h / 2., SIGN / 2. - 1.);
     let mut stroke = |points: &[(f32, f32)]| {
         let points: Vec<_> = points.iter().map(|&(dx, dy)| point(x + dx * r, y + dy * r)).collect();

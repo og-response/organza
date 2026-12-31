@@ -9,10 +9,11 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 
 use crate::test_support::*;
 use crate::{
-    BoardCard, BoardColumn, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout,
-    DockOptions, DockPanel, DrawerSide, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask, RoutePlan, Series,
-    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, Tone, TreeItem, Value,
-    Voice, Work,
+    ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date,
+    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphLink,
+    GraphNode, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting, SettingsOptions,
+    SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep,
+    TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -88,18 +89,13 @@ fn press_on(at: &'static [usize]) -> impl FnOnce(&mut Ui, NodeId) {
     }
 }
 
-/// Moves the first thing on a board to the right with the keys.
+/// Moves the first thing on a graph or a plan to the right with the keys.
 fn move_first(ui: &mut Ui, _: NodeId) {
     ui.focus_next();
     assert!(ui.key(&"alt-right".parse().expect("a key")));
 }
 
 /// Three cards in two columns.
-fn board(t: &Theme) -> El {
-    let cards = WORDS.iter().zip(0..).map(|(word, id)| BoardCard::new(id, *word, div().h(20.)));
-    t.board([BoardColumn::new("One"), BoardColumn::new("Two")], cards, vec![vec![0, 1], vec![2]], |_, _| {}).size(300.)
-}
-
 /// Three nodes with two links.
 fn node_graph(t: &Theme) -> El {
     let nodes = WORDS.iter().zip(0..).map(|(word, id)| GraphNode::new(id, *word, div().size(20.)));
@@ -287,6 +283,61 @@ fn cost_of_eyes(t: &Theme) -> Cost {
     cost(eyes.el(), move |ui, _| eyes.blink(ui))
 }
 
+/// Two days with a night between them.
+fn nights() -> Option<(Date, Date)> {
+    date().zip(Date::new(2026, 12, 31))
+}
+
+fn range(t: &Theme) -> El {
+    let options = RangeOptions { bars: vec![1., 3., 2.], ..Default::default() };
+    t.range_slider((0.2, 0.8), &options, |v| v.to_string(), |_, _| {}).w(200.)
+}
+
+/// A year of days, of which one in three has none.
+fn activity(t: &Theme) -> El {
+    t.activity_grid(Date::MIN, (0..364).map(|day| day % 3), &ActivityOptions::default(), |_, n| n.to_string())
+}
+
+/// Three things that have been, one after the other, or that are still to come.
+fn cost_of_timeline(t: &Theme) -> Cost {
+    let now = Value::new(0);
+    cost(t.timeline(WORDS.map(TimelineItem::new), &now), move |ui, _| now.set(ui, 1))
+}
+
+/// A file on its way, and a part more of it.
+fn cost_of_file_row(t: &Theme) -> Cost {
+    let state = Value::new(FileState::Sending(0.2));
+    let row = t.file_row("One", 1, &state, &FileRowOptions::default(), |_, _| {});
+    cost(row, move |ui, _| state.set(ui, FileState::Sending(0.7)))
+}
+
+/// Three cards in two columns.
+fn board(t: &Theme) -> El {
+    let layout = vec![vec![0, 1], vec![2]];
+    t.board(["One", "Two"], board_cards(), layout, &BoardOptions::default(), |_, _| {}).w(500.).h(200.)
+}
+
+fn board_cards() -> [BoardCard; 3] {
+    WORDS.map(|word| BoardCard::new(word, div().h(20.)))
+}
+
+fn sortable(t: &Theme) -> El {
+    t.sortable(board_cards(), vec![0, 1, 2], &BoardOptions::default(), |_, _| {}).w(200.)
+}
+
+fn two_pictures() -> [Picture; 2] {
+    let image = an_image();
+    ["One", "Two"].map(|name| Picture::new(image, name).words("Six"))
+}
+
+/// The first card is lifted and put down one place further.
+fn put_on(ui: &mut Ui, _: NodeId) {
+    ui.focus_next();
+    for name in ["space", "down", "space"] {
+        ui.key(&organza::Key { name: name.into(), ..Default::default() });
+    }
+}
+
 const BARS: [(&str, f32); 3] = [("One", 1.), ("Two", 2.), ("Six", 6.)];
 
 const WORDS: [&str; 3] = ["One", "Two", "Six"];
@@ -394,10 +445,22 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("endless row", cost(t.endless_row(cards().map(|(_, card)| card.w(40.).h(20.)), 0.), |_, _| {})),
         ("busy card", cost(t.busy_card(div().h(20.), false), |_, _| {})),
         ("confetti", cost(t.confetti(div().h(20.), 0), |_, _| {})),
+        ("range calendar", cost(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
+        ("range picker", cost(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
+        ("range slider", cost(range(&t), key_right)),
+        ("activity grid", cost(activity(&t), key_right)),
+        ("timeline", cost_of_timeline(&t)),
+        ("file drop", cost(t.file_drop(&FileDropOptions::default(), |_, _| {}).w(300.), |_, _| {})),
+        ("file row", cost_of_file_row(&t)),
+        ("board", cost(board(&t), put_on)),
+        ("sortable", cost(sortable(&t), put_on)),
+        ("dark switch", cost(t.dark_switch("One", false, |_, _| {}), press_on(&[]))),
+        ("picture grid", cost(t.picture_grid(two_pictures(), &PictureOptions::default()), |_, _| {})),
+        ("pictures", cost_over(|ui, _| _ = t.open_pictures(ui, two_pictures(), 0, &PictureOptions::default()))),
+        ("tour", cost_over(|ui, _| _ = t.open_tour(ui, WORDS.map(TourStep::new), &TourOptions::default(), |_, _| {}))),
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
         ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
-        ("board", cost(board(&t), move_first)),
         ("node graph", cost(node_graph(&t), move_first)),
         ("day plan", cost(day_plan(&t), move_first)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
@@ -512,10 +575,22 @@ fn every_widget_costs_what_the_table_says() {
         ("endless row", budget(11, 0, 0, 0, 0)),
         ("busy card", budget(6, 2, 0, 0, 0)),
         ("confetti", budget(3, 0, 0, 0, 0)),
+        ("range calendar", budget(58, 184, 0, 42, 1)),
+        ("range picker", budget(3, 26, 66, 194, 9)),
+        ("range slider", budget(12, 9, 5, 48, 9)),
+        ("activity grid", budget(37, 426, 8, 369, 1)),
+        ("timeline", budget(22, 25, 0, 85, 28)),
+        ("file drop", budget(5, 254, 0, 0, 0)),
+        ("file row", budget(13, 18, 0, 48, 47)),
+        ("board", budget(20, 19, 18, 84, 30)),
+        ("sortable", budget(18, 27, 16, 92, 30)),
+        ("dark switch", budget(2, 11, 0, 1, 1)),
+        ("picture grid", budget(4, 4, 0, 0, 0)),
+        ("pictures", budget(28, 37, 29, 555, 35)),
+        ("tour", budget(18, 21, 21, 319, 49)),
         ("voice bead", budget(2, 2, 0, 0, 0)),
         ("prompt box", budget(14, 10, 0, 0, 0)),
         ("thinking steps", budget(11, 11, 138, 64, 16)),
-        ("board", budget(24, 27, 15, 108, 30)),
         ("node graph", budget(29, 273, 0, 76, 20)),
         ("day plan", budget(66, 69, 557, 738, 24)),
         ("command palette", budget(17, 20, 28, 20, 1)),
@@ -523,7 +598,7 @@ fn every_widget_costs_what_the_table_says() {
         ("dialog", budget(8, 3, 12, 3, 1)),
         ("question", budget(14, 19, 18, 19, 1)),
         ("drawer", budget(9, 3, 13, 31, 15)),
-        ("toast", budget(3, 7, 4, 16, 11)),
+        ("toast", budget(6, 8, 12, 45, 39)),
     ];
     let all = all();
     assert_eq!(all.iter().map(|(name, _)| *name).collect::<Vec<_>>(), table.each_ref().map(|(name, _)| *name));
@@ -624,9 +699,19 @@ fn a_page_of_every_widget_rests() {
         .child(t.endless_row(cards().map(|(_, card)| card.w(40.)), 0.))
         .child(t.busy_card(div(), false))
         .child(t.confetti(div(), 2))
+        .child(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}))
+        .child(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}))
+        .child(range(&t))
+        .child(activity(&t))
+        .child(t.timeline(WORDS.map(TimelineItem::new), 1))
+        .child(t.file_drop(&FileDropOptions::default(), |_, _| {}))
+        .child(t.file_row("One", 1, FileState::Sending(0.5), &FileRowOptions::default(), |_, _| {}))
+        .child(board(&t))
+        .child(sortable(&t))
+        .child(t.dark_switch("One", true, |_, _| {}))
+        .child(t.picture_grid(two_pictures(), &PictureOptions::default()))
         .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
         .child(t.prompt_box("One", |_, _, _| {}).el())
-        .child(board(&t))
         .child(node_graph(&t))
         .child(day_plan(&t))
         .child(t.status_bar());

@@ -12,11 +12,11 @@ use crate::value::Show;
 use crate::{Theme, Value};
 
 /// The knob's side, and so the inset the track keeps at each end.
-const KNOB: f32 = 18.;
+pub(crate) const KNOB: f32 = 18.;
 /// The width of a slider the app does not size.
 const WIDTH: f32 = 160.;
 /// The height of a slider's box.
-const HEIGHT: f32 = 20.;
+pub(crate) const HEIGHT: f32 = 20.;
 /// How far an arrow key moves the value.
 const STEP: f32 = 0.05;
 
@@ -151,12 +151,12 @@ impl Theme {
 }
 
 /// A value from 0 to 1, or 0 for NaN.
-fn clamp_unit(v: f32) -> f32 {
+pub(crate) fn clamp_unit(v: f32) -> f32 {
     if v.is_nan() { 0. } else { v.clamp(0., 1.) }
 }
 
 /// The value under the knob's centre at `x`, in a slider of `width`.
-fn fraction_at(x: f32, width: f32) -> f32 {
+pub(crate) fn fraction_at(x: f32, width: f32) -> f32 {
     if width <= KNOB { 0. } else { (x - KNOB / 2.) / (width - KNOB) }
 }
 

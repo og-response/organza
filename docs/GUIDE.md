@@ -2141,6 +2141,73 @@ long as it is in view and nobody is on it, so have one on a page at most. With r
 and there is no confetti: say in words too what has been done.
 `cargo run --release -p organza-desktop --example motion` shows all of them.
 
+### Widgets for every day
+
+Parts that many apps have and that take long to do well.
+
+| Call | What it is |
+| --- | --- |
+| `board(columns, cards, layout, options, on_change)` | Cards in columns, such as what is to do, in work and done, that the user moves from one to another |
+| `sortable(items, order, options, on_change)` | A list that the user puts in order |
+| `date_range_picker(days, options, on_change)` | A field that opens a calendar for all days from one to another. `range_calendar` is that calendar on the page |
+| `range_slider(range, options, words, on_change)` | A slider with two knobs, for a price from one to another, with bars over it that say how much there is |
+| `file_drop(options, on_files)` | A place to drop files on, or to press and choose them |
+| `file_row(name, bytes, state, options, on_act)` | A file that is sent, is there or has failed, with a button to try again |
+| `timeline(items, now)` | What happened and what is to come, on a line that runs as far as it is now |
+| `activity_grid(first, counts, options, words)` | A year in small squares, the stronger the more was done on a day |
+| `picture_grid(pictures, options)` | Small pictures that open a viewer, in which they are zoomed, turned and closed by hand |
+| `dark_switch(name, is_dark, on_change)` | A sun or a moon that turns the page from light to dark in a circle that grows from it |
+
+Two more open over the page: `open_pictures(ui, pictures, at, options)` is the viewer alone, and `open_tour(ui, steps, options,
+on_end)` goes through the page part by part for who is new in the app.
+
+```rust
+use organza::{El, Slot, div, text};
+use organza_widgets::{BoardCard, BoardOptions, Theme, TourOptions, TourStep, Value};
+
+fn plan(theme: &Theme, layout: &Value<Vec<Vec<usize>>>) -> El {
+    let tasks = ["Draw the icon", "Write to Ada", "Order the paper"];
+    let cards = tasks.map(|task| BoardCard::new(task, text(task)));
+    let board = theme.board(["To do", "In work", "Done"], cards, layout, &BoardOptions::default(), |_, layout| {
+        // One list for each column, with the places of its cards in `tasks`: keep it.
+        println!("{layout:?}");
+    });
+    let (plan, guide) = (Slot::default(), theme.clone());
+    let at = plan.clone();
+    let help = theme.button("Show me around").on_click(move |ui, _| {
+        let steps = [
+            TourStep::new("Welcome").words("One thing to know before you begin."),
+            TourStep::new("The plan").words("Pull a card to another column.").at(&at),
+        ];
+        guide.open_tour(ui, steps, &TourOptions::default(), |_, is_done| println!("{is_done}"));
+    });
+    div().flex_col().items_start().gap(12.).child(help).child(board.slot(&plan))
+}
+```
+
+**Boards and lists.** A card is known by its name, so give each one of its own. It is one stop for Tab: the arrow keys go from card
+to card, Space lifts one, the arrow keys move it then, Space puts it down and Escape puts it back. A list is moved in the same way,
+and by the dots at the left of a row. A screen reader says how, in the words of `BoardOptions`, which the app gives in the language of its user.
+`BoardColumn::new("In work").most(3)` says how many cards a column should have: the number beside its name is "2/3" then, and warns when
+there are more.
+
+**Files.** `FileDropOptions::extensions` says which files are taken; the first three others are named in the place as refused. The app sends them
+from another thread and sets the state of each row: `Waiting`, `Sending` with how much of it is there, `Done` or `Failed` with why.
+In a browser no files come.
+
+**Pictures.** The wheel zooms at the pointer, a double press zooms in and out, a drag turns to the next picture or, up and down,
+closes the viewer. The arrow keys, Home, End, `+`, `-`, `0` and Escape do the same. For large photos give `Picture::small` a copy that
+was [decoded small](#images-and-icons), or the grid draws all of their pixels. `Picture::at` says where on a page of your own a
+picture grows from.
+
+**From light to dark.** `dark_switch` calls `on_change`, which draws the page in the other theme, and lets the new page grow in a
+circle over a picture of the old one. `theme_wave(ui, from, change)` does the same for any other change of the look. The page is new
+at once, and takes clicks and keys. In a browser, on iOS and on Android it changes without the circle. Call `Toasts::set_theme` too, for the
+messages to come.
+
+None of them asks for a frame at rest, and with reduced motion everything is at its new place at once.
+`cargo run --release -p organza-desktop --example everyday` shows all of them but the sortable list on one page.
+
 ### Buttons with icons, and text areas
 
 `Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a
@@ -2243,13 +2310,20 @@ Each of them opens over the page from a handler:
 | --- | --- | --- |
 | `theme.open_popover(ui, owner, content)` | a small panel beside `owner`, which it follows | a press outside, Escape |
 | `theme.open_drawer(ui, side, content)` | a panel that slides in from the left, the right or the bottom over the dimmed page | a press beside it, Escape |
-| `theme.toasts().show(ui, "Saved")` | a message at the bottom right | five seconds, or a press on it |
+| `theme.toasts().show(ui, "Saved")` | a message at the bottom right | five seconds, a press on it, or a pull to the right |
 
 The first two take the focus and give it back, and return the overlay for
 `Ui::close_overlay`. A toast takes no focus. Make one `Toasts` for a window and clone it
-into the handlers, so that all messages come in one column. `show_with` adds a word to
-press, such as "Undo", and stays ten seconds. A message does not go while the pointer or
-the keyboard's focus is on it. A screen reader says it when it comes.
+into the handlers, so that all messages lie on one pile, the newest in front. The pile spreads
+under the pointer, and no message goes while the pointer or the keyboard's focus is on it. Of those that go by
+themselves there are three at most. A screen reader says a message when it comes.
+
+| Call | What the message has |
+| --- | --- |
+| `toasts.show(ui, "Saved")` | words, for five seconds |
+| `toasts.show_with(ui, "Message deleted", "Undo", run)` | a word to press too, for ten seconds |
+| `toasts.add(ui, Toast::new("Not sent").words("You are offline.").tone(Tone::Danger).stays())` | a sign, more words, a button with `action`, and `stays` until it is pressed |
+| `toasts.task(ui, "Sending 3 photos")` | a spinner while something goes on. `say` changes its words, and `end` puts another message in its place |
 
 `theme.hover_card(el, content)` shows a panel under `el` when the pointer rests on it for half a second, or when it has the focus
 from the keyboard for as long. The panel stays while the pointer or the focus is on either of them, so a button in it can be
@@ -2817,28 +2891,16 @@ An idle ball, a box that is not busy and steps that are finished ask for no fram
 only its light tells what it does, and the border of the box shines all round.
 `cargo run --release -p organza-desktop --example assistant` shows them at work.
 
-### Boards to work on
+### Nodes with links, and a plan by days
 
-Three widgets on which people arrange their work: cards in columns, nodes with links between them, and a plan by days. All that
-is on them is carried by the pointer, and glides where it goes. The app holds the places as plain data and gets them again after
+Two widgets on which people plan their work. All that is on them is carried by the pointer, and glides where it goes. For cards
+in columns there is a [`board`](#widgets-for-every-day). The app holds the places as plain data and gets them again after
 each change, so to store them is all that it does. Give a [`Value`](#a-page-that-follows-from-its-state) in their place to set
 them from outside, as for an undo.
 
 ```rust
 use organza::{El, div, point, text};
-use organza_widgets::{
-    BoardCard, BoardColumn, CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask, Theme,
-};
-
-fn cards(theme: &Theme) -> El {
-    let columns = [BoardColumn::new("Ideas"), BoardColumn::new("In work").most(2), BoardColumn::new("Done")];
-    let cards = [(1, "Draw a logo"), (2, "Write the text"), (3, "Buy the domain")];
-    let cards = cards.map(|(id, name)| BoardCard::new(id, name, text(name)));
-    // For each column the ids of its cards, from the top down.
-    theme.board(columns, cards, vec![vec![1, 2], vec![], vec![3]], |_, moved| {
-        println!("{} is in column {}, at {}", moved.card, moved.column, moved.index);
-    })
-}
+use organza_widgets::{CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask, Theme};
 
 fn flow(theme: &Theme) -> El {
     let nodes = [
@@ -2859,13 +2921,10 @@ fn plan(theme: &Theme, monday: Date) -> El {
 }
 
 fn page(theme: &Theme, monday: Date) -> El {
-    let boards = [cards(theme), flow(theme), plan(theme, monday)];
-    div().size_full().flex_col().gap(16.).p(24.).bg(theme.surface).children(boards.map(|board| board.flex_1()))
+    let both = [flow(theme), plan(theme, monday)];
+    div().size_full().flex_col().gap(16.).p(24.).bg(theme.surface).children(both.map(|el| el.flex_1()))
 }
 ```
-
-A card of the `board` is lifted and leans as it moves, and the others make room. `most` is how many cards a column should have:
-the number beside its title warns when there are more. `foot` puts an element under the last card, such as a button that adds one.
 
 In the `node_graph` a link is drawn from the port at the right of a node to one at the left of another, and snaps to it. An end that is
 pulled off its port goes elsewhere, or away. `inputs` and `outputs` say how many ports a node has. While `flows` is on, light
@@ -2877,11 +2936,11 @@ along when that ends later, and cannot begin before that has ended. A task witho
 over that gives it some days. The names of the days and months come from the [options of a
 calendar](#numbers-dates-colours-and-long-choices).
 
-Escape leaves what is carried where it was. A finger scrolls a board and a plan, and carries something once it has rested on it.
-With the keyboard Tab stops at one thing on each board, the arrow keys go to the others, and Option (Alt) with an arrow key moves it, which
+Escape leaves what is carried where it was. A finger scrolls the plan, and carries a bar once it has rested on it.
+With the keyboard Tab stops at one thing on each of them, the arrow keys go to the others, and Option (Alt) with an arrow key moves it, which
 a screen reader says. Space opens the menu of a node, which links it without a drag. Shift with Left and Right changes the last
-day of a task. At rest none of the three asks for a frame, but for a graph in which something flows.
-`cargo run --release -p organza-desktop --example boards` shows them at work.
+day of a task. At rest neither asks for a frame, but for a graph in which something flows.
+`cargo run --release -p organza-desktop --example boards` shows them at work beside a board of cards.
 
 ### Texts that move
 
@@ -3140,6 +3199,9 @@ fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 ```
+
+An `ImageFill` can have a `Hole`: a circle in which the image is not drawn, so that what is behind it shows. A page that
+changes in a growing circle is made of it. Set it with `Ui::set_paint` on the node of the image.
 
 To show a photo small, decode it small: `load_image_within` and
 `decode_image_within` take the longest side in device pixels. They turn the photo
@@ -3717,6 +3779,10 @@ given, and a text area a TextArea. A meter is a Progress with a `Number` in its 
 named by its title, which is a Heading. A callout and an empty state are Groups: name the first with its kind, such as
 "Warning", and give either the role Status when it comes while the user works. An avatar is an Image with the
 name, and a badge and a key cap are Texts. A card is a Group once it has a label, and a Button with an `on_click`.
+Each column of a board, and a sortable list, is a List of ListItems with their place as the value and the keys that move them as the
+help. A range slider is a Group of two Sliders, a place for files is a Button, and the row of a file a ListItem with how it goes as
+its value. A timeline is a List in which the item of now is selected, a grid of activity an Image whose value is the day that the
+keys are on, and the switch from light to dark a Switch. A tour and a viewer of pictures are Dialogs.
 A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 

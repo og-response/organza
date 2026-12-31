@@ -923,6 +923,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     let fill = (rng.below(3) > 0).then(|| ImageFill {
                         id: images[rng.below(images.len())],
                         fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)],
+                        hole: (rng.below(3) == 0).then(|| Hole {
+                            centre: point(rng.below(80) as f32 - 20., rng.below(60) as f32 - 10.),
+                            radius: rng.below(40) as f32,
+                        }),
                     });
                     ui.set_paint(n, move |p| p.image = fill);
                 }
@@ -2671,6 +2675,36 @@ fn an_image_is_drawn_over_the_background_and_under_the_border() {
 }
 
 #[test]
+fn an_image_with_a_hole_is_cut_to_its_edge_wherever_a_transform_draws_it() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    let slot = Slot::default();
+    // The box around it cuts it at 200.
+    let around = div().w(200.).h(200.).overflow_hidden();
+    ui.append(ui.root(), around.child(img(id).slot(&slot).absolute().left(50.).top(50.).size(80.)));
+    let node = slot.get().unwrap();
+    let hole = Hole { centre: point(20., 40.), radius: 10. };
+    ui.set_paint(node, |p| p.image.as_mut().unwrap().hole = Some(hole));
+    ui.prepare();
+    let still = the_image(&ui);
+    assert_eq!((still.rect, still.clip), ([10., 50., 120., 80.], [50., 50., 130., 130.]));
+    for (scale, x, clip) in [
+        (1., 40., [90., 50., 170., 130.]),
+        (1., 100., [150., 50., 200., 130.]),
+        (1.5, 0., [30., 30., 150., 150.]),
+        (0.5, -10., [60., 70., 100., 110.]),
+        (1., 0., still.clip),
+    ] {
+        ui.set_paint(node, |p| p.transform = Transform { scale, translate: point(x, 0.), ..Default::default() });
+        ui.prepare();
+        assert_eq!(the_image(&ui).clip, clip, "patched at {scale}, {x}");
+        ui.set_style(node, |s| s.flex_grow = 1. - s.flex_grow);
+        ui.prepare();
+        assert_eq!(the_image(&ui).clip, clip, "encoded at {scale}, {x}");
+    }
+}
+
+#[test]
 fn an_image_gets_a_draw_call_of_its_own_with_its_id() {
     let mut ui = ui(div().size_full());
     let id = ui.add_image(picture(4, 4));
@@ -2692,7 +2726,7 @@ fn a_new_image_id_encodes_and_a_new_fit_only_patches() {
     let (a, b) = (ui.add_image(picture(8, 4)), ui.add_image(picture(8, 4)));
     let node = ui.append(ui.root(), img(a).w(10.).h(10.)).unwrap();
     ui.prepare();
-    ui.set_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Fill }));
+    ui.set_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Fill, hole: None }));
     ui.prepare();
     assert_eq!((ui.stats().layers_encoded, ui.stats().patches), (1, 0));
     assert_eq!(ui.plan().iter().find_map(|d| d.image), Some(b));

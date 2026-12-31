@@ -10,9 +10,10 @@ use organza::{
     NodeId, Point, PointerButton, PressEvent, Rect, Role, Size, Slot, Ui, canvas, div, point, text,
 };
 
-use super::{Grasp, Spot, on_size, restyle, rewrite, shadows, step};
+use super::{Grasp, Spot, restyle, rewrite, shadows, step};
 use crate::callback::Callback;
 use crate::effects::follow::{Moves, Spring, run};
+use crate::glance::on_size;
 use crate::outline::move_focus;
 use crate::shortcut::cross;
 use crate::show::roll;

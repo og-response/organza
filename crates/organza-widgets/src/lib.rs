@@ -10,15 +10,18 @@
 //! piles of cards, cards that lean or have two sides, raised buttons and loading screens stand in depth.
 //! A bar of icons that grow, a card that opens to a page, a pill that grows, a drum, a button to hold and one that shows
 //! its work ([`Work`]) move for a reason.
+//! For every day there are boards of cards and lists that the user puts in order, ranges of days and of values, places
+//! to drop files and rows that say how they go, timelines, grids of activity and of pictures, and a switch from light to
+//! dark ([`theme_wave`]).
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
-//! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! cards, drawers, tours, viewers of pictures and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
 //! the steps of its thoughts ([`ThinkingSteps`]).
-//! To work on there are cards in columns ([`Theme::board`]), nodes with links between them ([`Theme::node_graph`]) and a plan by
-//! days ([`Theme::day_plan`]), on which all is carried by the pointer.
+//! To plan on there are nodes with links between them ([`Theme::node_graph`]) and a plan by days ([`Theme::day_plan`]), on which
+//! all is carried by the pointer.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -40,10 +43,11 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod activity;
 mod assistant;
 mod badge;
 mod bar;
-mod boards;
+mod board;
 mod breadcrumb;
 mod button;
 mod calendar;
@@ -68,6 +72,7 @@ mod drawer;
 mod effects;
 mod empty;
 mod field;
+mod files;
 mod find;
 mod glance;
 mod hover_card;
@@ -79,9 +84,12 @@ mod number;
 mod outline;
 mod pagination;
 mod palette;
+mod pictures;
+mod planning;
 mod popover;
 mod progress;
 mod radio;
+mod range;
 mod rating;
 mod rolling;
 mod rows;
@@ -102,12 +110,15 @@ mod tabs;
 mod text_field;
 mod theme;
 mod time;
+mod timeline;
 mod toast;
 mod toggle;
 mod toggle_group;
 mod tooltip;
+mod tour;
 mod tree;
 mod value;
+mod wave;
 
 #[cfg(test)]
 mod access_tests;
@@ -120,10 +131,9 @@ mod redraw_tests;
 #[cfg(test)]
 mod test_support;
 
+pub use activity::ActivityOptions;
 pub use assistant::{Attachment, Prompt, PromptBox, PromptOptions, ThinkingSteps, Voice};
-pub use boards::{
-    BoardCard, BoardColumn, BoardMove, GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask,
-};
+pub use board::{BoardCard, BoardColumn, BoardOptions};
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
 pub use chart::{Chart, Series};
@@ -137,7 +147,11 @@ pub use dock::{DockLayout, DockOptions, DockPanel, NoDockLayout};
 pub use drawer::DrawerSide;
 pub use effects::Reveal;
 pub use field::Field;
+pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
 pub use glance::{Eyes, PulseLine, RoutePlan};
+pub use pictures::{Picture, PictureOptions};
+pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
+pub use range::RangeOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use show::Work;
@@ -145,9 +159,12 @@ pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
 pub use theme::Theme;
 pub use time::{Time, TimeOptions};
-pub use toast::Toasts;
+pub use timeline::TimelineItem;
+pub use toast::{Toast, ToastTask, Toasts};
+pub use tour::{TourOptions, TourStep};
 pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
+pub use wave::theme_wave;
 
 #[cfg(test)]
 mod keyboard_tests {
@@ -155,9 +172,10 @@ mod keyboard_tests {
 
     use crate::test_support::*;
     use crate::{
-        BoardCard, BoardColumn, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout, DockOptions,
-        DockPanel, GraphLayout, GraphNode, GraphOptions, PlanSpan, PlanTask, Series, SettingsOptions, SettingsPage,
-        ShortcutOptions, Theme, TimeOptions, TreeItem,
+        ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout,
+        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphNode, GraphOptions,
+        PlanSpan, PlanTask, RangeOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions,
+        TreeItem,
     };
 
     #[test]
@@ -165,7 +183,6 @@ mod keyboard_tests {
         let theme = Theme::light();
         let slots: Vec<Slot> = (0..7).map(|_| Slot::default()).collect();
         // Boards, each with one stop too.
-        let cards = [(1, "A"), (2, "B")].map(|(id, name)| BoardCard::new(id, name, div()));
         let nodes = [(1, "A"), (2, "B")].map(|(id, name)| GraphNode::new(id, name, div()));
         let layout = GraphLayout::new([(1, point(0., 0.)), (2, point(90., 0.))]);
         let (tasks, span) = ([PlanTask::new(1, "A"), PlanTask::new(2, "B")], PlanSpan::new(1, Date::MIN, 2));
@@ -251,16 +268,28 @@ mod keyboard_tests {
             .child(theme.endless_row([theme.button("One")], 0.))
             .child(theme.busy_card(theme.button("Two"), false))
             .child(theme.confetti(theme.button("Three"), 0))
+            .child(theme.range_calendar(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.date_range_picker(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.range_slider((0.2, 0.8), &RangeOptions::default(), |v| v.to_string(), |_, _| {}))
+            .child(theme.activity_grid(Date::MIN, [1; 9], &ActivityOptions::default(), |_, _| String::new()))
+            .child(theme.file_drop(&FileDropOptions::default(), |_, _| {}))
+            .child(theme.file_row("A", 1, FileState::Done, &FileRowOptions::default(), |_, _| {}))
+            .child(
+                theme
+                    .board(["A"], [BoardCard::new("B", div())], vec![vec![0]], &BoardOptions::default(), |_, _| {})
+                    .h(90.),
+            )
+            .child(theme.sortable([BoardCard::new("A", div())], vec![0], &BoardOptions::default(), |_, _| {}))
+            .child(theme.dark_switch("Dark", false, |_, _| {}))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
-            .child(theme.board([BoardColumn::new("A")], cards, vec![vec![1, 2]], |_, _| {}).size(200.))
             .child(theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).size(200.))
             .child(theme.day_plan(Date::MIN, 7, tasks, vec![span], &CalendarOptions::default(), |_, _| {}).size(200.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..67 {
+                for _ in 0..78 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

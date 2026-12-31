@@ -1,20 +1,18 @@
-//! Boards that people work on: cards in columns, nodes with links between them, and a plan by days. All that is on them
-//! is carried by the pointer or by the keys.
+//! What people plan on: nodes with links between them, and a plan by days. All that is on them is carried by the pointer
+//! or by the keys.
 
-mod board;
 mod graph;
 mod plan;
 #[cfg(test)]
 mod tests;
 
-pub use board::{BoardCard, BoardColumn, BoardMove};
 pub use graph::{GraphLayout, GraphLink, GraphNode, GraphOptions};
 pub use plan::{PlanSpan, PlanTask};
 
 use std::time::Duration;
 
 use organza::style::{Dimension, LengthPercentageAuto, Style};
-use organza::{Canvas, Color, El, NodeId, Point, Rect, Shadow, Size, Ui, div, point};
+use organza::{Canvas, Color, NodeId, Point, Rect, Shadow, Ui, point};
 
 use crate::Theme;
 use crate::effects::follow::Spring;
@@ -77,11 +75,6 @@ impl Spot {
         point(self.x.aim, self.y.aim)
     }
 
-    /// How far it is from its aim.
-    fn off(&self) -> Point {
-        point(self.x.now - self.x.aim, self.y.now - self.y.aim)
-    }
-
     /// Moves on by `secs`, or to its aim at once without them. Returns whether it goes on.
     fn step(&mut self, secs: Option<f32>, quick: f32, calm: f32) -> bool {
         step(&mut self.x, secs, quick, calm, 0.1) | step(&mut self.y, secs, quick, calm, 0.1)
@@ -124,18 +117,6 @@ fn rewrite(ui: &mut Ui, node: Option<NodeId>, words: &str) {
     }
 }
 
-/// An element without a look that calls `f` with the size of what it lies in when that changes, and once at first.
-fn on_size(f: impl Fn(&mut Ui, Size) + 'static) -> El {
-    // Only what scrolls is told of its size, and nothing in it is larger than it is.
-    let sized = move |ui: &mut Ui, id: NodeId, _| {
-        if let Some(size) = ui.layout_size(id) {
-            f(ui, size);
-        }
-    };
-    let el = div().access_hidden().ignore_pointer().absolute().left(0.).right(0.).top(0.).bottom(0.);
-    el.overflow_y_scroll().on_scroll_metrics(sized)
-}
-
 /// Scrolls `view` when `at`, where something is carried, is near to one of its edges: the nearer, the faster. `secs` is
 /// the time since the last frame. Returns whether it scrolled.
 fn scroll_near_edge(ui: &mut Ui, view: NodeId, at: Point, secs: f32) -> bool {
@@ -171,11 +152,6 @@ fn light(color: Color) -> f32 {
 impl Theme {
     fn is_dark(&self) -> bool {
         light(self.surface) < 0.5
-    }
-
-    /// The fill of what cards lie on: a little darker than they are, in both kinds of themes.
-    fn plate(&self) -> Color {
-        if self.is_dark() { self.background.lerp(self.surface, 0.42) } else { self.hover }
     }
 }
 

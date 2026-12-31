@@ -1242,7 +1242,9 @@ fn poke(u: &mut Ui, p: &Piece, rng: &mut Rng, images: &[ImageId], now: &mut std:
                         Default::default()
                     }
                 }),
-                _ => u.set_paint(id(0), |p| p.image = (pick != 0).then_some(ImageFill { id: images[pick], fit })),
+                _ => u.set_paint(id(0), |p| {
+                    p.image = (pick != 0).then_some(ImageFill { id: images[pick], fit, hole: None })
+                }),
             }
         }
         1 => match rng.below(5) {

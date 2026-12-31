@@ -7,7 +7,7 @@
 
 use organza::{El, FONT_SEMIBOLD, Ui, View, WindowOptions, div, point, rgb, text};
 use organza_widgets::{
-    BoardCard, BoardColumn, BoardMove, CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask,
+    BoardCard, BoardColumn, BoardOptions, CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask,
     Theme,
 };
 
@@ -104,7 +104,7 @@ const TASKS: [(&str, u32, f32, Option<u64>); 4] = [
 
 struct State {
     theme: Theme,
-    places: Vec<Vec<u64>>,
+    cards: Vec<Vec<usize>>,
     graph: GraphLayout,
     spans: Vec<PlanSpan>,
 }
@@ -139,9 +139,10 @@ fn node(
 fn draw(state: &State, view: &View<State>) -> El {
     let theme = &state.theme;
     let columns = [BoardColumn::new("Ideas"), BoardColumn::new("In work").most(3), BoardColumn::new("Done")];
-    let cards = CARDS.iter().enumerate().map(|(id, &it)| BoardCard::new(id as u64, it.0, card(theme, it)));
-    let moves = view.on_value(|state: &mut State, moved: BoardMove| state.places = moved.places);
-    let board = theme.board(columns, cards, state.places.clone(), moves).flex_1();
+    let cards = CARDS.iter().map(|&it| BoardCard::new(it.0, card(theme, it)));
+    let moves = view.on_value(|state: &mut State, cards: Vec<Vec<usize>>| state.cards = cards);
+    let options = BoardOptions { width: 150., ..Default::default() };
+    let board = theme.board(columns, cards, state.cards.clone(), &options, moves).flex_1();
     let tasks = TASKS.iter().enumerate().map(|(id, &(name, color, done, after))| {
         let task = PlanTask::new(id as u64, name).color(rgb(color)).done(done);
         after.into_iter().fold(task, PlanTask::after)
@@ -175,7 +176,7 @@ fn page(ui: &mut Ui, theme: &Theme) {
     let links = [GraphLink::new(0, 2), GraphLink::new(1, 2).input(1), GraphLink::new(2, 3)];
     let state = State {
         theme: theme.clone(),
-        places: vec![vec![0, 1, 2], vec![3, 4], vec![5, 6, 7]],
+        cards: vec![vec![0, 1, 2], vec![3, 4], vec![5, 6, 7]],
         graph: GraphLayout::new((0..).zip(places)).links(links),
         spans: [(0, 0, 4), (1, 4, 5), (2, 5, 3), (3, 9, 2)]
             .map(|(id, first, days)| PlanSpan::new(id, day(first), days))
@@ -235,7 +236,7 @@ mod film {
         (10.1, 990., 580., Takes),
         (11.1, 1096., 582., Goes),
         (11.4, 1096., 582., Lets),
-        (12.2, 560., 380., Takes),
+        (12.2, 560., 275., Takes),
         (13.4, 140., 260., Lets),
         (15., 660., 700., Goes),
     ];
