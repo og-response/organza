@@ -2215,6 +2215,7 @@ A terminal.
 - `.on_exit(f: impl FnMut(&mut Ui, Result<ExitStatus>)) -> Terminal` Calls `f` when the program has ended, or with an error when it could not start.
 - `.on_input(f: impl FnMut(&mut Ui, Vec<u8>)) -> Terminal` Calls `f` with what is typed into a terminal without a program, as the bytes that a program would get.
 - `.on_resize(f: impl FnMut(&mut Ui, (usize, usize))) -> Terminal` Calls `f` with the number of columns and rows when the terminal gets another size.
+- `.on_key(f: impl FnMut(&mut Ui, &Terminal, &Key) -> bool) -> Terminal` Calls `f` with each key before the program gets it.
 - `.el(&self) -> El` The terminal for the page.
 - `.feed(&self, ui: &mut Ui, bytes: impl AsRef<[u8]>)` Writes `bytes` on the terminal, as the output of a program.
 - `.send(&self, ui: &mut Ui, bytes: impl Into<Vec<u8>>)` Gives `bytes` to the program as if they were typed.
@@ -2225,6 +2226,9 @@ A terminal.
 - `.title(&self) -> String` What the program last named itself.
 - `.size(&self) -> (usize, usize)` The number of columns and rows.
 - `.is_running(&self) -> bool` Whether the program runs, or will once the terminal is on the page.
+- `.waits_for_command(&self) -> bool` Whether the shell waits for a command of which nothing is typed yet.
+- `.runs_program(&self) -> bool` Whether the shell runs a program, which would end with the terminal.
+- `.go_to_folder(&self, ui: &mut Ui, folder: &Path) -> bool` Has the shell go to `folder`, as if the user had typed that, and returns whether it was told to.
 - `.focus(&self, ui: &mut Ui)` Gives the terminal the keyboard.
 
 ### TerminalOptions

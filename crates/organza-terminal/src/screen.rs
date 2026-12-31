@@ -7,6 +7,8 @@ use organza::text::columns;
 
 use crate::line::{Cell, Ink, Line, Look, Marked};
 use crate::parser::{Act, Numbers, Parser};
+use crate::row::Cells;
+use crate::shells;
 
 /// The look of the caret, which a program can choose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,6 +230,8 @@ pub(crate) struct Screen {
     pub modes: Modes,
     pub caret: Caret,
     pub title: String,
+    /// Whether the shell has shown its prompt and nothing was sent off since, if it tells of that.
+    pub prompt: Option<bool>,
     pub news: News,
     /// What the terminal says back to the program.
     pub answers: Vec<u8>,
@@ -262,6 +266,7 @@ impl Screen {
             modes: Modes::default(),
             caret: Caret::default(),
             title: String::new(),
+            prompt: None,
             news: News::default(),
             answers: Vec::new(),
             colors: [[0; 3], [255; 3]],
@@ -299,6 +304,24 @@ impl Screen {
         (self.dropped + self.past.len() as u64 + page.at.row as u64, page.at.column)
     }
 
+    /// What stands before the caret in its row. At the start of a row it is the one above, if that is full to its end
+    /// but for a space.
+    pub fn before_caret(&self) -> String {
+        let (row, column) = self.caret_at();
+        let before = |row: u64, end: usize| {
+            let line = self.line(row);
+            let letters = Cells::of(&line).take_while(|cell| cell.column < end);
+            letters.map(|cell| cell.letters).collect::<String>()
+        };
+        if column > 0 {
+            return before(row, column);
+        }
+        let above = row.checked_sub(1).filter(|above| self.numbers().contains(above));
+        let above =
+            above.filter(|&above| Cells::of(&self.line(above)).map(|c| c.wide).sum::<usize>() + 1 >= self.columns);
+        above.map_or_else(String::new, |above| before(above, self.columns))
+    }
+
     /// Forgets the rows that scrolled away.
     pub fn forget(&mut self) {
         self.dropped += self.past.len() as u64;
@@ -317,7 +340,7 @@ impl Screen {
         let new = Screen::new(self.rows, self.columns, self.kept);
         let (past, dropped, epoch) = (std::mem::take(&mut self.past), self.dropped, self.epoch);
         let answers = std::mem::take(&mut self.answers);
-        *self = Screen { title, colors, past, dropped, epoch, answers, news: self.news, ..new };
+        *self = Screen { title, prompt: self.prompt, colors, past, dropped, epoch, answers, news: self.news, ..new };
     }
 
     fn page(&mut self) -> &mut Page {
@@ -1062,6 +1085,12 @@ impl Act for Screen {
                     self.news.title = true;
                 }
             }
+            // The marks of FinalTerm: a prompt, the letters after it, and the output of a command.
+            b"133" if !cfg!(windows) || rest.ends_with(shells::OWN_MARK) => match rest.first() {
+                Some(b'A' | b'B') => self.prompt = Some(true),
+                Some(b'C') => self.prompt = Some(false),
+                _ => {}
+            },
             // Programs ask for the colours to know whether the page is dark.
             b"10" | b"11" if rest == b"?" => {
                 let [r, g, b] = self.colors[usize::from(number == b"11")];

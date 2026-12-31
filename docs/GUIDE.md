@@ -2486,6 +2486,12 @@ Any `std::process::Command` runs in it, with its arguments, folder and variables
 the handle is gone and the terminal is not on the page. On Windows this needs version 1809 of Windows 10 or a newer one: an
 app with this crate does not start on an older one. The browser, iOS and Android run no programs, and the terminal says so.
 
+`go_to_folder` has the shell go to a folder, as a file manager wants it, and returns whether it was told to. It types nothing
+while a program runs, in the middle of a command, or after the user has begun to type one: `waits_for_command` says when it
+would. `runs_program` says whether a program would end with the terminal, so that the app can ask before it quits, and
+`on_key` hears of each key before the program does, for the key that closes the terminal. The shells that it knows are
+`bash`, `zsh`, `fish`, `ksh` and, from `shell()` on Windows, PowerShell, which says itself when it shows its prompt.
+
 A terminal without a program shows what the app gives it, such as the output of a build or of a computer far away:
 
 ```rust

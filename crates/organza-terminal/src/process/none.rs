@@ -17,6 +17,14 @@ impl Console {
         match *self {}
     }
 
+    pub fn is_in_front(&self) -> Option<bool> {
+        match *self {}
+    }
+
+    pub fn takes_letters(&self) -> bool {
+        match *self {}
+    }
+
     pub fn hang_up(&self) -> bool {
         match *self {}
     }

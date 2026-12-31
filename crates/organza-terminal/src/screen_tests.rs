@@ -309,3 +309,36 @@ fn whatever_comes_the_rows_stay_whole() {
         }
     }
 }
+
+#[test]
+fn a_shell_can_tell_of_its_prompt() {
+    let mut t = Model::new(3, 20, 10);
+    let own = |mark: &str| format!("\x1b]133;{mark};organza\x07");
+    assert_eq!(t.screen.prompt, None);
+    for (mark, prompt) in [("D", None), ("A", Some(true)), ("C", Some(false)), ("D", Some(false)), ("B", Some(true))] {
+        t.write(own(mark).as_bytes());
+        assert_eq!(t.screen.prompt, prompt, "{mark}");
+    }
+    t.write(b"\x1bc");
+    assert_eq!(t.screen.prompt, Some(true), "a cleared screen changes nothing of that");
+    t.write(b"\x1b]133;C\x07");
+    let hears = if cfg!(windows) { Some(true) } else { Some(false) };
+    assert_eq!(t.screen.prompt, hears, "on Windows it may come from another computer");
+}
+
+#[test]
+fn what_is_before_the_caret_can_fill_the_row_above() {
+    for (text, before) in [
+        ("$ ls\x1b[2D", "$ "),
+        ("abc\r\n", ""),
+        ("", ""),
+        ("12345\r\n", "12345"),
+        ("\u{4e00}$ ls", "s"),
+        ("abc$ \r\n", "abc$"),
+        ("\u{4e00}$ ", "\u{4e00}$"),
+    ] {
+        let mut t = Model::new(3, 5, 10);
+        t.write(text.as_bytes());
+        assert_eq!(t.screen.before_caret(), before, "{text:?}");
+    }
+}

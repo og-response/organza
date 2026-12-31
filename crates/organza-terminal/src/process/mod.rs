@@ -18,6 +18,9 @@ mod sys;
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long the output of a program that ended is waited for. One that it started may hold the terminal for longer.
 const REST: Duration = Duration::from_millis(300);
+/// Has PowerShell say when it waits for a command, which Windows does not tell. The prompt of the user stays.
+const MARKS: &str = "$OrganzaPrompt = $function:prompt; function prompt { \
+                     (-join (& $OrganzaPrompt)) + [char]27 + ']133;B;organza' + [char]7 }";
 /// The threads do little, and need no large stack.
 const STACK: usize = 256 * 1024;
 
@@ -92,6 +95,17 @@ impl Process {
         let _ = self.input.send(bytes);
     }
 
+    /// Whether the terminal belongs to the program itself, and not to one that it started. None where the system does
+    /// not tell.
+    pub fn is_in_front(&self) -> Option<bool> {
+        self.console.is_in_front()
+    }
+
+    /// Whether the letters go to a program one by one, as to a shell in which a command is typed.
+    pub fn takes_letters(&self) -> bool {
+        self.console.takes_letters()
+    }
+
     /// Tells the program that its terminal has another size, in columns and rows.
     pub fn resize(&self, size: (usize, usize)) {
         self.console.resize(size);
@@ -121,7 +135,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<()> {
 pub fn shell() -> Command {
     let mut command = if cfg!(windows) {
         let mut shell = Command::new("powershell.exe");
-        shell.arg("-NoLogo");
+        shell.args(["-NoLogo", "-NoExit", "-Command", MARKS]);
         shell
     } else {
         let other = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
