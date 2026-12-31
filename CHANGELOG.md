@@ -6,6 +6,8 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- `Ui::copy_picture` and `Ui::copied_picture`: pictures that are copied and pasted, also with other programs. `Clipboard` has
+  `read_picture` and `write_picture` for it, which do nothing unless a clipboard of your own has them.
 - Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
   `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, and `Theme::flow_menu` with
   `FlowItem` and `FlowLink`. The example `studio` shows them on a page.

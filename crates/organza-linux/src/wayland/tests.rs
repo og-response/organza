@@ -146,6 +146,23 @@ fn files_are_copied_and_pasted() {
 
 #[test]
 #[ignore = "needs Sway"]
+fn a_picture_is_copied_and_pasted() {
+    let mut user = User::new();
+    let (mut stage, window) = focused(&mut user);
+    user.press(&[], A, 0);
+    stage.run_until("a letter", |stage| stage.typed() == "a");
+    stage.ui().copy_picture(b"PNG one");
+    assert_eq!(pasted(&mut stage, "image/png"), "PNG one");
+    assert_eq!(stage.ui().copied_picture().as_deref(), Some(&b"PNG one"[..]));
+    let long = "BMP\0".repeat(50_000);
+    copy(&long, "image/bmp");
+    stage.run_until("the picture of another program", |_| window.state.borrow().data.own.is_none());
+    assert!(stage.ui().copied_picture().is_some_and(|picture| picture == long.as_bytes()));
+    assert_eq!(stage.ui().copied_text(), None);
+}
+
+#[test]
+#[ignore = "needs Sway"]
 fn an_input_method_composes_and_types() {
     let mut user = User::new();
     let mut method = user.method();

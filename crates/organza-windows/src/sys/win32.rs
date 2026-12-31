@@ -474,6 +474,7 @@ pub(crate) const IACE_DEFAULT: u32 = 0x0010;
 
 // Memory, the clipboard, and drag and drop.
 pub(crate) const GMEM_MOVEABLE: u32 = 0x0002;
+pub(crate) const CF_DIB: u16 = 8;
 pub(crate) const CF_UNICODETEXT: u16 = 13;
 pub(crate) const CF_HDROP: u16 = 15;
 pub(crate) const DVASPECT_CONTENT: u32 = 1;
@@ -631,6 +632,7 @@ unsafe extern "system" {
     pub(crate) safe fn EmptyClipboard() -> i32;
     pub(crate) safe fn GetClipboardData(format: u32) -> Handle;
     pub(crate) fn SetClipboardData(format: u32, memory: Handle) -> Handle;
+    pub(crate) fn RegisterClipboardFormatW(name: *const u16) -> u32;
     pub(crate) safe fn GetClipboardSequenceNumber() -> u32;
 
     pub(crate) fn SystemParametersInfoW(what: u32, number: u32, out: *mut c_void, how: u32) -> i32;

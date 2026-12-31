@@ -2,6 +2,7 @@
 //! logical pixels wide at the default size of 16, and a line is 25.9 high.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -272,6 +273,29 @@ fn the_default_clipboard_is_in_memory() {
     mv(&mut ui, Motion::End, false);
     ui.edit(EditCommand::Paste);
     assert_eq!(text_of(&ui, id), "abab");
+}
+
+#[test]
+fn the_clipboard_in_memory_holds_one_thing_at_a_time() {
+    let mut ui = input(text_input("")).0;
+    let file = PathBuf::from("/tmp/a");
+    let held = |ui: &mut Ui| (ui.copied_text(), ui.copied_files(), ui.copied_picture());
+    ui.copy_picture(b"png");
+    assert_eq!(held(&mut ui), (None, Vec::new(), Some(b"png".to_vec())));
+    ui.copy_files(std::slice::from_ref(&file));
+    assert_eq!(held(&mut ui), (None, vec![file], None));
+    ui.copy_picture(b"png");
+    ui.copy_text("text");
+    assert_eq!(held(&mut ui), (Some("text".into()), Vec::new(), None));
+}
+
+#[test]
+fn a_clipboard_for_text_alone_takes_no_picture() {
+    let store = Rc::new(RefCell::new(Some("kept".to_string())));
+    let mut ui = input(text_input("")).0;
+    ui.set_clipboard(Box::new(Shared(store)));
+    ui.copy_picture(b"png");
+    assert_eq!((ui.copied_picture(), ui.copied_text().as_deref()), (None, Some("kept")));
 }
 
 #[test]

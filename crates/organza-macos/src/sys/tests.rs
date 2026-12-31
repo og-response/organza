@@ -465,6 +465,8 @@ fn every_constant_string_is_the_one_its_name_says() {
     let expected = [
         ("pasteboard_text", "public.utf8-plain-text"),
         ("pasteboard_file_url", "public.file-url"),
+        ("pasteboard_png", "public.png"),
+        ("pasteboard_tiff", "public.tiff"),
         ("display_options_changed", "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
         ("application_will_terminate", "NSApplicationWillTerminateNotification"),
         ("roman_input_sources", "NSAllRomanInputSourcesLocaleIdentifier"),

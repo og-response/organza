@@ -14,7 +14,7 @@ use organza_shell::Modifiers;
 
 use super::protocol::{self as p, Kind};
 use super::{Arg, Connection, Globals, Id, Proxy, Said, State};
-use crate::copied::{self, Copied, FILES, TEXTS};
+use crate::copied::{self, Copied, FILES, PICTURES, TEXTS};
 use crate::sys::poll::{self, Wait};
 use crate::uris;
 use crate::window::Event;
@@ -358,13 +358,16 @@ pub(super) struct Pasteboard {
 
 impl Pasteboard {
     /// What another program has in the first of the forms `names` that it offers.
-    fn ask(&self, names: &[&str]) -> Option<String> {
+    fn ask(&self, names: &[&str]) -> Option<Vec<u8>> {
         let state = self.state.borrow();
         let offer = state.data.selection.as_ref()?;
         let pipe = offer.receive(offer.form(names)?).ok()?;
         self.connection.flush();
-        let bytes = read_all(pipe);
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        Some(read_all(pipe))
+    }
+
+    fn ask_text(&self, names: &[&str]) -> Option<String> {
+        Some(String::from_utf8_lossy(&self.ask(names)?).into_owned())
     }
 
     fn put(&self, copied: Copied) {
@@ -377,7 +380,7 @@ impl Pasteboard {
 
 impl Clipboard for Pasteboard {
     fn read(&mut self) -> Option<String> {
-        copied::ours().map_or_else(|| self.ask(&TEXTS), |copied| copied.text())
+        copied::ours().map_or_else(|| self.ask_text(&TEXTS), |copied| copied.text())
     }
 
     fn write(&mut self, text: &str) {
@@ -385,11 +388,19 @@ impl Clipboard for Pasteboard {
     }
 
     fn read_files(&mut self) -> Vec<PathBuf> {
-        let theirs = || self.ask(&FILES).map_or(Vec::new(), |list| uris::files(&list));
+        let theirs = || self.ask_text(&FILES).map_or(Vec::new(), |list| uris::files(&list));
         copied::ours().map_or_else(theirs, |copied| copied.files())
     }
 
     fn write_files(&mut self, files: &[PathBuf]) {
         self.put(Copied::Files(files.into()));
+    }
+
+    fn read_picture(&mut self) -> Option<Vec<u8>> {
+        copied::ours().map_or_else(|| self.ask(&PICTURES), |copied| copied.picture())
+    }
+
+    fn write_picture(&mut self, png: &[u8]) {
+        self.put(Copied::Picture(png.into()));
     }
 }

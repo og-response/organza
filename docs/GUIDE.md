@@ -3804,7 +3804,8 @@ fn remove_for_good(folder: &std::path::Path) -> bool {
 They all wait for the disk, so they belong on a thread too. `Ui::choose_files` with
 `FileDialog::folder()` asks the user where to put something. `Ui::copy_files` puts files on
 the clipboard and `Ui::copied_files` gives those that are there, also with the Finder, the
-Explorer and the file managers of Linux.
+Explorer and the file managers of Linux. `Ui::copy_picture` does the same with the bytes of a PNG
+file, and `Ui::copied_picture` gives a picture that is there, such as one of the screen.
 
 ## Timers and frames
 
