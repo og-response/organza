@@ -891,8 +891,7 @@ fn the_menu_of_the_window_opens_by_its_keys_and_by_a_press_on_the_bar() {
     on_hidden_desktop(|| {
         for decorations in [true, false] {
             let stage = Stage::new(WindowOptions { activate: true, decorations, ..options() });
-            let alt = 1 << 29;
-            assert!(opens_a_menu(&stage, || stage.post(WM_SYSCHAR, usize::from(VK_SPACE), alt)));
+            assert!(opens_a_menu(&stage, || stage.press_as(WM_SYSKEYDOWN, VK_SPACE, 0x39, &[VK_MENU])));
             let press = |place| {
                 stage.move_to(place, 0);
                 stage.send(WM_RBUTTONDOWN, 0, stage.at(place));

@@ -207,6 +207,11 @@ impl Window {
                 self.modifiers.set(Modifiers::default());
                 self.tell(Event::Focus(false));
             }
+            // Reading the key would take away the character that opens the menu of the window.
+            WM_SYSKEYDOWN if w == usize::from(VK_SPACE) => {
+                self.ask_modifiers();
+                return None;
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 self.ask_modifiers();
                 if let Some(press) = self.keyboard.read(window, message, w, l) {
