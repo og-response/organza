@@ -1,0 +1,19 @@
+{
+  "package": "organza-desktop",
+  "example": "assistant",
+  "steps": [
+    { "wait": 1.5 },
+    { "picture": "start" },
+    { "click": [583, 632], "wait": 0.8 },
+    { "picture": "attached", "differs": "start" },
+    { "click": [276, 340], "wait": 1.4 },
+    { "picture": "listens", "differs": "attached" },
+    { "wait": 3 },
+    { "click": [1199, 632], "wait": 2.6 },
+    { "picture": "thinks", "differs": "listens" },
+    { "wait": 4.5 },
+    { "picture": "speaks", "differs": "thinks" },
+    { "wait": 7 },
+    { "picture": "done", "differs": "speaks" }
+  ]
+}

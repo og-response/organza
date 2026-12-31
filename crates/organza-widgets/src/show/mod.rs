@@ -14,7 +14,9 @@ mod tests;
 mod wheel;
 mod work;
 
+pub(crate) use busy::Lamps;
 pub use work::Work;
+pub(crate) use work::first_part;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +32,7 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// What a widget does in a frame, given the seconds since the last one, or `None` with reduced motion. It returns whether
 /// it goes on.
-type Step = Rc<dyn Fn(&mut Ui, NodeId, Option<f32>) -> bool>;
+pub(crate) type Step = Rc<dyn Fn(&mut Ui, NodeId, Option<f32>) -> bool>;
 
 /// Whether `at` is the node `id`, or one in it.
 fn holds(ui: &Ui, id: NodeId, mut at: Option<NodeId>) -> bool {
@@ -43,7 +45,7 @@ fn holds(ui: &Ui, id: NodeId, mut at: Option<NodeId>) -> bool {
 /// Calls `step` in each frame until it says that it is done, for what may move without an end. While `id` is out of view
 /// no frame is asked for: it looks once a second whether it is seen again. With reduced motion `step` is called once, with
 /// `None`, and again only when motion is back. `id` is a node of the widget alone, as this takes its timer.
-fn roll(ui: &mut Ui, id: NodeId, moves: &Moves, step: Step) {
+pub(crate) fn roll(ui: &mut Ui, id: NodeId, moves: &Moves, step: Step) {
     if ui.reduced_motion() && !step(ui, id, None) {
         moves.0.set(false);
         ui.stop_timer(id);

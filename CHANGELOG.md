@@ -331,3 +331,6 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Ten widgets that move for a reason: `Theme::launch_bar`, `Theme::opening_card`, `Theme::island`, `Theme::before_after`,
   `Theme::wheel_picker`, `Theme::work_button` with `Work`, `Theme::hold_button`, `Theme::busy_card`, `Theme::endless_row` and
   `Theme::confetti`. The example `motion` shows them on a page. New for that: `Ui::disabled` tells whether a node is turned off.
+- Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
+  `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
+  `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.
