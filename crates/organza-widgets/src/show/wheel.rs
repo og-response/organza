@@ -212,9 +212,6 @@ impl Picker {
         if key.modifiers() != Default::default() {
             return false;
         }
-        if let Some(id) = self.drum.drum.get() {
-            ui.stop_timer(id);
-        }
         self.choose(ui, to as f32);
         true
     }
@@ -242,6 +239,10 @@ impl Show<usize> for Picker {
         let chosen = chosen.min(self.drum.last());
         if let (Some(root), Some(option)) = (self.root.get(), self.options.get().get(chosen)) {
             ui.set_access(root, |a| a.value = AccessValue::Text(option.clone()));
+        }
+        // Where a wheel has left the drum counts no more.
+        if let Some(id) = self.drum.drum.get() {
+            ui.stop_timer(id);
         }
         let mut at = self.drum.at.get();
         at.aim = chosen as f32;

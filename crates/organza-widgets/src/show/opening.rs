@@ -339,14 +339,13 @@ impl Theme {
         let opening = Local::of(&opening);
         let started = opening.clone();
         let inner = div().slot(&slots.1).size_full().flex_col().child(fill_card(face));
-        // One that is open from the start opens in its first frame, as there is no window before.
-        let inner = inner.when(held.get(), |inner| {
-            inner.animate_own(Duration::ZERO, move |ui, _, _| {
-                let opening = started.get();
-                if opening.open.get() {
-                    opening.show(ui, true);
-                }
-            })
+        // One that is open from the start opens in its first frame, as there is no window before. A closed one has the
+        // animation too: a view takes the node away whose own animation comes or goes.
+        let inner = inner.animate_own(Duration::ZERO, move |ui, _, _| {
+            let opening = started.get();
+            if opening.open.get() && opening.sheet.borrow().is_none() {
+                opening.show(ui, true);
+            }
         });
         div()
             .local(&opening)

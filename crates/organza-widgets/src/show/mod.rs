@@ -32,6 +32,15 @@ const LOOK: Duration = Duration::from_secs(1);
 /// it goes on.
 type Step = Rc<dyn Fn(&mut Ui, NodeId, Option<f32>) -> bool>;
 
+/// Whether the focus is on the node, or on one in it.
+fn has_focus(ui: &Ui, id: NodeId) -> bool {
+    let mut at = ui.focused();
+    while at.is_some_and(|at| at != id) {
+        at = at.and_then(|at| ui.parent(at));
+    }
+    at.is_some()
+}
+
 /// Calls `step` in each frame until it says that it is done, for what may move without an end. While `id` is out of view
 /// no frame is asked for: it looks once a second whether it is seen again. With reduced motion `step` is called once, with
 /// `None`, and again only when motion is back. `id` is a node of the widget alone, as this takes its timer.

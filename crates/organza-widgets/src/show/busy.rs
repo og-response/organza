@@ -114,11 +114,10 @@ impl Theme {
     /// ```
     pub fn busy_card(&self, content: impl Into<El>, busy: impl Into<Value<bool>>) -> El {
         let busy = busy.into();
-        let on = busy.get();
         let light = Rc::new(Light {
             busy: busy.clone(),
             at: Cell::new(0.),
-            power: Cell::new(Spring::at(if on { 1. } else { 0. })),
+            power: Cell::new(Spring::at(if busy.get() { 1. } else { 0. })),
             still: Cell::new(false),
             drawn: Default::default(),
             moves: Moves::default(),
@@ -155,9 +154,13 @@ impl Theme {
             .access_hidden()
         };
         let started = card.clone();
-        let border = shine(-1., 1.)
-            .slot(&drawn[0])
-            .when(on, |border| border.animate_own(Duration::ZERO, move |ui, _, _| started.get().0.play(ui)));
+        // One that is not busy has it too: a view takes the node away whose own animation comes or goes.
+        let border = shine(-1., 1.).slot(&drawn[0]).animate_own(Duration::ZERO, move |ui, _, _| {
+            let light = &started.get().0;
+            if light.busy.get() {
+                light.play(ui);
+            }
+        });
         let surface = div()
             .relative()
             .flex_1()

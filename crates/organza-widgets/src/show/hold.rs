@@ -13,6 +13,7 @@ use organza::{
 use crate::Theme;
 use crate::button::{PADDING, ink_on};
 use crate::callback::Callback;
+use crate::effects::is_shown;
 use crate::theme::DISABLED;
 
 /// How long the button is held, and how long a full one takes to get empty again.
@@ -20,6 +21,9 @@ const HOLD: Duration = Duration::from_millis(900);
 const BACK: Duration = Duration::from_millis(260);
 /// How long a button that a key has filled waits for the press that confirms.
 const WAIT: Duration = Duration::from_secs(3);
+/// How long no key has to come after a key has confirmed until the next one counts. A key that is held down comes again and
+/// again, for the second time after up to a second, and nothing tells when it is let go.
+const LET_GO: Duration = Duration::from_millis(1200);
 /// How many times the fill is drawn with reduced motion until it is full.
 const STEPS: u32 = 4;
 /// Less than this of the fill is nothing.
@@ -35,6 +39,8 @@ enum State {
     Pressed,
     /// Is full, and the next press of a key confirms.
     Waits,
+    /// Was confirmed by a key that may still be down.
+    Confirmed,
 }
 
 struct Hold {
@@ -88,6 +94,9 @@ impl Hold {
         let (hold, from) = (self.clone(), self.share.get());
         let time = Timing::ease(HOLD.mul_f32((1. - from).max(0.01)), Curve::Linear);
         ui.animate(fill, time, move |ui, _, done| {
+            if hold.is_off(ui) {
+                return;
+            }
             if ui.reduced_motion() {
                 // It was turned on just now, and ends what moves at once. The button is held as long as before.
                 return hold.step(ui);
@@ -103,15 +112,28 @@ impl Hold {
     fn step(self: &Rc<Self>, ui: &mut Ui) {
         let (Some(fill), hold) = (self.fill.get(), self.clone()) else { return };
         ui.after(fill, HOLD / STEPS, move |ui, _| {
+            if hold.is_off(ui) {
+                return;
+            }
             let share = (hold.share.get() + 1. / STEPS as f32).min(1.);
             hold.put(ui, share);
             if share == 1. { hold.full(ui) } else { hold.step(ui) }
         });
     }
 
+    /// Whether the app has disabled or hidden the button since it was pressed. It is then empty again, and no click comes.
+    fn is_off(self: &Rc<Self>, ui: &mut Ui) -> bool {
+        let off = self.root.get().is_none_or(|root| ui.disabled(root) || !is_shown(ui, root));
+        if off {
+            self.clicks.set(false);
+            self.stop(ui);
+        }
+        off
+    }
+
     fn full(self: &Rc<Self>, ui: &mut Ui) {
         if self.state.get() == State::Held {
-            return self.confirm(ui);
+            return self.confirm(ui, false);
         }
         self.turn(ui, State::Waits);
         if let Some(fill) = self.fill.get() {
@@ -120,16 +142,26 @@ impl Hold {
         }
     }
 
-    fn confirm(self: &Rc<Self>, ui: &mut Ui) {
+    fn confirm(self: &Rc<Self>, ui: &mut Ui, by_key: bool) {
         self.stop(ui);
+        if by_key {
+            self.let_go(ui);
+        }
         if let Some(root) = self.root.get() {
             self.on_confirm.call(ui, root);
         }
     }
 
+    /// Takes no key until none has come for a while.
+    fn let_go(self: &Rc<Self>, ui: &mut Ui) {
+        let (Some(fill), hold) = (self.fill.get(), self.clone()) else { return };
+        self.state.set(State::Confirmed);
+        ui.after(fill, LET_GO, move |_, _| hold.state.set(State::Rests));
+    }
+
     /// Empties the button.
     fn stop(self: &Rc<Self>, ui: &mut Ui) {
-        if self.state.get() == State::Rests {
+        if matches!(self.state.get(), State::Rests | State::Confirmed) {
             return;
         }
         self.turn(ui, State::Rests);
@@ -140,10 +172,11 @@ impl Hold {
     }
 
     /// A press by a key or a screen reader.
-    fn press(self: &Rc<Self>, ui: &mut Ui) {
+    fn press(self: &Rc<Self>, ui: &mut Ui, by_key: bool) {
         match self.state.get() {
-            State::Rests => self.begin(ui, State::Pressed),
-            State::Waits => self.confirm(ui),
+            State::Confirmed if by_key => self.let_go(ui),
+            State::Rests | State::Confirmed => self.begin(ui, State::Pressed),
+            State::Waits => self.confirm(ui, by_key),
             State::Held | State::Pressed => {}
         }
     }
@@ -252,8 +285,8 @@ impl Theme {
             .on_key(move |ui, _, key| {
                 let hold = keys.get();
                 match key.name.as_str() {
-                    "enter" | "space" if key.modifiers() == Default::default() => hold.press(ui),
-                    "escape" if hold.state.get() != State::Rests => hold.stop(ui),
+                    "enter" | "space" if key.modifiers() == Default::default() => hold.press(ui, true),
+                    "escape" if !matches!(hold.state.get(), State::Rests | State::Confirmed) => hold.stop(ui),
                     _ => return false,
                 }
                 true
@@ -261,7 +294,7 @@ impl Theme {
             .on_click(move |ui, _| {
                 let hold = click.get();
                 if !hold.clicks.take() {
-                    hold.press(ui);
+                    hold.press(ui, false);
                 }
             })
     }

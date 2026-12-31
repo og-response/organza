@@ -4,17 +4,21 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use organza::style::{Contain, LengthPercentageAuto, Rect};
 use organza::{El, Lasting, Local, Slot, Ui, div, point};
 
-use super::roll;
+use super::{has_focus, roll};
 use crate::Theme;
 use crate::effects::follow::{Moves, Spring};
+use crate::glance::on_width;
 use crate::value::Given;
 
 /// The space between two items.
 const GAP: f32 = 32.;
 /// An item fades as less than this much of it is in view, or as less than all of a narrow one.
 const FADE: f32 = 96.;
+/// How far the row is seen around its items, so that the focus ring of one is not cut.
+const RING: f32 = 6.;
 
 /// Who has the row stand still: the pointer on it, or the keyboard's focus in it.
 const POINTER: usize = 0;
@@ -60,9 +64,10 @@ impl Row {
     /// The items as they are laid out, with the width of the view. `None` before the first layout.
     fn laid_out(&self, ui: &Ui) -> Option<(Vec<Item>, f32)> {
         let view = ui.bounds(self.view.get()?)?;
-        let item = |slot: &Slot| ui.bounds(slot.get()?).map(|b| Item { x: b.x - view.x, w: b.w });
+        let (left, width) = (view.x + RING, view.w - 2. * RING);
+        let item = |slot: &Slot| ui.bounds(slot.get()?).map(|b| Item { x: b.x - left, w: b.w });
         let items: Option<Vec<Item>> = self.items.get().iter().map(item).collect();
-        items.filter(|_| view.w > 0.).map(|items| (items, view.w))
+        items.filter(|_| width > 0.).map(|items| (items, width))
     }
 
     /// Whether it does not go at all and nobody has moved it. Then its items are as they are laid out, side by side.
@@ -123,16 +128,19 @@ impl Row {
         self.play(ui);
     }
 
-    /// Brings the item `index` into view, when a part of it is out of it.
+    /// Brings the item `index` into view, when a part of it is out of it, and has the row stand there at once: one that
+    /// slowed down would take it out again.
     fn reveal(&self, ui: &mut Ui, index: usize) {
+        self.goes.set(Spring::at(0.));
         let Some((items, view)) = self.laid_out(ui) else { return };
         let Item { x, w } = items[index];
         if self.stands(ui) && x + w <= view {
             return;
         }
         let at = places(&items, view, self.gone.get()).0[index];
-        // One that is wider than the view begins at its edge.
-        let by = if at < 0. || w > view { at } else { (at + w - view).max(0.) };
+        // Its ring is in view too. One that is wider than the view begins at its edge.
+        let room = ((view - w) / 2.).clamp(0., RING);
+        let by = if at < room || w > view { at - room } else { (at + w + room - view).max(0.) };
         self.gone.set(self.gone.get() + by);
         self.put(ui);
     }
@@ -153,6 +161,10 @@ impl Lasting for Row {
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         self.items.take(&next.items);
         self.speed.set(next.speed.get());
+        // An item that was taken away with the focus does not say that it has left.
+        if self.held[FOCUS].get() && !self.view.get().is_some_and(|view| has_focus(ui, view)) {
+            self.hold(ui, FOCUS, false);
+        }
         self.play(ui);
     }
 }
@@ -160,11 +172,11 @@ impl Lasting for Row {
 impl Theme {
     /// Items in a row that goes by without an end: the names of customers, the news of the day, or pictures. `speed` is how
     /// far it goes to the left in a second, in logical pixels, and below 0 it goes to the right. 40 is good to read. It
-    /// slows down and stands while the pointer is on it or the keyboard's focus in it, and an item that gets the focus comes
-    /// into view. A wheel that goes sideways moves it by hand. No item is there twice, so a screen reader says each of them
-    /// once, and buttons in it work. An item fades as it leaves at the edge.
-    /// The row is as wide as its place. While it goes it asks for frames, so have one on a page at
-    /// most. Out of view and with reduced motion it stands still, and with speed 0.
+    /// slows down and stands while the pointer is on it, and stands at once while the keyboard's focus is in it. An item
+    /// that gets the focus comes into view. A wheel that goes sideways moves it by hand. No item is there twice, so a screen
+    /// reader says each of them once, and buttons in it work. An item fades as it leaves at the edge. The row is as wide as
+    /// its place. While it goes it asks for frames, so have one on a page at most. Out of view and with reduced motion it
+    /// stands still, and with speed 0.
     ///
     /// ```
     /// use organza::text;
@@ -201,16 +213,25 @@ impl Theme {
             })
         });
         let (started, over, wheel) = (row.clone(), row.clone(), row.clone());
+        // At rest nothing else tells the items where they are when the view or one of them gets another width.
+        let sized = || {
+            let row = row.clone();
+            on_width(move |ui, _| row.get().put(ui))
+        };
         let items: Vec<El> = items.collect();
+        let items = div().relative().flex_row().flex_shrink_0().items_center().gap(GAP).children(items).child(sized());
         // A box that cuts may get as low as nothing in a full column, so it is in one that keeps its height.
         let cut = div()
             .slot(&view)
             .flex_row()
             .flex_shrink_0()
-            .items_center()
-            .gap(GAP)
+            .p(RING)
+            .style(|s| {
+                let out = LengthPercentageAuto::Length(-RING);
+                s.margin = Rect { left: out, right: out, top: out, bottom: out };
+            })
             .overflow_hidden()
-            .children(items)
+            .child(items)
             .animate_own(Duration::ZERO, move |ui, _, _| {
                 // The first frame shows the items where they are in the next one.
                 ui.layout();
@@ -221,7 +242,10 @@ impl Theme {
             .local(&row)
             .flex_col()
             .min_w_0()
+            // What is seen around the items is nothing to scroll to.
+            .style(|s| s.contain = Contain::PAINT)
             .child(cut)
+            .child(sized())
             .on_hover(move |ui, _, inside| {
                 let held = inside && !ui.pointer_is_finger();
                 over.get().hold(ui, POINTER, held);

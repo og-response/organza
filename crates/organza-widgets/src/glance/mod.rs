@@ -48,7 +48,7 @@ fn marker(c: &mut Canvas, p: Point, radius: f32, color: Color, behind: Color) {
 }
 
 /// An element without a look that calls `f` when the width of what it lies in changes, and once at first.
-fn on_width(f: impl Fn(&mut Ui, f32) + 'static) -> El {
+pub(crate) fn on_width(f: impl Fn(&mut Ui, f32) + 'static) -> El {
     // Only what scrolls is told of its size, and nothing in it is larger than it is.
     let sized = move |ui: &mut Ui, id: NodeId, _| {
         if let Some(size) = ui.layout_size(id) {

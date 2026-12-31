@@ -475,7 +475,7 @@ fn every_widget_costs_what_the_table_says() {
         ("opening card", budget(3, 1, 373, 150, 57)),
         ("wheel picker", budget(9, 11, 0, 127, 44)),
         ("work button", budget(11, 18, 0, 173, 35)),
-        ("endless row", budget(8, 0, 0, 0, 0)),
+        ("endless row", budget(11, 0, 0, 0, 0)),
         ("busy card", budget(6, 2, 0, 0, 0)),
         ("confetti", budget(3, 0, 0, 0, 0)),
         ("command palette", budget(17, 20, 28, 20, 1)),

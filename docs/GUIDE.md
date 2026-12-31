@@ -1118,7 +1118,8 @@ fn show_can_save(ui: &mut Ui, save: NodeId, can: bool) {
 
 `disabled_opacity` counts for the node that is itself turned off, so that nothing is dimmed twice: a box
 that you turn off with all it holds needs one of its own. Changing it lays nothing out. A tooltip that
-says why goes on a node around the control.
+says why goes on a node around the control. `Ui::disabled` tells whether a node is off, by itself or by one
+around it: ask it before you do something a while after the press that began it.
 
 ### Buttons, double presses and context menus
 

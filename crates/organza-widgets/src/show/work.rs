@@ -321,8 +321,12 @@ impl Theme {
         let painted = button.clone();
         let fill = canvas(move |c: &mut Canvas| painted.get().drawn.paint(c)).slot(&drawn.fill).absolute();
         let (started, over, press) = (button.clone(), button.clone(), button.clone());
-        let fill = fill.left(0.).top(0.).size_full().when(work == Work::Busy, |fill| {
-            fill.animate_own(Duration::ZERO, move |ui, _, _| started.get().drawn.play(ui))
+        // One that is not busy has it too: a view takes the node away whose own animation comes or goes.
+        let fill = fill.left(0.).top(0.).size_full().animate_own(Duration::ZERO, move |ui, _, _| {
+            let drawn = &started.get().drawn;
+            if drawn.work.get() == Work::Busy {
+                drawn.play(ui);
+            }
         });
         let height = self.button_height();
         div()

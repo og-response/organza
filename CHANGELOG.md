@@ -323,4 +323,4 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::raised_button` and `Theme::loading_screen`.
 - Ten widgets that move for a reason: `Theme::launch_bar`, `Theme::opening_card`, `Theme::island`, `Theme::before_after`,
   `Theme::wheel_picker`, `Theme::work_button` with `Work`, `Theme::hold_button`, `Theme::busy_card`, `Theme::endless_row` and
-  `Theme::confetti`. The example `motion` shows them on a page.
+  `Theme::confetti`. The example `motion` shows them on a page. New for that: `Ui::disabled` tells whether a node is turned off.

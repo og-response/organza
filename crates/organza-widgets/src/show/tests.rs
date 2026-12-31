@@ -4,6 +4,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use organza::scene::KIND_QUAD;
+use organza::style::{Dimension, Display, Overflow};
 use organza::{
     AccessNode, AccessValue, El, Event, Key, NodeId, Point, Rect, Role, Slot, Ui, View, div, point, rgb, text,
 };
@@ -50,6 +52,14 @@ impl Film {
 
     fn rests(&self) -> bool {
         !self.ui.wants_frame() && self.ui.next_wake().is_none()
+    }
+
+    /// All that is seen, in no order.
+    fn seen(&self) -> Vec<String> {
+        let mut seen: Vec<_> =
+            self.drawn(|i| (i.color, i.border_color) != (0, 0)).iter().map(|i| format!("{i:?}")).collect();
+        seen.sort();
+        seen
     }
 
     /// Whether anything of this colour is drawn.
@@ -166,10 +176,10 @@ fn an_item_that_gets_the_focus_comes_into_view() {
 fn a_row_nobody_sees_asks_for_no_frame() {
     let shown = Slot::default();
     let mut film = Film::of(div().child(news(60.).slot(&shown)));
-    film.ui.set_style(shown.get().unwrap(), |s| s.display = organza::style::Display::None);
+    film.ui.set_style(shown.get().unwrap(), |s| s.display = Display::None);
     film.go(0.1);
     assert!(!film.ui.wants_frame());
-    film.ui.set_style(shown.get().unwrap(), |s| s.display = organza::style::Display::Flex);
+    film.ui.set_style(shown.get().unwrap(), |s| s.display = Display::Flex);
     film.go(1.2);
     assert!(film.ui.wants_frame(), "it goes on when it is seen again");
 }
@@ -188,6 +198,111 @@ fn a_row_at_rest_is_moved_by_hand() {
         film.go(0.5);
         assert!(near(left(&film, "Two"), 132.) && film.rests(), "{}", left(&film, "Two"));
     }
+}
+
+#[test]
+fn a_row_at_rest_that_gets_another_width_has_its_items_in_it() {
+    for (speed, reduced) in [(60., true), (0., false)] {
+        let place = Slot::default();
+        let row = theme().endless_row(NEWS.map(|name| theme().button(name).w(150.)), speed);
+        let mut film = Film::with_motion(div().slot(&place).w(200.).flex_col().child(row), reduced);
+        film.ui.dispatch(Event::Scroll { pos: point(100., 10.), delta: point(120., 0.) });
+        film.go(0.5);
+        for wide in [390., 260., 330.] {
+            film.ui.set_style(place.get().unwrap(), |s| s.size.width = Dimension::Length(wide));
+            film.go(0.);
+            for name in NEWS {
+                let at = film.at(name);
+                let seen = (at.x + at.w).min(wide) - at.x.max(0.);
+                let id = film.named(name).unwrap().id;
+                let shows = film.ui.paint(film.ui.parent(id).unwrap()).unwrap().opacity;
+                assert!(near(shows * 96., seen.clamp(0., 96.)), "{name} at {at:?} in {wide} shows by {shows}");
+            }
+            assert!(film.rests());
+        }
+    }
+}
+
+#[test]
+fn a_row_at_rest_whose_items_get_another_width_is_put_anew() {
+    for (speed, reduced) in [(60., true), (0., false)] {
+        let view = View::new("", move |more: &&str, _: &View<&str>| {
+            let items = NEWS.map(|name| theme().button(&format!("{name}{more}")).access_label(name));
+            div().w(200.).flex_col().child(theme().endless_row(items, speed))
+        });
+        let mut film = Film::with_motion(view.el(), reduced);
+        let push = |film: &mut Film, by| {
+            film.ui.dispatch(Event::Scroll { pos: point(100., 10.), delta: point(by, 0.) });
+            film.go(0.1);
+        };
+        push(&mut film, 70.);
+        for more in [" and more words", ""] {
+            view.update(&mut film.ui, |words| *words = more);
+            film.go(0.);
+            let places = NEWS.map(|name| left(&film, name));
+            push(&mut film, 0.01);
+            for (name, place) in NEWS.into_iter().zip(places) {
+                assert!(near(left(&film, name), place), "{name} was at {place} and is at {}", left(&film, name));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_item_with_the_focus_has_its_whole_ring_in_view() {
+    for (speed, reduced) in [(60., false), (60., true), (0., false)] {
+        let row = theme().endless_row(NEWS.map(|name| theme().button(name).w(150.)), speed);
+        let below = theme().button("Below");
+        let page = div().size_full().p(10.).flex_col().child(div().w(300.).flex_col().child(row)).child(below);
+        let mut film = Film::with_motion(page, reduced);
+        let (one, below) = (film.at("One"), film.at("Below"));
+        assert!(one.y == 10. && near(below.y, 10. + one.h), "the room for the ring takes none of the page: {below:?}");
+        film.go(1.);
+        for name in NEWS {
+            film.ui.focus_next();
+            film.go(1.5);
+            // Each item is a layer of its own, which the box around all of them cuts.
+            let item = film.at(name);
+            let mut cut = film.named(name).unwrap().id;
+            while film.ui.style(cut).unwrap().overflow.x != Overflow::Hidden {
+                cut = film.ui.parent(cut).unwrap();
+            }
+            let cut = film.ui.bounds(cut).unwrap();
+            assert!(film.shows(theme().focus), "{name}");
+            let sides = cut.x <= item.x - 4. && item.x + item.w + 4. <= cut.x + cut.w;
+            let ends = cut.y <= item.y - 4. && item.y + item.h + 4. <= cut.y + cut.h;
+            assert!(sides && ends, "{name} at {item:?} in {cut:?}");
+            assert!(item.x >= 9.5 && item.x + item.w <= 310.5, "{name} at {item:?}");
+        }
+    }
+}
+
+#[test]
+fn the_room_for_the_ring_of_an_item_is_nothing_to_scroll_to() {
+    let page = Slot::default();
+    let row = theme().endless_row(NEWS.map(|name| theme().button(name)), 0.);
+    let film = Film::of(div().slot(&page).h(56.).overflow_y_scroll().flex_col().child(div().h(20.)).child(row));
+    assert_eq!(film.ui.max_scroll(page.get().unwrap()), Some(0.));
+}
+
+#[test]
+fn a_row_goes_on_when_the_item_with_the_focus_is_taken_away() {
+    let view = View::new(4, |count: &usize, _: &View<usize>| {
+        let items = NEWS[..*count].iter().map(|name| theme().button(name));
+        div().w(400.).flex_col().child(theme().endless_row(items, 60.))
+    });
+    let mut film = Film::of(view.el());
+    (0..4).for_each(|_| film.ui.focus_next());
+    film.go(1.5);
+    assert!(!film.ui.wants_frame(), "it stands for the focus");
+    view.update(&mut film.ui, |count| *count = 4);
+    film.go(1.);
+    assert!(film.named("Four").unwrap().focused && !film.ui.wants_frame(), "and when it is drawn again");
+    view.update(&mut film.ui, |count| *count = 3);
+    film.go(1.);
+    let before = left(&film, "One");
+    film.go(0.2);
+    assert!(film.ui.wants_frame() && left(&film, "One") != before);
 }
 
 // The busy card.
@@ -219,6 +334,49 @@ fn a_busy_card_shines_all_round_with_reduced_motion() {
     film.ui.set_reduced_motion(true);
     film.go(0.2);
     assert!(film.rests());
+}
+
+/// A card and a button in a view that has the state in itself, or in values that the app holds.
+fn working(state: &(Work, u32), held: &Option<(Value<bool>, Value<Work>)>) -> El {
+    let (t, never) = (theme(), |_: &mut Ui, _: NodeId| {});
+    let (card, button) = match held {
+        Some((busy, work)) => (t.busy_card(text("One"), busy), t.work_button(WORDS, work, never)),
+        None => (t.busy_card(text("One"), state.0 == Work::Busy), t.work_button(WORDS, state.0, never)),
+    };
+    let rows = div().size_full().flex_col().items_start().child(card.w(200.)).child(button);
+    rows.child(text(state.1.to_string()))
+}
+
+/// What is drawn tells more than what a screen reader hears: a widget may go on with a node that is gone.
+#[test]
+fn a_view_that_draws_work_again_shows_what_one_made_anew_does() {
+    for (by_value, reduced) in [(false, false), (false, true), (true, false), (true, true)] {
+        let held = by_value.then(|| (Value::new(false), Value::new(Work::Idle)));
+        let kept = held.clone();
+        let view = View::new((Work::Idle, 0), move |state: &(Work, u32), _: &View<_>| working(state, &kept));
+        let mut film = Film::with_motion(view.el(), reduced);
+        let steps = [Work::Busy, Work::Done, Work::Busy, Work::Failed, Work::Idle, Work::Busy, Work::Idle];
+        for (step, work) in steps.into_iter().enumerate() {
+            if let Some((busy, value)) = &held {
+                busy.set(&mut film.ui, work == Work::Busy);
+                value.set(&mut film.ui, work);
+                film.go(0.1);
+            }
+            view.update(&mut film.ui, |state| *state = (work, step as u32));
+            film.go(1.);
+            let when = format!("{work:?} at step {step}, by a value: {by_value}, reduced: {reduced}");
+            if work == Work::Busy && !reduced {
+                let before = film.seen();
+                film.go(0.1);
+                assert!(film.ui.wants_frame() && before != film.seen(), "{when}");
+                continue;
+            }
+            film.rest();
+            let mut anew = Film::with_motion(working(&(work, step as u32), &None), reduced);
+            anew.go(0.5);
+            assert!(film.seen() == anew.seen(), "{when}: {:#?} and {:#?}", film.seen(), anew.seen());
+        }
+    }
 }
 
 // Confetti.
@@ -270,6 +428,11 @@ fn held(reduced: bool) -> (Film, Rc<Cell<usize>>, Point) {
     (film, count, point(20., 15.))
 }
 
+/// Whether a button to hold is filled in part. Its words have the same colour.
+fn fills(film: &Film) -> bool {
+    !film.drawn(|i| i.kind == KIND_QUAD && i.color == theme().danger.pack_premul()).is_empty()
+}
+
 #[test]
 fn a_button_to_hold_confirms_once_when_it_was_held_long_enough() {
     for reduced in [false, true] {
@@ -277,7 +440,7 @@ fn a_button_to_hold_confirms_once_when_it_was_held_long_enough() {
         film.press(at);
         film.go(0.7);
         assert_eq!(count.get(), 0);
-        assert!(film.shows(theme().danger), "it fills");
+        assert!(fills(&film));
         film.go(0.4);
         assert_eq!(count.get(), 1, "reduced: {reduced}");
         film.go(2.);
@@ -338,6 +501,61 @@ fn a_button_to_hold_takes_two_presses_of_a_key_or_a_screen_reader() {
         film.go(4.);
         assert_eq!(count.get(), 2);
         assert!(film.rests());
+    }
+}
+
+#[test]
+fn a_key_held_down_confirms_once() {
+    for reduced in [false, true] {
+        let (mut film, count, _) = held(reduced);
+        film.ui.focus_next();
+        // A key comes again after half a second, and then 30 times in each.
+        film.key("enter");
+        film.go(0.5);
+        for _ in 0..200 {
+            film.key("enter");
+            film.go(1. / 60.);
+        }
+        assert_eq!(count.get(), 1, "reduced: {reduced}");
+        // The slowest one comes again after a second.
+        for _ in 0..4 {
+            film.go(1.);
+            film.key("enter");
+        }
+        assert_eq!(count.get(), 1);
+        film.go(1.3);
+        assert!(film.rests());
+        film.key("enter");
+        film.go(1.);
+        film.key("enter");
+        assert_eq!(count.get(), 2, "it counts again when it was let go");
+    }
+}
+
+#[test]
+fn a_button_turned_off_or_hidden_while_it_is_held_confirms_nothing() {
+    let off: [fn(&mut Ui, NodeId, bool); 2] = [
+        |ui, id, off| ui.set_disabled(id, off),
+        |ui, id, off| ui.set_style(id, |s| s.display = if off { Display::None } else { Display::Flex }),
+    ];
+    for (by, reduced) in [(0, false), (0, true), (1, false), (1, true)] {
+        let ((count, confirm), place) = (counting(), Slot::default());
+        let button = theme().hold_button("Delete", confirm);
+        let place_el = div().slot(&place).flex_col().items_start().child(button);
+        let mut film = Film::with_motion(div().size_full().child(place_el), reduced);
+        let (at, place) = (point(20., 15.), place.get().unwrap());
+        film.press(at);
+        film.go(0.5);
+        off[by](&mut film.ui, place, true);
+        film.go(2.);
+        assert_eq!(count.get(), 0, "by {by}, reduced: {reduced}");
+        film.release(at);
+        off[by](&mut film.ui, place, false);
+        film.go(1.);
+        assert!(film.rests() && !fills(&film), "it is empty again");
+        film.press(at);
+        film.go(1.2);
+        assert_eq!(count.get(), 1, "it can be held again");
     }
 }
 
@@ -490,6 +708,30 @@ fn a_launch_bar_drawn_again_with_fewer_icons_goes_on() {
     film.rest();
 }
 
+#[test]
+fn a_launch_bar_rests_when_the_icon_with_the_focus_is_taken_away() {
+    for reduced in [false, true] {
+        let view = View::new(3, |count: &usize, _: &View<usize>| {
+            let icons = ["Mail", "Music", "Notes"].iter().take(*count).map(|&name| (name, div()));
+            div().p(100.).flex_col().items_start().child(theme().launch_bar(icons, |_, _| {}))
+        });
+        let mut film = Film::with_motion(view.el(), reduced);
+        let rest = ["Mail", "Music"].map(|name| film.at(name).w);
+        film.ui.focus_next();
+        film.key("end");
+        film.rest();
+        assert!(film.at("Music").w > 60.);
+        view.update(&mut film.ui, |count| *count = 2);
+        film.rest();
+        assert_eq!(["Mail", "Music"].map(|name| film.at(name).w), rest, "reduced: {reduced}");
+        film.ui.focus_next();
+        film.rest();
+        view.update(&mut film.ui, |count| *count = 3);
+        film.rest();
+        assert!(film.named("Music").unwrap().focused && film.at("Music").w > 75., "one that is there keeps it");
+    }
+}
+
 // The card that opens.
 
 struct Story {
@@ -592,6 +834,35 @@ fn the_page_of_a_card_that_is_taken_away_goes_too() {
     assert!(film.ui.overlays().is_empty() && film.rests());
 }
 
+#[test]
+fn a_card_that_a_view_opens_is_not_seen_under_its_page() {
+    let color = rgb(0x123456);
+    let view = View::new((false, 0), move |state: &(bool, u32), view: &View<(bool, u32)>| {
+        let turn = view.on_value(|state: &mut (bool, u32), now| state.0 = now);
+        let card = theme().opening_card("The sea", move || div().bg(color), || div().h(50.), state.0, turn);
+        let page = div().size_full().p(20.).flex_col().items_start().child(card.w(100.).h(80.));
+        page.child(text(state.1.to_string()))
+    });
+    let mut film = Film::of(view.el());
+    let drawn = |film: &Film| film.drawn(|i| i.color == color.pack_premul()).len();
+    for by_the_user in [true, false, true] {
+        assert_eq!(drawn(&film), 1);
+        if by_the_user {
+            film.click_on("The sea")
+        } else {
+            view.update(&mut film.ui, |state| state.0 = true)
+        }
+        film.rest();
+        assert_eq!((film.ui.overlays().len(), drawn(&film)), (1, 0), "by the user: {by_the_user}");
+        view.update(&mut film.ui, |state| state.1 += 1);
+        film.rest();
+        assert_eq!((film.ui.overlays().len(), drawn(&film)), (1, 0), "drawn again");
+        film.key("escape");
+        film.rest();
+        assert!(film.ui.overlays().is_empty() && !view.read(|state| state.0));
+    }
+}
+
 // The drum.
 
 const SIZES: [&str; 6] = ["Tiny", "Small", "Medium", "Large", "Huge", "Vast"];
@@ -667,6 +938,18 @@ fn a_press_and_a_wheel_turn_a_drum_too() {
     film.click(point(80., 94.));
     film.rest();
     assert!(film.rests());
+}
+
+#[test]
+fn a_value_set_just_after_a_wheel_stays() {
+    let (log, chosen) = (Log::default(), Value::new(0));
+    let mut film = Film::of(drum(&chosen, &log));
+    film.ui.dispatch(Event::Scroll { pos: point(80., 94.), delta: point(0., 40.) });
+    film.go(0.05);
+    chosen.set(&mut film.ui, 5);
+    film.rest();
+    film.go(0.5);
+    assert_eq!((chosen.get(), says(&film), log.borrow().len()), (5, AccessValue::Text("Vast".into()), 0));
 }
 
 #[test]

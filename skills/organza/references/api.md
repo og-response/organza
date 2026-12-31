@@ -407,6 +407,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.
+- `.disabled(&self, id: NodeId) -> bool` Whether the node or one that holds it is turned off, so that the user cannot use it: for a widget that does something a while after a press.
 - `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
 - `.text_width(&mut self, text: &str, style: &TextStyle) -> f32` The width of `text` on one line in `style`, in logical pixels, without a node for it.
 - `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
