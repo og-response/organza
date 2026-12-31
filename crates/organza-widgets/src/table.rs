@@ -162,7 +162,7 @@ impl Table {
     pub fn el(&self) -> El {
         let state = self.0.draw(State::new);
         let shared = Local::of(&state);
-        let theme = self.0.get().theme.get();
+        let theme = state.rows.theme();
         let titles = (0..self.0.get().columns.len()).map(|column| state.title(&shared, column));
         let head = div().slot(&state.head).flex_row().min_w(state.width()).children(titles);
         let (follow, keys, rows) = (shared.clone(), shared.clone(), shared.clone());
@@ -247,7 +247,7 @@ impl State {
 
     fn title(&self, shared: &Local<Rc<State>>, column: usize) -> El {
         let source = &self.source;
-        let theme = source.theme.get();
+        let theme = self.rows.theme();
         let Column { title, right, .. } = &source.columns[column];
         let ink = theme.muted;
         let words = text(title).truncate().min_w_0().text_size(theme.text_size - 1.).text_color(theme.muted);
@@ -312,7 +312,7 @@ impl State {
             .access_hidden()
             // The end of a drag is no press on the title.
             .on_click(|_, _| {})
-            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.source.theme.get().border))
+            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.rows.theme().border))
             .on_drag(move |ui, _, e| match (e.phase, shared.get()) {
                 (DragPhase::Start, drag) => drag.drag.set((e.pos.x, drag.source.widths[column].get())),
                 (DragPhase::Move, drag) => {
@@ -439,16 +439,19 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
+        // The ground has the theme of `next` already. In other places the table keeps its look.
+        let is_restyled = self.rows.go_on(ui, &next.rows);
         if !this.go_on(self, new, next) {
+            if is_restyled {
+                rows::update(self, ui);
+            }
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
         Callback::go_on_any(&this.on_open, &new.on_open);
         Callback::go_on_any(&this.on_sort, &new.on_sort);
         this.cell.take(&new.cell);
-        if this.theme.go_on(&new.theme) {
-            rows::renew(self, ui, next);
-        }
+        this.theme.take(&new.theme);
         rows::reset(self, ui, new.listing.count(), this.listing.at());
     }
 }
@@ -469,7 +472,7 @@ impl Listed for State {
     }
 
     fn make(&self) -> (El, Vec<Slot>) {
-        let theme = self.source.theme.get();
+        let theme = self.rows.theme();
         let cells: Vec<Slot> = self.source.columns.iter().map(|_| Slot::default()).collect();
         let els = cells.iter().enumerate().map(|(column, slot)| {
             let words = rows::label(&theme, slot).px(PAD);
@@ -946,9 +949,7 @@ mod tests {
             [|table, ui| table.select(ui, Some(2)), |table, ui| table.refresh(ui, 3)];
         for change in changes {
             let (light, dark) = (Theme::light(), Theme::dark());
-            for (theme, old, numbers) in
-                [(&dark, &light, 20..100), (&light, &dark, 4..7), (&dark, &light, 1..4), (&light, &dark, 0..90)]
-            {
+            for (theme, numbers) in [(&dark, 20..100), (&light, 4..7), (&dark, 1..4), (&light, 0..90)] {
                 // The view waits to be drawn, and has other rows in other colours then.
                 view.update(&mut ui, |now| *now = (theme.clone(), numbers.clone()));
                 change(&table(), &mut ui);
@@ -957,7 +958,10 @@ mod tests {
                 let first: Vec<_> = numbers.clone().take(3).flat_map(|n| [n.to_string(), n.to_string()]).collect();
                 assert_eq!(labels[..6], first);
                 assert_eq!(labels.len() == 6, numbers.len() == 3, "{labels:?}");
-                assert!(focus_drawn(&ui, theme.text) && !focus_drawn(&ui, old.text), "a row has the old colours");
+                // Of each two rows the first one is on the page, and the other one where the view does not draw.
+                let borders: Vec<_> = rows(&ui).into_iter().map(|n| ui.paint(n.id).unwrap().border_color).collect();
+                let wanted = [theme, &light].map(|theme| theme.border.opacity(0.5));
+                assert!(borders.chunks(2).all(|two| two == wanted), "a row has the colours of another place");
             }
         }
     }

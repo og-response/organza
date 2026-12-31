@@ -72,15 +72,11 @@ pub(crate) struct Rows<P> {
     /// Whether the view is scrolled to where the list was on the page before.
     is_placed: Cell<bool>,
     shape: GridShape,
+    /// Whether the rows have round corners, as they do when there is space around them.
+    is_round: bool,
     listing: Rc<Listing>,
-    look: Given<Look>,
-}
-
-#[derive(Clone, Copy)]
-struct Look {
-    chosen: Color,
-    hover: Color,
-    radius: f32,
+    /// The theme of these nodes. The same list may be in another place in another theme.
+    theme: Given<Theme>,
 }
 
 impl<P: 'static> Rows<P> {
@@ -92,13 +88,27 @@ impl<P: 'static> Rows<P> {
             grid: RefCell::new(None),
             is_placed: Cell::new(false),
             shape: GridShape::rows(height).padding(inset, inset, inset),
+            is_round: inset > 0.,
             listing,
-            look: Given::new(Look {
-                chosen: theme.pressed,
-                hover: theme.hover,
-                radius: if inset > 0. { theme.radius } else { 0. },
-            }),
+            theme: Given::new(theme.clone()),
         }
+    }
+
+    pub fn theme(&self) -> Rc<Theme> {
+        self.theme.get()
+    }
+
+    /// Goes on in the theme of `next`, which a view drew here. Returns whether that is another one: then the rows are gone,
+    /// and an update or a reset has to follow.
+    pub fn go_on(&self, ui: &mut Ui, next: &Rows<P>) -> bool {
+        let is_other = self.theme.go_on(&next.theme);
+        if is_other
+            && let (Some(body), Ok(mut grid)) = (self.body.get(), self.grid.try_borrow_mut())
+            && grid.take().is_some()
+        {
+            ui.clear_children(body);
+        }
+        is_other
     }
 
     pub fn at(&self) -> Option<usize> {
@@ -158,8 +168,8 @@ impl<P: 'static> Rows<P> {
 
     /// Fills `row` or not, by whether it is the chosen one.
     fn mark(&self, ui: &mut Ui, row: organza::NodeId, on: bool) {
-        let Look { chosen, hover, .. } = *self.look.get();
-        let (bg, over) = if on { (chosen, chosen) } else { (Color::TRANSPARENT, hover) };
+        let theme = self.theme();
+        let (bg, over) = if on { (theme.pressed, theme.pressed) } else { (Color::TRANSPARENT, theme.hover) };
         ui.set_bg(row, bg);
         ui.set_hover(row, |r| r.bg = Some(over));
         ui.set_access(row, |a| a.selected = on);
@@ -208,10 +218,11 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
         rows.listing.note_scroll(ui, view);
     }
     let mut make = |_: &mut Ui| {
-        let (look, (el, parts)) = (rows.look.get(), list.make());
+        let (theme, (el, parts)) = (rows.theme(), list.make());
+        let radius = if rows.is_round { theme.radius } else { 0. };
         let index = Rc::new(Cell::new(usize::MAX));
         let (pressed, at) = (list.clone(), index.clone());
-        let el = el.role(Role::ListItem).rounded(look.radius).hover_bg(look.hover).on_press(move |ui, _, press| {
+        let el = el.role(Role::ListItem).rounded(radius).hover_bg(theme.hover).on_press(move |ui, _, press| {
             if press.button == organza::PointerButton::Primary {
                 pressed.press(ui, at.get(), press.count);
             }
@@ -235,22 +246,6 @@ pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Opti
     list.elsewhere(ui, |other, _| other.rows().count_again());
     update(list, ui);
     list.elsewhere(ui, update);
-}
-
-/// Has the rows made anew in the look of `next`. A reset has to follow.
-pub(crate) fn renew<L: Listed>(list: &Rc<L>, ui: &mut Ui, next: &L) {
-    let look = next.rows().look.get();
-    let renew = move |list: &Rc<L>, ui: &mut Ui| {
-        let rows = list.rows();
-        rows.look.take(&Given::new(*look));
-        if let (Some(body), Ok(mut grid)) = (rows.body.get(), rows.grid.try_borrow_mut())
-            && grid.take().is_some()
-        {
-            ui.clear_children(body);
-        }
-    };
-    renew(list, ui);
-    list.elsewhere(ui, renew);
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.

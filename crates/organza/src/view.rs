@@ -1141,6 +1141,18 @@ impl Ui {
         self.set_type(field, style, None);
     }
 
+    /// Sets the text of the input `id`, and its caret, as in the input `look`. What it holds, selects and composes stays. For
+    /// a widget that keeps its input while the look around it changes. Does nothing for a node that is not an input.
+    #[doc(hidden)]
+    pub fn restyle_input(&mut self, id: NodeId, look: El) {
+        let (Some(n), Some(spec)) = (self.resolve(id), &look.0.input) else { return };
+        let Some(input) = self.nodes[n as usize].rare.input.as_deref_mut() else { return };
+        input.caret = spec.caret;
+        self.restyle_node(n, &look.0);
+        let field = self.nodes[n as usize].children[0];
+        self.queue_paint(field);
+    }
+
     /// Sets the text of `n`, if it is a text node, in `style`. `spans` are those of its description, if it has one.
     fn set_type(&mut self, n: u32, style: Rc<TextStyle>, spans: Option<&[Span]>) {
         let font = self.text.font(&style.font);

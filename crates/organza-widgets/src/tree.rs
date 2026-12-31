@@ -170,7 +170,7 @@ impl Tree {
     /// left it.
     pub fn el(&self) -> El {
         let state = self.0.draw(State::new);
-        let (theme, shared) = (self.0.get().theme.get(), Local::of(&state));
+        let (theme, shared) = (state.rows.theme(), Local::of(&state));
         let (rows, keys) = (shared.clone(), shared.clone());
         let view = rows::view(&*state, move || rows.get())
             .focusable()
@@ -343,15 +343,18 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
+        // The ground has the theme of `next` already. In other places the tree keeps its look.
+        let is_restyled = self.rows.go_on(ui, &next.rows);
         if !this.go_on(self, new, next) {
+            if is_restyled {
+                rows::update(self, ui);
+            }
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
         Callback::go_on_any(&this.on_open, &new.on_open);
         let at = this.take(new.items.take());
-        if this.theme.go_on(&new.theme) {
-            rows::renew(self, ui, next);
-        }
+        this.theme.take(&new.theme);
         self.show(ui, at);
     }
 }
@@ -369,7 +372,7 @@ impl Listed for State {
 
     fn make(&self) -> (El, Parts) {
         let parts = Parts { row: Slot::default(), arrow: Slot::default(), label: Slot::default() };
-        let theme = self.source.theme.get();
+        let theme = self.rows.theme();
         let ink = theme.muted;
         // It turns at once: a row shows other items as the view scrolls, and a slow turn would show then too.
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).slot(&parts.arrow).w(8.).h(5.);
@@ -591,12 +594,12 @@ mod tests {
         }
         settle(&mut ui);
         tree().select(&mut ui, Some(70));
-        // The rows are made anew in other colours. Each list stays where it is.
+        // The rows on the page are made anew in other colours. Each list stays where it is.
         view.update(&mut ui, |now| *now = Theme::dark());
         settle(&mut ui);
         assert_eq!(lists.iter().map(|&list| ui.scroll_y(list).unwrap()).collect::<Vec<_>>(), [140., 100.]);
         let chosen = nodes(&ui).into_iter().filter(|n| n.selected).map(|n| ui.paint(n.id).unwrap().bg);
-        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed; 2]);
+        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed, Theme::light().pressed]);
         ui.set_viewport(organza::size(300., 280.), 1.);
         tree().set_items(&mut ui, items());
         settle(&mut ui);
@@ -649,14 +652,14 @@ mod tests {
         key(&mut windows[1], "right");
         hear(&mut windows);
         assert_eq!(rows(&windows[0]), "src >ui button.rs tree.rs main.rs tests README.md");
-        // The rows are made anew in other colours in both.
+        // The rows are made anew in other colours in the window of the view.
         view.update(&mut windows[0], |now| *now = Theme::dark());
         windows[0].prepare();
         hear(&mut windows);
-        for ui in &windows {
+        for (ui, theme) in windows.iter().zip([Theme::dark(), Theme::light()]) {
             assert_eq!(rows(ui), "src >ui button.rs tree.rs main.rs tests README.md");
             let chosen = nodes(ui).into_iter().find(|n| n.selected).unwrap().id;
-            assert_eq!(ui.paint(chosen).unwrap().bg, Theme::dark().pressed);
+            assert_eq!(ui.paint(chosen).unwrap().bg, theme.pressed);
         }
     }
 

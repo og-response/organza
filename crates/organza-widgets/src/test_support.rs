@@ -127,6 +127,17 @@ pub(crate) fn focus_drawn(ui: &Ui, color: organza::Color) -> bool {
         .any(|l| ui.layer_instances(l).0.iter().any(|i| i.border_color == packed || i.color == packed))
 }
 
+/// All that is drawn in the window, in no order.
+pub(crate) fn all_drawn(ui: &Ui) -> Vec<String> {
+    let mut drawn: Vec<_> = (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        // A text that became shorter leaves places with nothing in them.
+        .flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| i.rect != [0.; 4]).map(|i| format!("{i:?}")))
+        .collect();
+    drawn.sort();
+    drawn
+}
+
 /// The corner radius of the focus ring of `color` drawn `d` px around `id`'s box, if there is one.
 pub(crate) fn ring_around(ui: &Ui, id: NodeId, color: organza::Color, d: f32) -> Option<f32> {
     let b = ui.bounds(id).expect("laid out");
