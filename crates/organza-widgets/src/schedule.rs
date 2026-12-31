@@ -281,6 +281,8 @@ struct Week {
     ghost_time: Slot,
     blocks: RefCell<Vec<Rc<Block>>>,
     width: Cell<f32>,
+    /// Whether its days or its events are others since before it was on the page, where they do not show yet.
+    is_behind: Cell<bool>,
     /// Where the hours were scrolled to at first. While they still stand there, the first hour stays at the top.
     began: Cell<Option<f32>>,
     lift: RefCell<Option<Lift>>,
@@ -381,7 +383,7 @@ impl Week {
 
     /// Has the blocks show the events: those that are new come, and those that are gone go.
     fn fill(&self, ui: &mut Ui, beside: Option<f32>) {
-        let Some(layer) = self.layer.get() else { return };
+        let Some(layer) = self.layer.get() else { return self.is_behind.set(true) };
         let events = self.events();
         let mut old = self.blocks.take();
         let place = old.iter().position(|block| block.key == *self.current.borrow()).unwrap_or(0);
@@ -673,7 +675,7 @@ impl Week {
                 if self.scroll(ui, event.pos) {
                     return;
                 }
-                if let Some(from) = self.pressed.get().filter(|&from| is_far(from, event.pos)) {
+                if let Some(from) = self.pressed.get().filter(|&from| is_far(ui, from, event.pos)) {
                     if ui.pointer_is_finger() {
                         ui.stop_timer(node);
                         self.has_moved.set(Some(node));
@@ -793,12 +795,12 @@ impl Week {
             }
             DragPhase::Move => {
                 let Some(from) = self.pressed.get() else { return };
-                self.has_pulled.set(self.has_pulled.get() || is_far(from, event.pos));
+                self.has_pulled.set(self.has_pulled.get() || is_far(ui, from, event.pos));
                 if self.scroll(ui, event.pos) {
                     return;
                 }
                 if let Some(Pull::Adds { over, .. }) = self.pull.get()
-                    && (over.is_some() || is_far(from, event.pos))
+                    && (over.is_some() || is_far(ui, from, event.pos))
                 {
                     self.follow(ui);
                 }
@@ -1154,6 +1156,7 @@ impl Theme {
             ghost_time: Slot::default(),
             blocks: RefCell::default(),
             width: Cell::new(0.),
+            is_behind: Cell::new(false),
             began: Cell::new(None),
             lift: RefCell::default(),
             pull: Cell::new(None),
@@ -1252,6 +1255,10 @@ impl Theme {
             .child(on_width(move |ui, width| {
                 let week = sized.get();
                 week.width.set(width);
+                if week.is_behind.take() {
+                    week.say_days(ui);
+                    week.fill(ui, None);
+                }
                 week.arrange(ui, true);
             }));
         let view = div().slot(&week.view).flex_1().min_h_0().w_full().overflow_y_scroll().flex_col().child(field);
@@ -1591,6 +1598,53 @@ mod tests {
             drag(&mut film, from, 0., 40.);
             assert_eq!(log.borrow()[1..], [ScheduleAct::Change(0, event("Review", 4, (10, 0), (12, 0)))]);
         }
+    }
+
+    #[test]
+    fn what_is_set_before_the_week_is_on_the_page_shows_there() {
+        type Told = Vec<(String, AccessValue, Option<Rect>)>;
+        fn told(film: &Film) -> Told {
+            let nodes = film.ui.access_tree().into_iter();
+            nodes.map(|n| (n.label.to_string(), n.value.clone(), film.ui.drawn_bounds(n.id))).collect()
+        }
+        fn on_page(change: impl FnOnce(&mut Ui, &Value<Date>, &Value<Vec<ScheduleEvent>>)) -> Told {
+            let (page, first, value) = (Slot::default(), Value::new(day(4)), Value::new(events()));
+            let mut film = Film::of(div().slot(&page).w(400.).h(300.));
+            let week = Theme::light().week_schedule(&first, &value, &options(), |_, _| {}).h(300.);
+            change(&mut film.ui, &first, &value);
+            film.ui.append(page.get().unwrap(), week);
+            film.rest();
+            told(&film)
+        }
+        let made = |first: Date, events: Vec<ScheduleEvent>| {
+            let week = Theme::light().week_schedule(first, events, &options(), |_, _| {}).h(300.);
+            let mut film = Film::of(div().w(400.).h(300.).child(week));
+            film.rest();
+            told(&film)
+        };
+        assert_eq!(on_page(|ui, _, events| events.set(ui, vec![])), made(day(4), vec![]));
+        let other = vec![event("Talk", 5, (9, 0), (10, 0)), event("Lunch", 6, (12, 0), (13, 0))];
+        assert_eq!(on_page(|ui, _, events| events.set(ui, other.clone())), made(day(4), other.clone()));
+        assert_eq!(on_page(|ui, first, _| first.set(ui, day(11))), made(day(11), events()));
+    }
+
+    #[test]
+    fn a_finger_that_slips_a_bit_opens_an_event_or_takes_it() {
+        let (mut film, _, _, log) = film(&options());
+        film.ui.set_pointer_is_finger(true);
+        let from = on(&film, "Review");
+        let beside = point(from.x, from.y + 6.);
+        press(&mut film.ui, from);
+        move_to(&mut film.ui, beside);
+        film.go(0.05);
+        release(&mut film.ui, beside);
+        assert_eq!(*log.borrow(), [ScheduleAct::Open(0)]);
+        film.go(1.);
+        press(&mut film.ui, from);
+        move_to(&mut film.ui, beside);
+        film.go(0.5);
+        assert!(said(&film, "Review").starts_with("Lifted"), "{}", said(&film, "Review"));
+        release(&mut film.ui, beside);
     }
 
     #[test]

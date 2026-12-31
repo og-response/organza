@@ -26,6 +26,8 @@ const INSET: f32 = 14.;
 const CORNER: f32 = 22.;
 /// How far a press moves before it lifts something, or scrolls.
 const START: f32 = 4.;
+/// How far a finger may slip in a tap, as everywhere else. One that goes further scrolls.
+const SLIP: f32 = 8.;
 /// The most rows of a tile, and the size of one that has no place yet.
 const TALLEST: usize = 100;
 const NEW: (usize, usize) = (4, 3);
@@ -451,7 +453,7 @@ impl Grid {
                     return;
                 }
                 let from = self.pressed.borrow().as_ref().map(|(.., from)| *from);
-                if let Some(from) = from.filter(|&from| is_far(from, event.pos)) {
+                if let Some(from) = from.filter(|&from| is_far(ui, from, event.pos)) {
                     if ui.pointer_is_finger() {
                         ui.stop_timer(node);
                         self.pressed.take();
@@ -494,7 +496,7 @@ impl Grid {
             }
             DragPhase::Move => {
                 if !self.scroll(ui, event.pos)
-                    && let Some(from) = self.beside.get().filter(|&from| is_far(from, event.pos))
+                    && let Some(from) = self.beside.get().filter(|&from| is_far(ui, from, event.pos))
                 {
                     ui.cancel_click();
                     self.scrolls.set(Some(from));
@@ -652,8 +654,8 @@ impl Grid {
 }
 
 /// Whether a press has moved so far that it is no click.
-pub(crate) fn is_far(from: Point, to: Point) -> bool {
-    (to.x - from.x).hypot(to.y - from.y) > START
+pub(crate) fn is_far(ui: &Ui, from: Point, to: Point) -> bool {
+    (to.x - from.x).hypot(to.y - from.y) > if ui.pointer_is_finger() { SLIP } else { START }
 }
 
 /// The nearest whole number of steps in `length`, and none under 0.
@@ -1081,6 +1083,11 @@ mod tests {
         film.go(1.);
         click(&mut film.ui, at);
         assert_eq!(clicks.borrow().len(), 1);
+        // A finger slips a bit in a tap.
+        press(&mut film.ui, at);
+        move_to(&mut film.ui, point(at.x, at.y + 6.));
+        release(&mut film.ui, point(at.x, at.y + 6.));
+        assert_eq!(clicks.borrow().len(), 2);
         // One that rests on the head holds the tile, and does nothing if it goes away again.
         film.ui.scroll_to(view.get().unwrap(), 0.);
         film.rest();
