@@ -1693,6 +1693,8 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.split_button(&self, label: &str, menu: Menu, on_click: impl FnMut(&mut Ui, NodeId)) -> El` Two buttons in one box: the first has `label` and calls `on_click`, and the arrow beside it opens `menu` with the other ways to do that, such as "Save" with "Save as" and "Save a copy".
 - `.meter(&self, value: impl Into<Value<f32>>, range: RangeInclusive<f32>, good: RangeInclusive<f32>) -> El` A bar that shows where `value` is in `range`, such as the space used on a disk.
 - `.multi_select(&self, options: &[&str], chosen: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` A field that takes several of many `options`, with those of `chosen` in it as tags, in the order they were chosen in.
+- `.notice_pile(&self, on_press: impl FnMut(&mut Ui, &NoticePile, u64)) -> NoticePile` Notifications that lie on each other, the latest on top, and spread to a list under the pointer, for the focus and at a tap.
+- `.notice_pile_with(&self, options: NoticeOptions, on_press: impl FnMut(&mut Ui, &NoticePile, u64)) -> NoticePile` The same with other words, for an app in another language.
 - `.number_field(&self, number: impl Into<Value<f64>>, range: RangeInclusive<f64>, step: f64, on_change: impl FnMut(&mut Ui, f64)) -> El` A field for a number within `range`, with two arrows at its right that change it by `step`, again and again while they are held.
 - `.pagination(&self, page: impl Into<Value<usize>>, count: usize, on_change: impl FnMut(&mut Ui, usize)) -> El` The numbers of `count` pages side by side, with the one that shows marked and an arrow at each end.
 - `.open_palette(&self, ui: &mut Ui, menu: Menu, hint: &str) -> NodeId` Opens the command palette: a field over a list of the items of `menu`, which finds those with every word that was typed.
@@ -2169,6 +2171,41 @@ A place on a `Globe`.
 - `.size(size: f32) -> GlobePlace` How large its dot is: 1 is the usual size, and one from 1.5 on has a light around it.
 - `.color(color: Color) -> GlobePlace` Draws the place, and the light that starts from it, in `color` and not in that of the globe.
 
+### Notice
+
+A notification of a `NoticePile`.
+
+- `.key: u64` The app's number for it.
+- `.title: String` What it says first.
+- `.words: String` More about it, on up to two lines.
+- `.time: String` When it came, in a word or two.
+- `Notice::new(key: u64, title: impl Into<String>) -> Notice` A notification with the app's number and its title, such as "Ada sent a photo".
+- `.words(words: impl Into<String>) -> Notice` More about it under the title.
+- `.time(time: impl Into<String>) -> Notice` When it came, such as "now" or "2 min".
+- `.icon(icon: IconId, color: Color) -> Notice` An icon before the words, on a square of `color`.
+- `.picture(picture: ImageId) -> Notice` A picture before the words, such as that of who sent it.
+
+### NoticeOptions
+
+The words of a `NoticePile`, for an app in another language. Has `Default`.
+
+- `.name: String` What a screen reader calls the pile.
+- `.clear: String` The button that takes all away.
+- `.remove: String` The name of the button that takes one away.
+
+### NoticePile
+
+A pile of notifications.
+
+- `.on_remove(f: impl FnMut(&mut Ui, &NoticePile, u64)) -> NoticePile` Calls `f` with the pile and the key of each notification that the user takes away.
+- `.el(&self) -> El` The pile for the page, as wide as its parent and as high as what shows of it.
+- `.push(&self, ui: &mut Ui, notice: Notice)` Puts a notification on top of the others.
+- `.remove(&self, ui: &mut Ui, key: u64)` Takes the notification with this key away.
+- `.clear(&self, ui: &mut Ui)` Takes all away.
+- `.keys(&self) -> Vec<u64>` The keys of those that are there, the latest first.
+- `.is_open(&self) -> bool` Whether they lie side by side as a list, and not on each other.
+- `.set_open(&self, ui: &mut Ui, is_open: bool)` Spreads them to a list, or puts them on each other again.
+
 ### Picture
 
 A picture for `Theme::picture_grid` and `Theme::open_pictures`.
@@ -2182,7 +2219,8 @@ A picture for `Theme::picture_grid` and `Theme::open_pictures`.
 
 How the pictures of a `Theme::picture_grid` lie, and the words of its viewer, to be said in the language of the app. Has `Default`.
 
-- `.side: f32` The least width and height of a small picture.
+- `.side: f32` The least width of a small picture.
+- `.wall: bool` Whether they hang as photos on a wall: in columns, each as high as its shape makes it.
 - `.of: String` The word in "3 of 12".
 - `.close: String` What a screen reader says of the buttons.
 - `.next: String` The button to the next picture.

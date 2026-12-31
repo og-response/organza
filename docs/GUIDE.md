@@ -2200,6 +2200,15 @@ closes the viewer. The arrow keys, Home, End, `+`, `-`, `0` and Escape do the sa
 was [decoded small](#images-and-icons), or the grid draws all of their pixels. `Picture::at` says where on a page of your own a
 picture grows from.
 
+`PictureOptions::wall` hangs the pictures of a grid as photos on a wall: in columns, each as high as its shape makes it. They come one
+after the other, and glide to their new places when a wider window has room for one more column or a view draws the wall with other
+photos. The grid is one stop for Tab, and the arrow keys go over it. An open photo is not on the page too: it flies out of its place, and
+back when it closes.
+
+**Tours.** `TourStep::at` takes the `Slot` of a part, which is scrolled into view, lit and pointed at; a step without one stands in the
+middle. Next, Back, the arrow keys and a press on the lit part go on and back, and Skip or Escape ends it. `on_end` tells whether the user
+saw the last step: keep that, so that the tour comes once.
+
 **From light to dark.** `dark_switch` calls `on_change`, which draws the page in the other theme, and lets the new page grow in a
 circle over a picture of the old one. `theme_wave(ui, from, change)` does the same for any other change of the look. The page is new
 at once, and takes clicks and keys. In a browser, on iOS and on Android it changes without the circle. Call `Toasts::set_theme` too, for the
@@ -3002,6 +3011,37 @@ or ribbon to the next, Escape puts the words away, and a screen reader says them
 Ribbons that are `still` ask for no frame at rest, nor does a globe with a `spin` of 0 and no ways. Out of view both rest.
 With reduced motion everything stands still, and new data is there at once. `cargo run --release -p organza-desktop --example live_data`
 shows them at work, with the days of a year.
+
+### A pile of notifications
+
+`notice_pile` holds what has come while the user was busy, the latest on top. It lies on the page, such as in a panel at the side.
+
+```rust
+use organza::{El, ImageId, Ui};
+use organza_widgets::{Notice, NoticePile, Theme};
+
+/// Keep the pile in the state of the app, and put `news.el()` on the page.
+fn news(theme: &Theme) -> (NoticePile, El) {
+    let news = theme.notice_pile(|ui, news, key| {
+        println!("open what {key} is about");
+        news.remove(ui, key);
+    });
+    let page = news.el().w(320.);
+    (news, page)
+}
+
+fn a_photo_came(ui: &mut Ui, news: &NoticePile, key: u64, picture: ImageId) {
+    news.push(ui, Notice::new(key, "Ada sent a photo").words("Look at the lights!").time("now").picture(picture));
+}
+```
+
+Under the pointer, for the focus and at a tap it spreads to a list, and is a pile again when the pointer has gone. `push` lets a
+new one fall on the others, and one with a key that is there takes the place of that. The user throws one away to a side, or takes
+it away with its cross or Delete, which `on_remove` hears of. `NoticeOptions` has the words of the buttons for an app in another
+language. With reduced motion all are at their places at once, and at rest it asks for no frame. For words that go by themselves there
+are [toasts](#popovers-drawers-and-toasts).
+
+`cargo run --release -p organza-desktop --example album` shows it beside a wall of photos, with a tour of the page.
 
 ### Texts that move
 

@@ -152,6 +152,9 @@ For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send
 `flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. Both are handles with an `.el()`, and `set` gives new data. For
 the days of a year there is `activity_grid`.
 
+`picture_grid(pictures, &PictureOptions { wall: true, ..Default::default() })` is a wall of photos that open large, and without `wall` they
+are squares. `notice_pile(on_press)` is a handle with an `.el()` to `push` a `Notice` on, for news that stay until the user takes them away.
+
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 

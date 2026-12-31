@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use organza::{AccessValue, El, Event, Key, Point, View, div, point, rgb, text};
+use organza::{AccessValue, El, Event, Point, View, div, point, rgb, text};
 
 use crate::test_support::*;
 use crate::{FlowRibbons, Globe, GlobePlace, Theme};
@@ -22,12 +22,6 @@ impl Film {
             Some(AccessValue::Text(words)) => words,
             _ => String::new(),
         }
-    }
-
-    fn press_key(&mut self, name: &str) -> bool {
-        let used = self.ui.key(&Key { name: name.into(), ..Default::default() });
-        self.go(0.);
-        used
     }
 
     fn hovers(&mut self, p: Point) {
