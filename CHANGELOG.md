@@ -80,6 +80,13 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::settings` with `SettingsPage` and `Setting`, `Theme::chat` with `ChatMessage`, and `Theme::dock` with `DockPanel` and
   a `DockLayout` that the app saves as a text.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
+- `El::letter_effect` draws a text letter by letter, each moved, scaled, faded, blurred, in other colours or as another letter, as a
+  closure says with a `Letter`. `Canvas::outline` draws a line around a rectangle with round corners, and `Canvas::glow` a soft light.
+- `Ui::animate_own` and `El::animate_own`: an animation of a widget, beside the one that the app may start on the same element.
+- Texts that move: `Theme::reveal_text` with `Reveal`, `Theme::decode_text`, `Theme::stream_text` for the answer of a language
+  model, `Theme::shimmer_text`, `Theme::morph_text` with `Theme::morph_code`, and `Theme::lens_text`.
+- Effects at the pointer: `Theme::pointer_trail`, `Theme::pointer_ring`, `Theme::press_burst`, `Theme::lit_card` and
+  `Theme::leaning`. They ask for frames only while something moves, and heed reduced motion as the texts do.
 - An overlay with an `Anchor` stays in the window also when its least width asks for more.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that

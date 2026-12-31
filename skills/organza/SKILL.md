@@ -143,6 +143,11 @@ These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 
+Texts that move, for one or two places on a page: `reveal_text("Hello", Reveal::Focus)` `decode_text(value)` `stream_text(value)` for the
+answer of a language model `shimmer_text("Thinking…")` `morph_text(value)` `morph_code("rust", value)` `lens_text("Hello")`. At the
+pointer: `pointer_ring(page)` `pointer_trail(page)` `press_burst(page)` around a page, `lit_card(content)` and `leaning(button)`.
+An effect of your own is `text("…").letter_effect(|letter| …)`.
+
 Those that hold a state (a checkbox, a slider, tabs, a progress bar) take a plain value, or a `Value` that the app reads and
 sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:

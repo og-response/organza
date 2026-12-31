@@ -512,6 +512,41 @@ letters may show only the first part of the gradient: `items_start` on the paren
 the box as wide as the words. Emoji and spans with a colour of their own keep their colours. An
 element that is not a text or an icon passes nothing on: set the gradient on the text itself.
 
+### Letters that move
+
+`letter_effect` draws a text letter by letter, each as a closure says: moved, scaled, faded, blurred, in one colour or two, or
+as another letter. The text stays one node, which is wrapped, selected and read as any other, and its layout does not change.
+The closure runs when the text is drawn: call `Ui::repaint` when what it reads has changed, as an animation does.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use organza::{Curve, El, Timing, text};
+
+/// The letters roll as a wave, one after the other.
+fn wave() -> El {
+    let turn = Rc::new(Cell::new(0.));
+    let now = turn.clone();
+    text("Hello")
+        .text_size(40.)
+        .letter_effect(move |letter| {
+            let behind = letter.index as f32 / letter.count as f32;
+            letter.translate.y = ((now.get() - behind) * std::f32::consts::TAU).sin() * 4.;
+        })
+        .animate_loop(Timing::ease(Duration::from_secs(2), Curve::Linear), move |ui, id, t| {
+            turn.set(t);
+            ui.repaint(id);
+        })
+}
+```
+
+A `Letter` says its number, its offset in the text, its line and its place in the box of the text. A letter with an accent, or
+several that the font draws as one, are one `Letter`. A text without an effect is drawn as before. One with an effect is
+drawn anew as a whole at each repaint, which suits a title and not a page of text, and a letter that is blurred costs as much as
+twenty. [Ready effects](#texts-that-move) are in `organza-widgets`.
+
 ## Rich text
 
 `rich_text(spans)` is one text leaf whose parts have their own styles. Each
@@ -895,7 +930,8 @@ what it changes shows in that frame. `Ui::animate_loop` starts over at the end
 of each round and goes on until `stop_animation`. A node has one timed animation,
 and a new one replaces it. Removing the node ends it too. A hidden node's loop
 goes on and keeps asking for frames, so stop it with `stop_animation`.
-`El::animate` and `El::animate_loop` start one when the node is built.
+`El::animate` and `El::animate_loop` start one when the node is built. A widget of your own that moves something in the element it
+gives to an app takes `El::animate_own` or `Ui::animate_own`: that runs beside the one of the app.
 
 ```rust
 use std::time::Duration;
@@ -2439,6 +2475,64 @@ in. The closure runs again when the chat comes back to the page. `picture` shows
 full, and only once until `add_older` puts some over it, without a jump. The text can be selected across
 messages, and a screen reader says each new one. Every message is a node, so load a long chat in parts.
 
+### Texts that move
+
+These are texts that draw attention: a title that greets, a state that changes, an answer that is being written. Each has its
+place from the start, so nothing around it moves, a screen reader hears it as a plain text, and with reduced motion it is there
+at once. `cargo run --release -p organza-desktop --example effects` shows all of them.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Reveal, Theme, Value};
+
+fn welcome(theme: &Theme, state: &Value<String>, answer: &Value<String>) -> El {
+    div()
+        .flex_col()
+        .gap(12.)
+        .text_color(theme.text)
+        .child(theme.reveal_text("Good morning, Ada", Reveal::Focus).text_size(32.).font_weight(700))
+        .child(theme.decode_text(state))
+        .child(theme.shimmer_text("Thinking…"))
+        .child(theme.stream_text(answer))
+}
+```
+
+- `Theme::reveal_text(words, how)` comes in as `Reveal` says: `Rise`, `Focus`, `Pop` or `Gather`.
+- `Theme::decode_text` runs each letter through others until it is the right one, and only those that changed.
+- `Theme::stream_text` is for the answer of a language model. Set the `Value` to the whole text so far: each new word comes into
+  focus, and words that come in a lump are spread over half a second.
+- `Theme::shimmer_text` has a band of light that runs over it while something goes on. Remove it when that is done, as it asks for
+  frames. `shimmer_text_in` takes the two colours.
+- `Theme::morph_text` turns into the next text: the letters that both have glide to their new places. `Theme::morph_code(lang, code)`
+  does it with the words of code in its colours, for a tour or a lesson.
+- `Theme::lens_text` grows under the pointer, letter by letter.
+
+All but the last and the shimmer take a plain text or a `Value`, and play again when that is set. Size, weight and colour chain on them
+as on `text`. Use one or two on a page, for what matters most there.
+
+### Effects at the pointer
+
+Three wrap a page and draw over it, and take no press from it: `Theme::pointer_trail(page)` leaves a trail behind the pointer,
+`Theme::pointer_ring(page)` has a ring follow it on a spring, which frames each button it comes to, and
+`Theme::press_burst(page)` sends out sparks at each click. Two are for one element: `Theme::lit_card(content)` is a card
+that a light follows, also on its border, and `Theme::leaning(button)` leans towards the pointer.
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::Theme;
+
+fn page(theme: &Theme) -> El {
+    let card = theme.lit_card(text("Team plan").text_color(theme.text)).w(240.);
+    let start = theme.leaning(theme.primary_button("Get started").on_click(|_, _| println!("start")));
+    let page = div().size_full().flex_col().items_start().gap(24.).p(32.).child(card).child(start);
+    theme.pointer_ring(theme.press_burst(page))
+}
+```
+
+They have the colour of the theme's focus and ask for frames only while something moves. With reduced motion the ring and the light are
+where the pointer is at once, and the others do not show. The pointer of the system stays: chain `cursor(Cursor::Hidden)` on
+the page to have the ring alone. A finger has no trail and no ring.
+
 ### Split panes
 
 `Theme::split_row(first, second, width, range, on_change)` puts two parts side by side with a line between them to drag,
@@ -2692,8 +2786,8 @@ fn badges(ui: &mut Ui) {
 
 ## Canvas
 
-`canvas` draws with a `Canvas` painter in the node's box: rectangles, also with round corners, lines,
-polylines, polygons and arcs. The painter runs when the layer of the node is
+`canvas` draws with a `Canvas` painter in the node's box: rectangles, also with round corners, their outlines, lines,
+polylines, polygons, arcs and a soft glow. The painter runs when the layer of the node is
 encoded. Call `Ui::repaint` on the node when the data the painter reads changed.
 
 ```rust

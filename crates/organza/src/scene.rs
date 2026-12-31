@@ -21,6 +21,12 @@ use crate::text::{
 };
 use crate::tree::{Gradient, LayerKind, NO_TURN, NONE, Paint, Ring, Transform, Ui, turned};
 
+mod letters;
+
+pub use letters::Letter;
+pub(crate) use letters::LetterPaint;
+use letters::Letters;
+
 /// The instances a text's room is counted in.
 const SPARE_STEP: usize = 8;
 
@@ -1434,6 +1440,10 @@ impl Ui {
         let mut draw =
             TextDraw::new(self.scale, style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
         draw.ink = ink;
+        let effect = self.nodes[n as usize].rare.letters.clone();
+        let starts = if effect.is_some() { letters::starts(&run) } else { Vec::new() };
+        let shown = effect.as_ref().map(|paint| Letters { paint, starts: &starts, origin, after: None });
+        draw.letters = shown;
         if !selected.is_empty() {
             draw.selected = &selected;
             draw.selected_fill = self.selection_fill(n).opacity(alpha);
@@ -1445,6 +1455,7 @@ impl Ui {
             let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - dots.width;
             let mut draw = TextDraw::new(self.scale, style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
             draw.ink = ink;
+            draw.letters = shown.map(|letters| Letters { after: Some(t.text.len()), ..letters });
             self.push_glyphs(&dots, &[LineSpan::whole(&dots)], &draw, out);
         }
         self.nodes[n as usize].text = Some(t);
@@ -1475,8 +1486,9 @@ impl Ui {
             if underline {
                 push_rules(run, line, draw, at, Rule::Underline, out);
             }
-            for_each_part(run, line, draw.spans, |span, from, to| {
-                self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out)
+            for_each_part(run, line, draw.spans, |span, from, to| match draw.letters {
+                Some(letters) => self.push_letters(letters, run, (k, line), from..to, span, draw, at, out),
+                None => self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out),
             });
             if line_through {
                 push_rules(run, line, draw, at, Rule::LineThrough, out);
@@ -1898,6 +1910,8 @@ pub(crate) struct TextDraw<'a> {
     selected_fill: Color,
     /// What the glyphs and rules without a colour of their own are filled with, in place of the style's colour.
     ink: Option<GradientInk>,
+    /// How the app draws the letters, when it does so itself.
+    letters: Option<Letters<'a>>,
     alpha: f32,
     clip: [f32; 4],
     scale: f32,
@@ -1930,6 +1944,7 @@ impl<'a> TextDraw<'a> {
             selected: &[],
             selected_fill: Color::TRANSPARENT,
             ink: None,
+            letters: None,
             alpha,
             clip,
             scale,

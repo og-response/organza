@@ -153,6 +153,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
 - `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
 - `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
+- `.animate_own(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, for a widget that moves something in an element that it gives to the app, which may animate that too.
 - `.animate_loop(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, but starts over at the end of each round.
 - `.scale(scale: f32)` Moves the node by `scale` about the centre of its box, and everything in it.
 - `.rotate(degrees: f32)` Turns the node and everything in it by `degrees` clockwise about the centre of its box: its fill, border and shadows, its text, icons and images, and its children, with the cut of the node if it clips.
@@ -194,6 +195,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.line_height_times(times: f32)` Sets the distance between lines as so many times the font size, whatever that is: 1.2 is close, and 1.618 is what a text has without it.
 - `.letter_spacing(px: f32)` Adds `px` logical pixels after each character, the last one of a line included, as CSS `letter-spacing`.
 - `.whitespace_nowrap()` Keeps the text on one line.
+- `.letter_effect(f: impl Fn(&mut Letter))` Draws each letter of the text as `f` says, for an effect: moved, scaled, faded, blurred, in other colours, or as another letter.
 - `.line_clamp(n: u32)` Limits the text to `n` lines.
 - `.truncate()` Keeps the text on one line, ending it in "…" when it does not fit.
 - `.truncate_middle()` Keeps the text on one line, with "…" in its middle when it does not fit, so that both its start and its end stay in view.
@@ -357,6 +359,9 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` once a frame with the position of `timing`, from 0 at the first frame to 1 at the last.
 - `.animate_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, but starts over at the end of each round and goes on until `Ui::stop_animation`.
 - `.stop_animation(&mut self, id: NodeId)` Ends the timed animation of the node.
+- `.animate_own(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, for a widget that moves something in an element that it gives to the app.
+- `.animate_own_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate_own`, but starts over at the end of each round, as `Ui::animate_loop` does, and goes on until `Ui::stop_own_animation`.
+- `.stop_own_animation(&mut self, id: NodeId)` Ends the animation that `Ui::animate_own` or `Ui::animate_own_loop` has started.
 - `.set_reduced_motion(&mut self, reduced: bool)` Turns reduced motion on or off.
 - `.reduced_motion(&self) -> bool` Whether reduced motion is on.
 - `Ui::new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui` Builds a tree with `root` as the page, for a window of `viewport` logical pixels at `scale` device pixels per logical pixel.
@@ -385,7 +390,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.children(&self, id: NodeId) -> Vec<NodeId>` The children of the node, in order.
 - `.parent(&self, id: NodeId) -> Option<NodeId>` The parent of a node.
 - `.set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint))` Changes paint without changing layout: patched in place when the node keeps the same number of instances.
-- `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, for data it reads that changed.
+- `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, or the `El::letter_effect` of a text, for data it reads that changed.
 - `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
 - `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
 - `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
@@ -859,6 +864,8 @@ What a `Painter` draws on.
 - `.size: Size` The node's border box size.
 - `.rect(&mut self, r: Rect, color: Color)` Fills the rectangle `r`, in logical pixels from the node's top-left corner.
 - `.rounded_rect(&mut self, r: Rect, radii: Corners, color: Color)` Fills the rectangle `r` with its corners rounded by `radii`, each by at most half of its shorter side.
+- `.outline(&mut self, r: Rect, radii: Corners, width: f32, color: Color)` The outline of the rectangle `r`, `width` wide and inside of its edge, with corners as those of `Canvas::rounded_rect`.
+- `.glow(&mut self, centre: Point, radius: f32, color: Color, within: Rect, radii: Corners)` A soft light: `color` at `centre`, which fades out to nothing at `radius`.
 - `.line(&mut self, a: Point, b: Point, width: f32, color: Color)` A straight stroke with round ends.
 - `.polyline(&mut self, points: &[Point], width: f32, color: Color)` Strokes through the points, one round-ended segment between each pair.
 - `.dashed_line(&mut self, a: Point, b: Point, width: f32, dash: f32, gap: f32, color: Color)` Dashes `dash` long with `gap` between them, from `a` towards `b`.
@@ -1269,6 +1276,23 @@ A string with its own styles, for `rich_text` and `crate::Ui::set_rich_text`. Ha
 - `.line_through() -> Span` Puts a rule through the span, in its colour.
 - `.link() -> Span` Makes the span clickable: a click on it calls the text's `crate::El::on_span_click` handler.
 
+### Letter
+
+One letter of a text, as `crate::El::letter_effect` gets it.
+
+- `.index: usize` Its number in the text, from 0, in the order of reading.
+- `.count: usize` How many letters the text has.
+- `.at: usize` The offset of its first byte in the text.
+- `.line: usize` The number of its line, from 0.
+- `.cell: Rect` Its place in the box of the text, from the top left corner: as wide as the letter and as high as the line.
+- `.translate: Point` How far it is moved, in logical pixels.
+- `.scale: f32` Its scale about the middle of its cell.
+- `.opacity: f32` Its opacity, from 0 to 1, on top of that of the text.
+- `.blur: f32` How far it is blurred, in logical pixels, as `blur()` in CSS.
+- `.color: Color` Its colour.
+- `.color_end: Option<Color>` Its colour at the right side of its cell, when it is not one colour: that at the left is `color`.
+- `.instead: Option<char>` A letter that is drawn in its place, in the middle of its cell.
+
 ### ScrollMetrics
 
 How far a scroll container is scrolled, on each axis.
@@ -1551,6 +1575,19 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.dock(&self, panels: impl IntoIterator<Item = DockPanel>, layout: impl Into<Value<DockLayout>>, options: &DockOptions, on_change: impl FnMut(&mut Ui, DockLayout)) -> El` Panels in places side by side, as in an editor, which the user moves.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
+- `.pointer_trail(&self, page: impl Into<El>) -> El` `page` with a trail behind the pointer, which is thin at its end and gone a third of a second later.
+- `.pointer_ring(&self, page: impl Into<El>) -> El` `page` with a ring that follows the pointer on a spring.
+- `.press_burst(&self, page: impl Into<El>) -> El` `page` on which each click sends out sparks.
+- `.decode_text(&self, value: impl Into<Value<String>>) -> El` A text that is found out: its letters run through others, and one after the other stops at the right one.
+- `.lens_text(&self, words: impl Into<String>) -> El` A text whose letters grow towards the pointer, as if it held a lens over them, in the colour of the theme's focus.
+- `.lit_card(&self, content: impl Into<El>) -> El` A card, as `Theme::card` is, on which a soft light follows the pointer, and lights its border where it is near.
+- `.leaning(&self, el: impl Into<El>) -> El` Has `el` lean towards the pointer while that is over it, and swing back when it leaves, as if one drew the other.
+- `.morph_text(&self, value: impl Into<Value<String>>) -> El` A text that turns into the next one: the letters that both have glide to their new places, the others go and come.
+- `.morph_code(&self, lang: &str, code: impl Into<Value<String>>) -> El` Code in the colours of its language that turns into the next version of it, for a tour or a lesson: the words that both have glide to their new lines.
+- `.reveal_text(&self, value: impl Into<Value<String>>, how: Reveal) -> El` A text that comes on the page as `how` says: its letters rise, come into focus, pop up or fly together.
+- `.shimmer_text(&self, words: impl Into<String>) -> El` A text with a band of light that runs over it, for a line that says what goes on, such as "Thinking…".
+- `.shimmer_text_in(&self, words: impl Into<String>, rest: Color, bright: Color) -> El` `Theme::shimmer_text` in the colour `rest` with a light in the colour `bright`.
+- `.stream_text(&self, value: impl Into<Value<String>>) -> El` A text that grows while it is written, as the answer of a language model does.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
@@ -1822,6 +1859,10 @@ A text that is no `DockLayout`.
 ### DrawerSide
 
 The edge of the window that a drawer comes from. One of `Left`, `Right`, `Bottom`.
+
+### Reveal
+
+How a text comes on the page. One of `Rise`, `Focus`, `Pop`, `Gather`.
 
 ### Field
 

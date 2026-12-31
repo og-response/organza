@@ -277,6 +277,10 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("settings page", cost_of_settings(&t)),
         ("chat", cost_of_chat(&t)),
         ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
+        ("morph text", cost(t.morph_text("One"), |_, _| {})),
+        ("lens text", cost(t.lens_text("One"), |_, _| {})),
+        ("lit card", cost(t.lit_card(div().h(20.)), |_, _| {})),
+        ("leaning", cost(t.leaning(t.button("One")), |_, _| {})),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -352,6 +356,10 @@ fn every_widget_costs_what_the_table_says() {
         ("settings page", budget(56, 38, 40, 13, 1)),
         ("chat", budget(172, 86, 30, 5, 1)),
         ("dock", budget(23, 24, 9, 14, 1)),
+        ("morph text", budget(3, 3, 0, 0, 0)),
+        ("lens text", budget(1, 3, 0, 0, 0)),
+        ("lit card", budget(6, 2, 0, 0, 0)),
+        ("leaning", budget(4, 5, 0, 0, 0)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -423,6 +431,9 @@ fn a_page_of_every_widget_rests() {
         .child(settings(&t, 0))
         .child(chat(&t).el().h(100.))
         .child(dock(&t))
+        .child(t.morph_text("One"))
+        .child(t.lens_text("One"))
+        .child(t.lit_card(t.leaning(t.button("One"))))
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
