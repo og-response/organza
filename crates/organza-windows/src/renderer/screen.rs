@@ -51,11 +51,11 @@ impl Composed {
         }
     }
 
-    /// Shows `visual`, which is alive or null, for nothing.
+    /// Shows `visual` in the window, or nothing when it is null.
     ///
     /// # Safety
     ///
-    /// `visual` is as said.
+    /// `visual` is alive or null.
     unsafe fn show(&self, visual: *const IDCompositionVisual) -> Result<(), Failed> {
         // SAFETY: the caller vouches for the visual, and the other call takes nothing.
         unsafe {
