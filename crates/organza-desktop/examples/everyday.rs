@@ -118,7 +118,7 @@ fn paint(place: &Place) -> Image {
 }
 
 /// The theme of the page: warm paper by day, a deep green by night, and teal in both.
-pub fn theme(is_dark: bool) -> Theme {
+pub fn colours(is_dark: bool) -> Theme {
     if is_dark {
         return Theme {
             background: rgb(0x0e1413),
@@ -166,8 +166,7 @@ struct State {
     price: (f32, f32),
     papers: Vec<Paper>,
     pictures: Vec<ImageId>,
-    /// The messages by day and by night.
-    toasts: [Toasts; 2],
+    toasts: Toasts,
     /// The parts of the page that the tour goes to.
     parts: [Slot; 4],
 }
@@ -204,9 +203,8 @@ fn card(theme: &Theme, at: usize, pictures: &[ImageId], view: &View<State>) -> B
     })
 }
 
-/// The messages in the colours that the page has now.
 fn toasts(view: &View<State>) -> Toasts {
-    view.read(|state| state.toasts[usize::from(state.is_dark)].clone())
+    view.read(|state| state.toasts.clone())
 }
 
 /// Part of the page: a title, and what it is about under it.
@@ -314,7 +312,7 @@ fn papers(state: &State, theme: &Theme, view: &View<State>) -> El {
 }
 
 fn draw(state: &State, view: &View<State>) -> El {
-    let theme = &theme(state.is_dark);
+    let theme = &colours(state.is_dark);
     let options = CalendarOptions { today: Some(day(2027, 5, 3)), ..Default::default() };
     let days =
         theme.date_range_picker(state.days, &options, view.on_value(|state: &mut State, days| state.days = Some(days)));
@@ -324,8 +322,11 @@ fn draw(state: &State, view: &View<State>) -> El {
             show_around(ui, &view);
         }
     });
-    let switch =
-        theme.dark_switch("Dark colours", state.is_dark, view.on_value(|state: &mut State, on| state.is_dark = on));
+    let turned = view.on_value(|state: &mut State, is_dark| {
+        state.is_dark = is_dark;
+        state.toasts.set_theme(&colours(is_dark));
+    });
+    let switch = theme.dark_switch("Dark colours", state.is_dark, turned);
     let title = div()
         .flex_1()
         .flex_col()
@@ -381,7 +382,7 @@ fn draw(state: &State, view: &View<State>) -> El {
 
 /// Goes through the page part by part.
 fn show_around(ui: &mut Ui, view: &View<State>) {
-    let (theme, parts) = view.read(|state| (theme(state.is_dark), state.parts.clone()));
+    let (theme, parts) = view.read(|state| (colours(state.is_dark), state.parts.clone()));
     let steps = [
         TourStep::new("Everything for the trip").words("Four short stops. The arrow keys go on and back."),
         TourStep::new("What is to be done").words("Drag a card, or press Space and use the arrow keys.").at(&parts[0]),
@@ -411,7 +412,7 @@ pub fn page(ui: &mut Ui) {
             paper("Insurance.pdf", 2_411_724, FileState::Failed("No network".into())),
         ],
         pictures,
-        toasts: [false, true].map(|is_dark| theme(is_dark).toasts()),
+        toasts: colours(false).toasts(),
         parts: Default::default(),
     };
     let view = View::new(state, draw);

@@ -131,7 +131,8 @@ fn said(title: &str, words: &str) -> String {
 pub struct Toasts(Rc<Corner>);
 
 struct Corner {
-    theme: Rc<Theme>,
+    /// The look of the messages to come.
+    theme: RefCell<Rc<Theme>>,
     /// The pile that took the last message.
     pile: RefCell<Option<Rc<Pile>>>,
 }
@@ -147,8 +148,8 @@ struct Pile {
     moves: Moves,
 }
 
-#[derive(Default)]
 struct Message {
+    theme: Rc<Theme>,
     frame: Slot,
     /// What is in the frame, with the height that it wants.
     content: Slot,
@@ -185,6 +186,21 @@ impl Place {
 }
 
 impl Message {
+    fn new(theme: Rc<Theme>, is_task: bool) -> Message {
+        Message {
+            theme,
+            frame: Slot::default(),
+            content: Slot::default(),
+            words: Slot::default(),
+            title: RefCell::default(),
+            place: Cell::default(),
+            stay: Cell::default(),
+            is_task: Cell::new(is_task),
+            goes: Cell::default(),
+            is_pulled: Cell::default(),
+        }
+    }
+
     fn change(&self, f: impl FnOnce(&mut Place)) {
         let mut place = self.place.get();
         f(&mut place);
@@ -351,11 +367,17 @@ impl Pile {
 impl Theme {
     /// The messages of a window, with the look of this theme. See [`Toasts`].
     pub fn toasts(&self) -> Toasts {
-        Toasts(Rc::new(Corner { theme: Rc::new(self.clone()), pile: RefCell::default() }))
+        Toasts(Rc::new(Corner { theme: RefCell::new(Rc::new(self.clone())), pile: RefCell::default() }))
     }
 }
 
 impl Toasts {
+    /// Gives the messages to come the look of `theme`, such as when the app goes from light to dark. Those that are on the
+    /// page stay as they are.
+    pub fn set_theme(&self, theme: &Theme) {
+        self.0.theme.replace(Rc::new(theme.clone()));
+    }
+
     /// Shows `message` for five seconds.
     pub fn show(&self, ui: &mut Ui, message: &str) {
         self.add(ui, Toast::new(message));
@@ -380,7 +402,7 @@ impl Toasts {
 
     fn put(&self, ui: &mut Ui, toast: Toast, is_task: bool) -> (Rc<Pile>, Rc<Message>) {
         let pile = self.pile(ui);
-        let message = Rc::new(Message { is_task: Cell::new(is_task), ..Default::default() });
+        let message = Rc::new(Message::new(self.0.theme.borrow().clone(), is_task));
         let passing = pile.staying().into_iter().filter(|old| old.stay.get().is_some()).skip(MOST - 1);
         if !is_task {
             passing.for_each(|old| pile.dismiss(ui, &old));
@@ -431,7 +453,7 @@ impl Toasts {
 
     /// The box of a message, with nothing in it.
     fn frame(&self, pile: &Rc<Pile>, message: &Rc<Message>) -> El {
-        let theme = &self.0.theme;
+        let theme = &message.theme;
         let content = div().slot(&message.content).flex_shrink_0().flex_row().items_center().gap(12.).px(14.).py(12.);
         let (clicked, clicks) = (pile.clone(), message.clone());
         let (pulled, pulls, from) = (pile.clone(), message.clone(), Cell::new(0.));
@@ -466,7 +488,7 @@ impl Toasts {
     /// Has `message` say what `toast` does, and starts its time.
     fn fill(&self, ui: &mut Ui, pile: &Rc<Pile>, message: &Rc<Message>, toast: Toast) {
         let (Some(frame), Some(content)) = (message.frame.get(), message.content.get()) else { return };
-        let theme = &self.0.theme;
+        let theme = &message.theme;
         ui.clear_children(content);
         ui.set_access(frame, |a| a.label = Some(said(&toast.title, &toast.words)));
         ui.set_tab_index(frame, if toast.stays && toast.act.is_none() { 0 } else { -1 });
@@ -742,6 +764,26 @@ mod tests {
         run_until(&mut ui, &mut now, ended + STAY + Duration::from_secs(1));
         assert!(ui.overlays().is_empty());
         assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
+    }
+
+    #[test]
+    fn a_new_theme_is_for_the_messages_to_come() {
+        let (mut ui, toasts, _) = started();
+        let task = toasts.task(&mut ui, "Sending");
+        toasts.set_theme(&Theme::dark());
+        toasts.show_with(&mut ui, "Night", "Undo", |_| {});
+        ui.prepare();
+        let look = |ui: &Ui, said: &str| {
+            let frame = ui.access_tree().into_iter().find(|node| node.label == said).unwrap().id;
+            let act = child(ui, child(ui, frame, 0), 1);
+            [frame, act].map(|id| ui.paint(id).unwrap().bg)
+        };
+        let (light, dark) = (Theme::light(), Theme::dark());
+        assert_eq!(look(&ui, "Night"), [dark.surface, dark.accent]);
+        // The end of a task is as readable on its message as its beginning was.
+        task.end(&mut ui, Toast::new("Sent").action("Undo", |_| {}));
+        ui.prepare();
+        assert_eq!(look(&ui, "Sent"), [light.surface, light.accent]);
     }
 
     #[test]
