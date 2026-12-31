@@ -3066,6 +3066,10 @@ fn back_up(folder: &std::path::Path) -> std::io::Result<()> {
 }
 ```
 
+On Windows and Linux the small files of a folder are copied several at a time where both disks are
+quick anywhere, as an SSD and the network are. The system writes a copy to the disk a little later,
+and `copy` does not wait for that.
+
 A copy has a hidden name until it is whole. A program that is killed leaves it there, and
 `clear_unfinished` removes it the next time.
 

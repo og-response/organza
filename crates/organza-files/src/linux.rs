@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 
 mod copy;
+mod disk;
 mod events;
 mod folders;
 mod sys;
@@ -14,6 +15,7 @@ pub(crate) use copy::{
     copy_facts, copy_file, copy_link, is_unsupported, make_folder, may_change, may_go, name_copy, open_up,
     rename_to_free, settle,
 };
+pub(crate) use disk::lanes;
 pub(crate) use events::{Running, Watch};
 pub(crate) use folders::{disks, open, user_folder};
 pub(crate) use trash::{forget, forget_within, trash};

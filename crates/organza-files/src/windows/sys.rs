@@ -121,6 +121,28 @@ pub(super) const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
 pub(super) const FILE_FULL_DIR_INFO_CLASS: i32 = 14;
 pub(super) const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
 
+/// Asks a disk about itself, and the question whether it is slower when it goes from place to place.
+pub(super) const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x2D_1400;
+pub(super) const STORAGE_DEVICE_SEEK_PENALTY_PROPERTY: i32 = 7;
+pub(super) const PROPERTY_STANDARD_QUERY: i32 = 0;
+
+#[repr(C)]
+#[allow(non_snake_case)]
+pub(super) struct STORAGE_PROPERTY_QUERY {
+    pub PropertyId: i32,
+    pub QueryType: i32,
+    pub AdditionalParameters: [u8; 1],
+}
+
+#[repr(C)]
+#[derive(Default)]
+#[allow(non_snake_case)]
+pub(super) struct DEVICE_SEEK_PENALTY_DESCRIPTOR {
+    pub Version: u32,
+    pub Size: u32,
+    pub IncursSeekPenalty: u8,
+}
+
 #[repr(C)]
 #[derive(Default)]
 #[allow(non_snake_case)]
@@ -213,6 +235,18 @@ unsafe extern "system" {
     pub(super) fn WaitForMultipleObjects(count: u32, handles: *const Handle, all: i32, milliseconds: u32) -> u32;
     pub(super) safe fn GetLogicalDrives() -> u32;
     pub(super) fn GetDriveTypeW(root: *const u16) -> u32;
+    pub(super) fn GetVolumePathNameW(path: *const u16, root: *mut u16, room: u32) -> i32;
+    pub(super) fn GetVolumeNameForVolumeMountPointW(root: *const u16, name: *mut u16, room: u32) -> i32;
+    pub(super) fn DeviceIoControl(
+        device: Handle,
+        what: u32,
+        question: *const c_void,
+        question_size: u32,
+        answer: *mut c_void,
+        answer_room: u32,
+        answer_size: *mut u32,
+        overlapped: *mut c_void,
+    ) -> i32;
     pub(super) fn GetVolumeInformationW(
         root: *const u16,
         name: *mut u16,
