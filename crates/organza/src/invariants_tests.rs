@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::scene::{Cmd, DrawItem, Instance, KIND_BLUR, KIND_SHADOW};
+use crate::scene::{Cmd, DrawItem, Instance, KIND_BLUR, KIND_SHADER, KIND_SHADER_MORE, KIND_SHADOW};
 use crate::tree::{LayerKind, NONE};
 use crate::*;
 
@@ -316,6 +316,21 @@ pub(crate) fn check_invariants(ui: &Ui) {
     }
     assert!(asked.is_none(), "PLAN-2: a blur is not drawn: {asked:?}");
 
+    // PLAN-3: a call with a shader draws the two halves of one box, and no other call draws either.
+    for item in ui.plan() {
+        let drawn = &ui.layers[item.layer as usize].instances[item.start as usize..][..item.len as usize];
+        let half = |i: &Instance| matches!(i.kind, KIND_SHADER | KIND_SHADER_MORE);
+        if item.shader.is_none() {
+            assert!(!drawn.iter().any(half), "PLAN-3: half a shader without one: {item:?}");
+            continue;
+        }
+        assert!(item.image.is_none() && item.blur.is_none(), "PLAN-3: a shader with more to draw: {item:?}");
+        assert!(
+            matches!(drawn, [a, b] if (a.kind, b.kind) == (KIND_SHADER, KIND_SHADER_MORE) && (a.rect, a.clip) == (b.rect, b.clip)),
+            "PLAN-3: not the two halves of a box: {drawn:?}"
+        );
+    }
+
     // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         let (s, p) = (n.layout.size, n.layout.location);
@@ -332,6 +347,7 @@ fn drawn_by(cmd: &Cmd) -> Option<(u32, u32)> {
     match *cmd {
         Cmd::Draw { start, len, .. } => Some((start, len)),
         Cmd::Blurred { at } => Some((at, 1)),
+        Cmd::Shaded { at, .. } => Some((at, 2)),
         _ => None,
     }
 }
@@ -345,7 +361,9 @@ fn check_turns(ui: &Ui, l: u32, skip_root: bool) {
     let mut drawn = 0;
     for cmd in &layer.cmds {
         match *cmd {
-            Cmd::Draw { .. } | Cmd::Blurred { .. } => drawn = drawn_by(cmd).map_or(drawn, |(start, len)| start + len),
+            Cmd::Draw { .. } | Cmd::Blurred { .. } | Cmd::Shaded { .. } => {
+                drawn = drawn_by(cmd).map_or(drawn, |(start, len)| start + len)
+            }
             Cmd::Blur { .. } => {}
             Cmd::TurnStart { node, .. } => {
                 assert!(open.is_none(), "ENC-9: node {node} turns inside the own paint of another in layer {l}");
@@ -416,8 +434,8 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     if node.copyable {
         assert!(!node.fades && !node.turns, "ENC-4: node {n} is copyable and has draw calls of its own");
         let own = node.inst_start..node.inst_start + node.inst_len;
-        let apart = |cmd: &Cmd| matches!(cmd, Cmd::Draw { start: at, image: Some(_), .. } | Cmd::Blur { at } | Cmd::Blurred { at } if own.contains(at));
-        assert!(!layer.cmds.iter().any(apart), "ENC-4: node {n} is copyable and draws an image or a blur");
+        let apart = |cmd: &Cmd| matches!(cmd, Cmd::Draw { start: at, image: Some(_), .. } | Cmd::Blur { at } | Cmd::Blurred { at } | Cmd::Shaded { at, .. } if own.contains(at));
+        assert!(!layer.cmds.iter().any(apart), "ENC-4: node {n} is copyable and draws an image, a blur or a shader");
         assert!(node.own_layer == NONE || node.own_layer == l, "ENC-4: node {n} is copyable and roots a child layer");
         for &c in &node.children {
             let ch = &ui.nodes[c as usize];

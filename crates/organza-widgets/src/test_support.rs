@@ -158,8 +158,13 @@ pub(crate) fn ring_is(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
 
 /// Whether a drawn box sits at `id`'s box, to the device pixel, filled with `color`.
 pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
+    filled_with_from(ui, id, color, point(0., 0.))
+}
+
+/// As [`filled_with`], for a box in the scroll container whose box is at `from`.
+pub(crate) fn filled_with_from(ui: &Ui, id: NodeId, color: organza::Color, from: Point) -> bool {
     let b = ui.bounds(id).expect("laid out");
-    let rect = [b.x, b.y, b.w, b.h];
+    let rect = [b.x - from.x, b.y - from.y, b.w, b.h];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
     let packed = color.pack_premul();
     (0..ui.layer_slots() as u32)

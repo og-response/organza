@@ -64,7 +64,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   clicks, types and takes pictures.
 - **Paint**: colours, borders, rounded corners, shadows (several on one element, and
   inset ones), linear gradients on boxes and on text, a blur of what is behind an
-  element (frosted glass), opacity and transforms (move, scale and rotate).
+  element (frosted glass), moving backgrounds that a shader draws, opacity and transforms (move, scale and rotate).
 - **States**: hover, pressed and focus paints, the text colour among them, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
   and wheel handlers on any node. Keys that no node uses reach the app.
@@ -82,8 +82,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   split button, text field, text area, checkbox, switch,
   radio group, segmented control, slider, select, combobox, multi select, number field, time field, one-time code
   field, shortcut field, rating, calendar, date picker, field with a label, a hint and an error, a question before something is done,
-  sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table, tree, chart, diff, chat, split pane, card, divider, avatar, badge, key cap, progress bar,
-  meter, rolling number, spinner, skeleton, callout, empty state, description list, context menu, command palette, dialog, popover, hover card,
+  sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table and tree with several selected rows and rows to drag, chart, diff, chat, split pane, card, divider, avatar, badge, key cap, progress bar,
+  meter, rolling number, spinner, skeleton, callout, empty state, description list, context menu with submenus, command palette, dialog, popover, hover card,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. Also texts that rise, come into focus, are
   decoded or turn into each other, and effects at the pointer: a trail, a ring, sparks, a card with a light and a button that leans to it. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
@@ -177,6 +177,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-terminal` | A terminal: a program that runs in it, such as the shell of the user, or a text with the colours and commands of one. Starts programs through its own declarations. |
+| `organza-shaders` | Moving backgrounds that the GPU draws, such as satin, northern lights and liquid metal, and how to write another one. No `unsafe`. |
 | `organza-reload` | A change of an app's code in the running app, with its state. For the time of writing only: a release build has nothing of it. |
 | `organza-devtools` | An inspector for the page of a running app, and `organza-mcp`, by which an AI agent starts the app, reads its page, clicks, types and takes pictures. A release build has nothing of it. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files, put them in the Trash and remove them for good. Knows nothing of windows. Calls the system through its own declarations. |

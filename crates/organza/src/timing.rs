@@ -324,6 +324,9 @@ impl Paint {
             g.from = clamp_color(g.from);
             g.to = clamp_color(g.to);
         }
+        if let Some(fill) = &mut self.shader {
+            fill.colors = fill.colors.map(clamp_color);
+        }
     }
 }
 

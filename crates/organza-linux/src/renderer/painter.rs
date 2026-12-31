@@ -89,7 +89,7 @@ pub struct Painter {
 /// What is bound, so that a draw call binds only what is new.
 #[derive(Default)]
 struct Bound {
-    pipeline: Option<usize>,
+    pipeline: Option<vk::Pipeline>,
     image: Option<vk::DescriptorSet>,
     scissor: Option<Px>,
     numbers: Option<CallNumbers>,
@@ -220,12 +220,19 @@ impl Painter {
                         self.bind_sets(commands, 1, &[set]);
                     }
                 }
-                let kinds = if is_picture { IMAGES } else { layer.kinds & !IMAGES };
-                let shader = if turned { TURNED } else { shader_for(self.is_software, kinds) };
-                #[cfg(test)]
-                let shader = if self.shortcuts.shader || turned { shader } else { EVERYTHING };
-                if bound.pipeline.replace(shader) != Some(shader) {
-                    let pipeline = self.pipelines.get(shader)?;
+                let pipeline = if let Some(shader) = item.shader {
+                    // The two halves of its box are one instance.
+                    len = 1;
+                    let Some(pipeline) = self.pipelines.fill(shader, turned)? else { continue };
+                    pipeline
+                } else {
+                    let kinds = if is_picture { IMAGES } else { layer.kinds & !IMAGES };
+                    let shader = if turned { TURNED } else { shader_for(self.is_software, kinds) };
+                    #[cfg(test)]
+                    let shader = if self.shortcuts.shader || turned { shader } else { EVERYTHING };
+                    self.pipelines.get(shader)?
+                };
+                if bound.pipeline.replace(pipeline) != Some(pipeline) {
                     let (table, raw) = commands.raw();
                     // SAFETY: the pipeline goes with the pass that is under way.
                     unsafe { (table.bind_pipeline)(raw, vk::GRAPHICS, pipeline) };

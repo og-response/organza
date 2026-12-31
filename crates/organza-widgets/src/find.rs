@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use organza::{Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
+use organza::{
+    Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, PressEvent, Role, Slot, Ui, canvas, div, point, text,
+};
 
 use crate::Theme;
 use crate::rows::{self, Listed, Listing, Rows};
@@ -127,11 +129,8 @@ impl Listed for Found {
         }
     }
 
-    fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, _: u32) {
-        let hit = self.hits.borrow().get(index).copied();
-        if let Some(hit) = hit {
-            (self.take)(ui, hit);
-        }
+    fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, _: PressEvent) {
+        self.take_row(ui, index);
     }
 }
 
@@ -256,7 +255,7 @@ impl Found {
         let at = self.rows.at();
         match key.name.as_str() {
             "enter" => match at {
-                Some(at) => self.press(ui, at, 1),
+                Some(at) => self.take_row(ui, at),
                 None => return false,
             },
             "down" | "up" | "pagedown" | "pageup" => {
@@ -273,6 +272,13 @@ impl Found {
             _ => return false,
         }
         true
+    }
+
+    fn take_row(&self, ui: &mut Ui, row: usize) {
+        let hit = self.hits.borrow().get(row).copied();
+        if let Some(hit) = hit {
+            (self.take)(ui, hit);
+        }
     }
 
     fn say(&self, ui: &mut Ui) {

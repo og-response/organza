@@ -16,8 +16,28 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  checked:
+    name: checked before
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      same: ${{ steps.files.outputs.same }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/checked.sh phone
+
   ios:
     name: iOS
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -59,6 +79,8 @@ jobs:
 
   android:
     name: Android
+    needs: checked
+    if: ${{ !cancelled() && needs.checked.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -105,3 +127,20 @@ jobs:
         with:
           name: Android
           path: ${{ runner.temp }}/phone/pictures
+
+  remember:
+    name: remember what was checked
+    needs: [ios, android]
+    if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.ios.result == 'success' && needs.android.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - id: files
+        run: sh .github/checked.sh phone
+      - run: git rev-parse 'HEAD^{tree}' > tree.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.files.outputs.name }}
+          path: tree.txt
+          retention-days: 14
+          overwrite: true

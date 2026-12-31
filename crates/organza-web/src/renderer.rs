@@ -10,7 +10,7 @@ use std::convert::Infallible;
 
 use organza::hash::FastMap;
 use organza::scene::Instance;
-use organza::{Color, ImageId, Trim, Ui};
+use organza::{Color, ImageId, Shader, Trim, Ui};
 use organza_shell::atlas::{Atlas, Kind, SharedAtlas};
 use organza_shell::blur::{self, Blur, Sizes, fits, room};
 use organza_shell::calls::{below, clamp_range, device_clip, frame_numbers, numbers};
@@ -20,6 +20,8 @@ use crate::sys;
 
 /// The shader, which the script asks for when it has a device.
 pub const SHADER: &str = include_str!("shader.wgsl");
+/// The vertex shaders of a box that a shader of its own fills.
+const FILL: &str = include_str!("fill.wgsl");
 
 /// The buffer of the instances, which the script has.
 struct Buffer;
@@ -44,6 +46,8 @@ pub struct Renderer {
     /// The number that the script knows each image by.
     images: FastMap<ImageId, u32>,
     last_image: u32,
+    /// The shaders that fill boxes, each of which the script knows by its place here.
+    fills: Vec<&'static Shader>,
     /// The sizes of the two textures of blurs. `None`: the page has none.
     blurs: Option<Sizes>,
     /// The numbers of the calls of a frame, kept for their memory.
@@ -62,6 +66,7 @@ impl Renderer {
             sides: [0; 2],
             images: FastMap::default(),
             last_image: 0,
+            fills: Vec::new(),
             blurs: None,
             numbers: Vec::new(),
             passes: Vec::new(),
@@ -97,6 +102,7 @@ impl Renderer {
     pub fn lose(&mut self) {
         (self.layers, self.images, self.sides) = (Layers::default(), FastMap::default(), [0; 2]);
         self.blurs = None;
+        self.fills.clear();
         self.atlases.iter().for_each(|atlas| atlas.borrow_mut().lose());
     }
 
@@ -109,6 +115,7 @@ impl Renderer {
         self.write_atlases();
         self.write_images(ui);
         self.fit_blurs(ui);
+        self.name_fills(ui);
         let below = self.record(ui);
         sys::draw(&self.numbers, &self.passes, below);
     }
@@ -146,6 +153,16 @@ impl Renderer {
             self.last_image += 1;
             sys::image(self.last_image, (image.width, image.height), &image.pixels);
             self.images.insert(id, self.last_image);
+        }
+    }
+
+    /// Gives the script the shaders that the plan draws first now. One without code draws nothing.
+    fn name_fills(&mut self, ui: &Ui) {
+        for shader in ui.plan().iter().filter_map(|item| item.shader) {
+            if !shader.wgsl.is_empty() && !self.fills.contains(&shader) {
+                sys::fill(self.fills.len() as u32, FILL, shader.wgsl);
+                self.fills.push(shader);
+            }
         }
     }
 
@@ -201,7 +218,8 @@ impl Renderer {
             }
             let image = item.image.map(|id| self.images.get(&id).copied());
             let image = image.or_else(|| blur.map(|blur| Some(sys::BLURRED[blur.result()])));
-            if len == 0 || image == Some(None) {
+            let fill = item.shader.and_then(|shader| self.fills.iter().position(|&fill| fill == shader));
+            if len == 0 || image == Some(None) || item.shader.is_some() && fill.is_none() {
                 continue;
             }
             let mut all = [[0.; 4]; 16];
@@ -211,6 +229,12 @@ impl Renderer {
             // The vertex shader cuts what lies along the pixels to its call.
             let (x, y, w, h) = if item.is_turned() { bounds } else { (0, 0, size.0 as u32, size.1 as u32) };
             let first = self.layers.get(item.layer).start + start;
+            if item.shader.is_some() {
+                // The two halves of its box are one instance.
+                let fill = fill.unwrap_or_default() as u32;
+                self.passes.push([sys::FILL + u32::from(item.is_turned()), fill, x, y, w, h, first, 1]);
+                continue;
+            }
             self.passes.push([item.is_turned().into(), image.flatten().unwrap_or(0), x, y, w, h, first, len]);
         }
         below(self.clear, backdrop)
@@ -220,14 +244,19 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use organza::text::FakeText;
-    use organza::{Image, div, img, rgb, size, text};
+    use organza::{Image, ShaderFill, div, img, rgb, size, text};
 
     use super::*;
 
-    /// The shader of `organza-linux` with the two changes that a browser needs.
+    /// The shaders of `organza-linux` with the two changes that a browser needs.
     #[test]
-    fn the_shader_is_that_of_linux_with_a_buffer_for_its_numbers_and_y_upwards() {
-        let mut expected = include_str!("../../organza-linux/src/shader.wgsl").replace("\r\n", "\n");
+    fn the_shaders_are_those_of_linux_with_a_buffer_for_their_numbers_and_y_upwards() {
+        same_but_for_a_browser("shader", include_str!("../../organza-linux/src/shader.wgsl"), SHADER);
+        same_but_for_a_browser("fill", include_str!("../../organza-linux/src/fill.wgsl"), FILL);
+    }
+
+    fn same_but_for_a_browser(name: &str, of_linux: &str, held: &str) {
+        let mut expected = of_linux.replace("\r\n", "\n");
         for (from, to) in [
             ("var<immediate> call: Call;", "@group(2) @binding(0) var<uniform> call: Call;"),
             (
@@ -243,9 +272,9 @@ mod tests {
             expected = expected.replace(from, to);
         }
         if std::env::var("ORGANZA_WRITE_SHADERS").is_ok_and(|set| set == "1") {
-            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/shader.wgsl"), &expected).unwrap();
+            std::fs::write(format!("{}/src/{name}.wgsl", env!("CARGO_MANIFEST_DIR")), &expected).unwrap();
         }
-        assert!(SHADER.replace("\r\n", "\n") == expected, "run the test with ORGANZA_WRITE_SHADERS=1");
+        assert!(held.replace("\r\n", "\n") == expected, "run the test with ORGANZA_WRITE_SHADERS=1");
         let module =
             naga::front::wgsl::parse_str(&expected).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&expected)));
         let mut validator =
@@ -306,5 +335,24 @@ mod tests {
         ui.prepare();
         renderer.draw(&ui);
         assert!(renderer.blurs.is_none() && renderer.passes.iter().all(|pass| pass[0] < sys::COPY));
+    }
+
+    #[test]
+    fn the_box_of_a_shader_is_one_instance_and_the_script_gets_its_code_once() {
+        static WAVES: Shader = Shader { name: "waves", spirv: &[], dxbc: &[], metal: "", wgsl: "code" };
+        static NONE: Shader = Shader { name: "none", spirv: &[], dxbc: &[], metal: "", wgsl: "" };
+        let box_of = |shader| div().size(20.).bg_shader(ShaderFill::new(shader, [Color::BLACK; 4], [1.; 4]));
+        let page = div().size_full().child(box_of(&NONE)).child(box_of(&WAVES)).child(box_of(&WAVES).rotate(9.));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 80.), 1., page);
+        ui.prepare();
+        let mut renderer = Renderer::new(rgb(0xffffff));
+        renderer.resize(100, 80);
+        renderer.draw(&ui);
+        renderer.draw(&ui);
+        assert_eq!(renderer.fills, [&WAVES]);
+        let passes: Vec<_> = renderer.passes.iter().map(|pass| (pass[0], pass[1], pass[7])).collect();
+        assert_eq!(passes, [(sys::FILL, 0, 1), (sys::FILL + 1, 0, 1)]);
+        renderer.lose();
+        assert!(renderer.fills.is_empty());
     }
 }

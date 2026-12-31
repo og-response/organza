@@ -3,17 +3,19 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use organza::style::LengthPercentageAuto;
 use organza::{
-    Anchor, AnchorAlign, Canvas, Color, Corners, El, Handler, Key, Menu, NodeId, Overlay, Point, Role, Ui, canvas, div,
-    point, text,
+    AccessValue, Anchor, AnchorAlign, Canvas, Color, Corners, El, Handler, Key, Menu, MenuItem, NodeId, Overlay, Point,
+    Role, Ui, canvas, div, point, text,
 };
 
 use crate::Theme;
 use crate::button::PADDING as BUTTON_PADDING;
 use crate::select::chevron;
 use crate::theme::DISABLED;
+use crate::toggle::check_mark;
 
 /// The least width of a menu, so that its keys stand clear of short titles.
 const MIN_WIDTH: f32 = 200.;
@@ -31,26 +33,129 @@ const KEY_GAP: f32 = 24.;
 const GAP: f32 = 4.;
 /// The size of the arrow on a button with a menu.
 const ARROW: [f32; 2] = [10., 6.];
+/// The side of a check mark, and the space after it.
+const MARK: f32 = 14.;
+const MARK_GAP: f32 = 8.;
+/// The space between an item and the menu that it opens. That lies over the edge of the item's menu a little.
+const BESIDE: f32 = PADDING - 2.;
+/// How long the pointer rests on an item before its menu opens, or that of another one closes. On the way to an
+/// open menu the pointer crosses other items, and that one has to stay for so long.
+const REST: Duration = Duration::from_millis(200);
+
+/// The menu that is open beside another one.
+#[derive(Clone, Copy)]
+struct Beside {
+    /// The item that it belongs to, and its row.
+    index: usize,
+    row: NodeId,
+    node: NodeId,
+}
 
 /// An open menu. Its items are its nodes, one for one and in order.
 struct Popup {
+    theme: Theme,
     menu: Menu,
     /// Which items can be chosen, as they were when the menu opened.
     enabled: Vec<bool>,
     /// Where the pointer was when a key last moved the highlight. A row that the key scrolled under it takes none.
     pointer: Cell<Option<Point>>,
+    /// The menu whose item opened this one, its node, and the item.
+    from: Option<(Rc<Popup>, NodeId, usize)>,
+    /// The menu of one of its items, while that is open.
+    beside: Cell<Option<Beside>>,
 }
 
 impl Popup {
-    fn run(&self, ui: &mut Ui, node: NodeId, item: usize) {
-        ui.close_overlay(node);
-        self.menu.items[item].run(ui);
+    /// Closes this menu, whose node is `node`, with all that it belongs to, and runs `item`.
+    fn run(&self, ui: &mut Ui, node: NodeId, item: &MenuItem) {
+        let (mut first, mut from) = (node, &self.from);
+        while let Some((popup, node, _)) = from {
+            (first, from) = (*node, &popup.from);
+        }
+        // Those beside it go with it.
+        ui.close_overlay(first);
+        item.run(ui);
+    }
+
+    /// What a press on the item, or Enter, does.
+    fn take(self: &Rc<Self>, ui: &mut Ui, node: NodeId, index: usize) {
+        if self.menu.items[index].menu().is_some() {
+            let by_key = ui.used_keyboard();
+            self.open(ui, node, index, by_key);
+        } else {
+            self.run(ui, node, &self.menu.items[index]);
+        }
+    }
+
+    /// Opens the menu of the item beside it. By a key its first item is highlighted, and the keys go to it.
+    fn open(self: &Rc<Self>, ui: &mut Ui, node: NodeId, index: usize, by_key: bool) {
+        let Some(menu) = self.menu.items[index].menu() else { return };
+        if self.beside.get().is_none_or(|beside| beside.index != index) {
+            self.close_beside(ui);
+            let Some(&row) = ui.children(node).get(index) else { return };
+            let least = MIN_WIDTH.min(ui.viewport().w - 2. * MARGIN);
+            // Its first item stands beside this one.
+            let el = self.theme.menu_box(ui, menu.clone(), Some((self.clone(), node, index)));
+            let el = el.min_w(least).max_w(MAX_WIDTH).translate(0., -(PADDING + 1.));
+            let anchor = Anchor { node: row, gap: BESIDE, align: AnchorAlign::Beside, match_width: false };
+            // The items of this menu still hear of the pointer, and a press outside closes all from the first one on.
+            let overlay = Overlay { modal: false, on_dismiss: None, owner: Some(row), anchor: Some(anchor) };
+            let opened = ui.open_overlay(el, overlay);
+            self.beside.set(Some(Beside { index, row, node: opened }));
+            ui.set_bg(row, self.theme.hover);
+            ui.set_access(row, |a| a.expanded = Some(true));
+            ui.layout();
+        }
+        if let Some(beside) = self.beside.get().filter(|_| by_key) {
+            ui.focus(beside.node);
+            ui.key(&Key { name: "home".into(), ..Default::default() });
+        }
+    }
+
+    fn close_beside(&self, ui: &mut Ui) {
+        if let Some(Beside { row, node, .. }) = self.beside.take() {
+            ui.set_bg(row, Color::TRANSPARENT);
+            ui.set_access(row, |a| a.expanded = Some(false));
+            ui.close_overlay(node);
+        }
+    }
+
+    /// The pointer rested on the item: its menu opens, and that of another one closes.
+    fn rest(self: &Rc<Self>, ui: &mut Ui, node: NodeId, index: usize) {
+        let is_highlighted = ui.focused().is_some() && ui.focused() == ui.children(node).get(index).copied();
+        if !is_highlighted || self.beside.get().is_some_and(|beside| beside.index == index) {
+            return;
+        }
+        self.close_beside(ui);
+        self.open(ui, node, index, false);
+    }
+
+    /// The first enabled item that has `key`, of this menu and of those in it.
+    fn item_with(&self, ui: &Ui, key: &Key) -> Option<MenuItem> {
+        fn find(ui: &Ui, item: &MenuItem, key: &Key) -> Option<MenuItem> {
+            match item.menu() {
+                Some(menu) => menu.items.iter().filter(|item| item.is_enabled(ui)).find_map(|item| find(ui, item, key)),
+                None => item.key().is_some_and(|k| k.is_press_of(key)).then(|| item.clone()),
+            }
+        }
+        let own = self.menu.items.iter().zip(&self.enabled);
+        own.filter(|&(_, enabled)| *enabled).find_map(|(item, _)| find(ui, item, key))
+    }
+
+    /// Whether a key belongs to an item of any of the open menus: it runs then.
+    fn run_key(&self, ui: &mut Ui, node: NodeId, key: &Key) -> bool {
+        if let Some(item) = self.item_with(ui, key) {
+            self.run(ui, node, &item);
+            return true;
+        }
+        self.from.as_ref().is_some_and(|(popup, node, _)| popup.run_key(ui, *node, key))
     }
 
     /// Down, Up, Home and End move the highlight over the items that can be
     /// chosen, and stop at the ends. A letter or digit moves it to the next
     /// one that starts with it, round the end. The key of an item runs it.
-    fn key(&self, ui: &mut Ui, node: NodeId, key: &Key) -> bool {
+    /// Right goes into the menu of an item, and Left and Escape back out of it.
+    fn key(self: &Rc<Self>, ui: &mut Ui, node: NodeId, key: &Key) -> bool {
         let can = |&i: &usize| self.enabled[i];
         let items = &self.menu.items;
         let rows = ui.children(node);
@@ -59,16 +164,34 @@ impl Popup {
         if at.is_some() && key.modifiers() == Default::default() && matches!(key.name.as_str(), "enter" | "space") {
             return false;
         }
-        if let Some(i) = (0..items.len()).filter(can).find(|&i| items[i].key().is_some_and(|k| k.is_press_of(key))) {
-            self.run(ui, node, i);
+        if self.run_key(ui, node, key) {
             return true;
         }
+        let is_plain = key.modifiers() == Default::default();
         let to = match key.name.as_str() {
+            "right" if is_plain => match at.filter(|&at| items[at].menu().is_some()) {
+                Some(at) => {
+                    self.open(ui, node, at, true);
+                    return true;
+                }
+                None => return false,
+            },
+            "left" | "escape" if is_plain => match &self.from {
+                Some((popup, node, index)) => {
+                    if let Some(&row) = ui.children(*node).get(*index) {
+                        popup.pointer.set(ui.pointer());
+                        ui.focus_visible(row);
+                    }
+                    popup.close_beside(ui);
+                    return true;
+                }
+                None => return false,
+            },
             "down" => (at.map_or(0, |at| at + 1)..rows.len()).find(can),
             "up" => (0..at.unwrap_or(rows.len())).rev().find(can),
             "home" => (0..rows.len()).find(can),
             "end" => (0..rows.len()).rev().find(can),
-            name if name.chars().count() == 1 && key.modifiers() == Default::default() => {
+            name if name.chars().count() == 1 && is_plain => {
                 let after = at.map_or(0, |at| at + 1);
                 let starts = |&i: &usize| items[i].title().to_lowercase().starts_with(&name.to_lowercase());
                 (after..rows.len()).chain(0..after).filter(can).find(starts)
@@ -78,17 +201,26 @@ impl Popup {
         if let Some(to) = to {
             self.pointer.set(ui.pointer());
             ui.focus_visible(rows[to]);
+            if self.beside.get().is_some_and(|beside| beside.index != to) {
+                self.close_beside(ui);
+            }
         }
         true
     }
 
     /// The highlight follows the pointer, so that there is one, whichever moves it.
-    fn hover(&self, ui: &mut Ui, row: NodeId, entered: bool) {
+    fn hover(self: &Rc<Self>, ui: &mut Ui, row: NodeId, index: usize, entered: bool) {
         if self.pointer.get().is_some_and(|at| ui.pointer() == Some(at)) {
             return;
         }
         if entered {
             ui.focus_visible(row);
+            if self.beside.get().is_some() || self.menu.items[index].menu().is_some() {
+                let popup = self.clone();
+                if let Some(menu) = ui.parent(row) {
+                    ui.after(menu, REST, move |ui, menu| popup.rest(ui, menu, index));
+                }
+            }
         } else if ui.focused() == Some(row) {
             ui.parent(row).into_iter().for_each(|menu| ui.focus(menu));
         }
@@ -105,7 +237,12 @@ impl Theme {
     /// as it fits: at the pointer for a context menu, which `El::on_press`
     /// opens, or under a button. It is a list of the titles with their keys at
     /// the right. `MenuItem::danger` is in the danger colour, and what
-    /// `MenuItem::enabled_when` says no to is grey and cannot be chosen.
+    /// `MenuItem::enabled_when` says no to is grey and cannot be chosen. An item
+    /// that `MenuItem::checked_when` says yes to has a check mark, and one of
+    /// `MenuItem::submenu` an arrow.
+    ///
+    /// The menu of an item opens beside it when the pointer rests on the item,
+    /// and by a click, Enter, Space or Right. Left and Escape close that one alone.
     ///
     /// A click, Enter, Space or the item's own key closes the menu, gives the
     /// focus back and runs the item. Down, Up, Home, End and the first letter
@@ -115,7 +252,7 @@ impl Theme {
     pub fn open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId {
         let room = ui.viewport();
         let el = self
-            .menu_box(ui, menu)
+            .menu_box(ui, menu, None)
             .absolute()
             .min_w(MIN_WIDTH.min(room.w - 2. * MARGIN))
             .max_w(MAX_WIDTH.min(room.w - 2. * MARGIN))
@@ -143,7 +280,7 @@ impl Theme {
     /// highlighted. Else it is as [`Theme::open_menu`].
     pub fn open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId {
         let width = ui.layout_size(owner).unwrap_or_default().w.max(MIN_WIDTH);
-        let el = self.menu_box(ui, menu).min_w(width).max_w(width.max(MAX_WIDTH));
+        let el = self.menu_box(ui, menu, None).min_w(width).max_w(width.max(MAX_WIDTH));
         // It would take the width of the owner for the least one.
         let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Start, match_width: false };
         let overlay = Overlay { modal: true, on_dismiss: Some(closes()), owner: Some(owner), anchor: Some(anchor) };
@@ -222,11 +359,16 @@ impl Theme {
         canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(w).h(h)
     }
 
-    /// The box of `menu` with its items, for an overlay.
-    fn menu_box(&self, ui: &Ui, menu: Menu) -> El {
+    /// The box of `menu` with its items, for an overlay. `from` is the item that opens it, if one of another menu does.
+    fn menu_box(&self, ui: &Ui, menu: Menu, from: Option<(Rc<Popup>, NodeId, usize)>) -> El {
         let enabled = menu.items.iter().map(|item| !item.is_separator() && item.is_enabled(ui)).collect();
-        let popup = Rc::new(Popup { menu, enabled, pointer: Cell::new(None) });
-        let rows: Vec<El> = (0..popup.menu.items.len()).map(|i| self.menu_row(&popup, i)).collect();
+        let checked: Vec<Option<bool>> = menu.items.iter().map(|item| item.is_checked(ui)).collect();
+        let theme = self.clone();
+        let popup = Rc::new(Popup { theme, menu, enabled, pointer: Cell::new(None), from, beside: Cell::new(None) });
+        // The titles stand under each other, whether or not their item can have a mark.
+        let marks = checked.iter().any(Option::is_some);
+        let row = |(i, &checked): (usize, &Option<bool>)| self.menu_row(&popup, i, marks.then_some(checked));
+        let rows: Vec<El> = checked.iter().enumerate().map(row).collect();
         let keys = popup.clone();
         div()
             .role(Role::Menu)
@@ -244,7 +386,9 @@ impl Theme {
             .children(rows)
     }
 
-    fn menu_row(&self, popup: &Rc<Popup>, index: usize) -> El {
+    /// The row of an item. `mark` is there when the menu has room for check marks, and says whether the item is on
+    /// when it can be.
+    fn menu_row(&self, popup: &Rc<Popup>, index: usize, mark: Option<Option<bool>>) -> El {
         let item = &popup.menu.items[index];
         if item.is_separator() {
             return div().flex_shrink_0().px(10.).py(PADDING).child(div().h(1.).bg(self.border));
@@ -255,6 +399,12 @@ impl Theme {
             (true, true) => self.danger,
             (true, false) => self.text,
         };
+        let mut title = text(item.title()).truncate().flex_1().text_color(ink);
+        if let Some(on) = mark {
+            let mark = canvas(move |c: &mut Canvas| check_mark(c, ink)).size(MARK).flex_shrink_0();
+            let mark = mark.when(on != Some(true), |mark| mark.opacity(0.));
+            title = div().flex_row().flex_1().min_w_0().items_center().gap(MARK_GAP).child(mark).child(title);
+        }
         let row = div()
             .role(Role::MenuItem)
             .access_label(item.title())
@@ -266,8 +416,13 @@ impl Theme {
             .px(10.)
             .rounded(self.radius)
             .text_size(self.text_size)
-            .child(text(item.title()).truncate().flex_1().text_color(ink))
-            .children(item.key().map(|key| self.menu_key(key, enabled)));
+            .when(mark.flatten().is_some(), |row| row.access_value(AccessValue::Toggled(mark == Some(Some(true)))))
+            .child(title)
+            .children(item.key().map(|key| self.menu_key(key, enabled)))
+            .when(item.menu().is_some(), |row| {
+                let ink = if enabled { self.muted } else { ink };
+                row.access_expanded(false).child(self.arrow_down(ink).rotate(-90.))
+            });
         if !enabled {
             return row.access_disabled();
         }
@@ -275,10 +430,10 @@ impl Theme {
         row.focusable()
             .focus_bg(self.hover)
             .active_bg(self.pressed)
-            .on_hover(move |ui, row, entered| hover.hover(ui, row, entered))
+            .on_hover(move |ui, row, entered| hover.hover(ui, row, index, entered))
             .on_click(move |ui, row| {
                 if let Some(node) = ui.parent(row) {
-                    click.run(ui, node, index);
+                    click.take(ui, node, index);
                 }
             })
     }
@@ -294,8 +449,9 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use organza::{Event, Key, Menu, MenuItem, NodeId, Point, Role, Slot, Ui, div, point};
+    use organza::{AccessValue, Event, Key, Menu, MenuItem, NodeId, Point, Role, Slot, Ui, div, point};
 
+    use super::REST;
     use crate::Theme;
     use crate::test_support::*;
 
@@ -658,5 +814,161 @@ mod tests {
         assert_eq!(heard, [button("Save", None), button("More ways to save", Some(false))]);
         let height = |id| ui.layout_size(id).map(|size| size.h);
         assert_eq!(height(first), height(second));
+    }
+
+    /// A menu at the left of the window with Open, then Sort, which holds Name, with a check mark, Size, with none,
+    /// and More, which holds Kind with Command-K, and then Close.
+    fn nested(runs: &Log) -> (Ui, NodeId, NodeId) {
+        nested_at(runs, 600., point(10., 10.))
+    }
+
+    fn nested_at(runs: &Log, width: f32, at: Point) -> (Ui, NodeId, NodeId) {
+        let slot = Slot::default();
+        let mut ui = ui_with(div().size_full().focusable().slot(&slot));
+        ui.set_viewport(organza::size(width, 300.), 1.);
+        let page = slot.get().unwrap();
+        ui.focus(page);
+        let item = |title: &'static str| {
+            let runs = runs.clone();
+            MenuItem::new(title, move |_: &mut Ui| runs.borrow_mut().push(title))
+        };
+        let kind = Key { name: "k".into(), command: true, ..Default::default() };
+        let more = Menu::new("More").item(item("Kind").shortcut(kind));
+        let sort = Menu::new("Sort")
+            .item(item("Name").checked_when(|_| true))
+            .item(item("Size").checked_when(|_| false))
+            .submenu(more);
+        let menu = Menu::new("View").item(item("Open")).submenu(sort).item(item("Close"));
+        let menu = Theme::light().open_menu(&mut ui, at, menu);
+        ui.prepare();
+        (ui, page, menu)
+    }
+
+    /// The title of the highlighted item.
+    fn highlight(ui: &Ui) -> String {
+        let focused = ui.access_tree().into_iter().find(|n| n.focused && n.role == Role::MenuItem);
+        focused.map_or(String::new(), |n| n.label)
+    }
+
+    /// Goes to the row `index` of `menu` and stays for a second.
+    fn rest_on(ui: &mut Ui, menu: NodeId, index: usize) {
+        let at = centre(ui, child(ui, menu, index));
+        move_to(ui, at);
+        settle(ui);
+    }
+
+    #[test]
+    fn right_goes_into_a_submenu_and_left_and_escape_go_back() {
+        let runs = Log::default();
+        let (mut ui, _, menu) = nested(&runs);
+        for name in ["down", "down", "right"] {
+            assert!(key(&mut ui, name), "{name}");
+        }
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().len()), ("Name", 2));
+        assert!(!key(&mut ui, "right"), "Name opens nothing");
+        key(&mut ui, "end");
+        key(&mut ui, "enter");
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().len()), ("Kind", 3));
+        key(&mut ui, "left");
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().len()), ("More", 2));
+        key(&mut ui, "escape");
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().as_slice()), ("Sort", &[menu][..]));
+        key(&mut ui, "escape");
+        assert!(ui.overlays().is_empty() && runs.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_item_of_a_submenu_closes_all_menus_gives_the_focus_back_and_runs() {
+        let runs = Log::default();
+        let (mut ui, page, _) = nested(&runs);
+        for name in ["s", "right", "m", "right", "enter"] {
+            assert!(key(&mut ui, name), "{name}");
+        }
+        assert!(ui.overlays().is_empty());
+        assert_eq!((runs.borrow().as_slice(), ui.focused()), (&["Kind"][..], Some(page)));
+        let (mut ui, page, menu) = nested(&runs);
+        rest_on(&mut ui, menu, 1);
+        let size = child(&ui, ui.overlays()[1], 1);
+        click_on(&mut ui, size);
+        assert!(ui.overlays().is_empty());
+        assert_eq!((runs.borrow().as_slice(), ui.focused()), (&["Kind", "Size"][..], Some(page)));
+    }
+
+    #[test]
+    fn the_key_of_an_item_runs_it_from_any_of_the_open_menus() {
+        let kind = Key { name: "k".into(), command: true, ..Default::default() };
+        for way in [&[][..], &["s", "right"], &["s", "right", "m", "right"]] {
+            let runs = Log::default();
+            let (mut ui, ..) = nested(&runs);
+            way.iter().for_each(|name| _ = key(&mut ui, name));
+            assert!(ui.key(&kind));
+            assert_eq!((runs.borrow().as_slice(), ui.overlays().len()), (&["Kind"][..], 0), "after {way:?}");
+        }
+    }
+
+    #[test]
+    fn a_submenu_opens_beside_its_item_when_the_pointer_rests_there_and_closes_when_it_rests_elsewhere() {
+        let (mut ui, _, menu) = nested(&Log::default());
+        let sort = child(&ui, menu, 1);
+        let from = ui.bounds(menu).map(|menu| point(menu.x, menu.y)).unwrap();
+        let shows = move |ui: &Ui| filled_with_from(ui, sort, Theme::light().hover, from);
+        let at = centre(&ui, sort);
+        move_to(&mut ui, at);
+        assert_eq!(ui.overlays().len(), 1, "not at once");
+        settle(&mut ui);
+        let opened = ui.overlays()[1];
+        let (row, name) = (ui.bounds(sort).unwrap(), child(&ui, opened, 0));
+        assert_eq!(ui.drawn_bounds(name).unwrap().y, row.y, "its first item stands beside the item");
+        assert!(ui.drawn_bounds(opened).unwrap().x >= row.right());
+        // On the way there the pointer crosses the item below.
+        let close = centre(&ui, child(&ui, menu, 2));
+        move_to(&mut ui, close);
+        let name = ui.drawn_bounds(name).unwrap();
+        move_to(&mut ui, point(name.x + 20., name.y + 10.));
+        settle(&mut ui);
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().len()), ("Name", 2), "it stays open");
+        assert!(shows(&ui), "its item still shows that it is open");
+        let open = centre(&ui, child(&ui, menu, 0));
+        move_to(&mut ui, open);
+        ui.advance_to(std::time::Instant::now() + 9 * REST);
+        ui.prepare();
+        assert_eq!((highlight(&ui).as_str(), ui.overlays().len()), ("Open", 1));
+        assert!(!shows(&ui));
+        ui.prepare();
+        assert!(!ui.wants_frame(), "it rests");
+    }
+
+    #[test]
+    fn a_click_opens_a_submenu_at_once_and_a_press_outside_closes_all() {
+        let (mut ui, page, menu) = nested(&Log::default());
+        let sort = child(&ui, menu, 1);
+        click_on(&mut ui, sort);
+        assert_eq!(ui.overlays().len(), 2);
+        click_on(&mut ui, sort);
+        assert_eq!(ui.overlays().len(), 2, "a second click leaves it open");
+        press(&mut ui, point(390., 290.));
+        assert_eq!((ui.overlays().len(), ui.focused()), (0, Some(page)));
+    }
+
+    #[test]
+    fn a_submenu_goes_to_the_left_where_the_right_has_no_room() {
+        let (mut ui, _, menu) = nested_at(&Log::default(), 400., point(390., 290.));
+        rest_on(&mut ui, menu, 1);
+        let (first, second) = (ui.bounds(menu).unwrap(), ui.drawn_bounds(ui.overlays()[1]).unwrap());
+        // The window is too narrow for two menus side by side, and has more room at the left.
+        assert_eq!((first.right(), second.x), (392., 8.));
+        assert!(second.y >= 0. && second.bottom() <= 300., "{second:?}");
+    }
+
+    #[test]
+    fn check_marks_and_submenus_are_told_to_screen_readers() {
+        let (mut ui, _, menu) = nested(&Log::default());
+        let find = |ui: &Ui, label: &str| ui.access_tree().into_iter().find(|n| n.label == label).unwrap();
+        assert_eq!((find(&ui, "Sort").expanded, find(&ui, "Open").expanded), (Some(false), None));
+        rest_on(&mut ui, menu, 1);
+        assert_eq!(find(&ui, "Sort").expanded, Some(true));
+        let value = |label| find(&ui, label).value;
+        assert_eq!((value("Name"), value("Size")), (AccessValue::Toggled(true), AccessValue::Toggled(false)));
+        assert_eq!(value("More"), AccessValue::None);
     }
 }

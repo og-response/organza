@@ -1,4 +1,4 @@
-//! The bytecode in `shaders` is what the compiler makes of `shader.hlsl` now.
+//! The bytecode in `shaders` is what the compiler makes of `shader.hlsl` and `fill.hlsl` now.
 //! With `ORGANZA_WRITE_SHADERS=1` the test writes it there.
 
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -73,9 +73,9 @@ impl Compiler {
         }
     }
 
-    /// The bytecode of `shader`, a vertex shader or a pixel shader.
-    fn code(&self, shader: &Shader, vertex: bool) -> Vec<u8> {
-        let source = include_str!("../../shader.hlsl").replace("\r\n", "\n");
+    /// The bytecode of `shader`, a vertex shader or a pixel shader of `source`.
+    fn code(&self, source: &str, shader: &Shader, vertex: bool) -> Vec<u8> {
+        let source = source.replace("\r\n", "\n");
         let kinds = CString::new(format!("{:#x}", shader.kinds)).expect("no zero in a number");
         let one = c"1";
         let mut macros = vec![Macro { name: c"KINDS".as_ptr(), value: kinds.as_ptr() }];
@@ -126,13 +126,15 @@ fn the_bytecode_is_made_from_the_shader_as_it_is() {
     let compiler = Compiler::load();
     let write = std::env::var("ORGANZA_WRITE_SHADERS").is_ok_and(|v| v == "1");
     let shaders = VERTEX.iter().map(|s| (s, true)).chain(PIXEL.iter().map(|s| (s, false)));
-    for (shader, vertex) in shaders.chain(STEP.iter().zip([true, false])) {
-        let made = compiler.code(shader, vertex);
+    let shaders = shaders.chain(STEP.iter().zip([true, false])).map(|s| (include_str!("../../shader.hlsl"), s));
+    let fills = FILL.iter().map(|s| (include_str!("../../fill.hlsl"), (s, true)));
+    for (source, (shader, vertex)) in shaders.chain(fills) {
+        let made = compiler.code(source, shader, vertex);
         if write {
             fs::write(path(shader), &made).expect("the bytecode is written");
         } else {
-            let hint = "run this test with ORGANZA_WRITE_SHADERS=1 after a change of shader.hlsl";
-            assert!(made == shader.code, "{} is not made from shader.hlsl: {hint}", shader.name);
+            let hint = "run this test with ORGANZA_WRITE_SHADERS=1 after a change of the HLSL";
+            assert!(made == shader.code, "{} is not made from its HLSL: {hint}", shader.name);
         }
     }
 }

@@ -14,8 +14,8 @@ In this folder, or under the same address if you read this on the web:
 
 - `references/api.md`: every public name with its signature and one sentence. **If it is not there, it does not exist.**
   Search it, do not read it whole: `grep -n "scroll" references/api.md`.
-- `references/recipes.md`: 29 whole pieces that compile: a page from its state, panes, form, errors in a form, dialog, menu, list with search, long list, table, tree,
-  number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a card
+- `references/recipes.md`: 33 whole pieces that compile: a page from its state, panes, form, errors in a form, dialog, menu, list with search, long list, table, tree,
+  number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a moving background, a card
   with people and what to show when there is none.
 - `assets/starter/`: a small finished app with a model, a page, tests and `--shot`. Copy it to begin a new one. Its `Cargo.toml`
   takes Organza from GitHub; if the project already names the crates another way, keep that.
@@ -137,6 +137,10 @@ control of a form, in place of a text and a border of your own.
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
 of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
 `organza-terminal`, which runs the shell of the user, or any `Command`.
+
+A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
+first page, a cover or an empty place, and not under text to read.
+
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
@@ -150,8 +154,10 @@ sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:
 that tells only of what the user did.
 
-Not there: cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, two axes or a zoom in a chart, and submenus. Nor does the system say when light turns to dark while the app runs: read
+A table and a tree also have several selected rows (`on_select_rows`, `on_select_items`), icons (`Table::icon`, `TreeItem::icon`)
+and rows that the user drags (`on_move`). A menu has submenus (`Menu::submenu`) and check marks (`MenuItem::checked_when`).
+
+Not there: cells of a table that are widgets or that are edited, and two axes or a zoom in a chart. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

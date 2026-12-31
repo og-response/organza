@@ -372,6 +372,7 @@ impl Ui {
                     return true;
                 }
                 self.pointer = Some(pos);
+                self.wake_shaders();
                 let dragged = self.drag_to(pos) | self.drag_selection(pos);
                 let moved = self.move_node_drag(pos);
                 let carried = self.move_value(pos);
@@ -381,6 +382,7 @@ impl Ui {
             }
             Event::MouseExit => {
                 self.pointer = None;
+                self.wake_shaders();
                 let ended = self.end_node_drag(self.node_drag_at);
                 let cancelled = self.leave_value();
                 self.release_drag();

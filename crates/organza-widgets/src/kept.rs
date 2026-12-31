@@ -191,10 +191,13 @@ mod tests {
             let table = theme.table([Column::new("Row", 80.), Column::new("Column", 80.)], 30, |row, column| {
                 format!("{row} {column}")
             });
+            let icon = an_icon();
+            let table = table.icon(1, move |row| (row % 3 > 0).then_some(icon));
             Box::new(move || table.el())
         },
         |theme| {
-            let tree = theme.tree((0..30).map(|id| TreeItem::new(id, format!("item {id}"))));
+            let icon = an_icon();
+            let tree = theme.tree((0..30).map(|id| TreeItem::new(id, format!("item {id}")).icon(icon)));
             Box::new(move || tree.el())
         },
     ];
