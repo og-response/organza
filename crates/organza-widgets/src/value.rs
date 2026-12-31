@@ -233,12 +233,7 @@ mod tests {
     /// How a page looks and what a screen reader hears of its widget.
     fn look(ui: &mut Ui) -> (Vec<String>, String) {
         ui.prepare();
-        let drawn = (0..ui.layer_slots() as u32)
-            .filter(|&l| ui.layer_live(l))
-            // A text that became shorter leaves places with nothing in them.
-            .flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| i.rect != [0.; 4]).map(|i| format!("{i:?}")))
-            .collect();
-        (drawn, format!("{:?}", ui.access(widget(ui)).map(|a| a.value.clone())))
+        (all_drawn(ui), format!("{:?}", ui.access(widget(ui)).map(|a| a.value.clone())))
     }
 
     /// A widget set to `to` looks as one made with `to`, and nothing told the app of a change.

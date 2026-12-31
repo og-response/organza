@@ -57,10 +57,8 @@ pub(crate) trait Listed: Sized + 'static {
     fn moved(self: &Rc<Self>, ui: &mut Ui, spot: Spot) {
         let _ = (ui, spot);
     }
-    /// The same list in other places of the page. What changes in this one changes there too.
-    fn others(&self, _: &Ui) -> Vec<Rc<Self>> {
-        Vec::new()
-    }
+    /// Runs `change` on the same list in other places. What changes in this one changes there too.
+    fn elsewhere(&self, _: &mut Ui, _change: impl Fn(&Rc<Self>, &mut Ui) + Clone + 'static) {}
 }
 
 /// A point among the rows: how far from their left, and how many rows down. 1.5 is the middle of the second row.
@@ -187,17 +185,13 @@ pub(crate) struct Rows<P> {
     /// Whether the view is scrolled to where the list was on the page before.
     is_placed: Cell<bool>,
     shape: GridShape,
+    /// Whether the rows have round corners, as they do when there is space around them.
+    is_round: bool,
     pub listing: Rc<Listing>,
     /// The line or the frame that shows where carried rows go.
     goal: Cell<Option<NodeId>>,
-    look: Given<Look>,
-}
-
-struct Look {
-    chosen: Color,
-    hover: Color,
-    radius: f32,
-    goal: Color,
+    /// The theme of these nodes. The same list may be in another place in another theme.
+    theme: Given<Theme>,
 }
 
 impl<P: 'static> Rows<P> {
@@ -209,15 +203,37 @@ impl<P: 'static> Rows<P> {
             grid: RefCell::new(None),
             is_placed: Cell::new(false),
             shape: GridShape::rows(height).padding(inset, inset, inset),
+            is_round: inset > 0.,
             listing,
             goal: Cell::new(None),
-            look: Given::new(Look {
-                chosen: theme.pressed,
-                hover: theme.hover,
-                radius: if inset > 0. { theme.radius } else { 0. },
-                goal: theme.focus,
-            }),
+            theme: Given::new(theme.clone()),
         }
+    }
+
+    pub fn theme(&self) -> Rc<Theme> {
+        self.theme.get()
+    }
+
+    /// How round the corners of a row are.
+    fn radius(&self) -> f32 {
+        if self.is_round { self.theme().radius } else { 0. }
+    }
+
+    /// Goes on in the theme of `next`, which a view drew here. Returns whether that is another one: then the rows are gone,
+    /// and an update or a reset has to follow.
+    pub fn go_on(&self, ui: &mut Ui, next: &Rows<P>) -> bool {
+        let is_other = self.theme.go_on(&next.theme);
+        // A row that is carried goes too, and nothing tells of the end of its drag then.
+        if is_other && let Some(goal) = self.goal.take() {
+            ui.remove(goal);
+        }
+        if is_other
+            && let Ok(mut grid) = self.grid.try_borrow_mut()
+            && let Some(mut grid) = grid.take()
+        {
+            grid.clear(ui);
+        }
+        is_other
     }
 
     pub fn at(&self) -> Option<usize> {
@@ -306,8 +322,8 @@ impl<P: 'static> Rows<P> {
 
     /// Fills `row` or not, by whether it is a chosen one.
     fn mark(&self, ui: &mut Ui, row: NodeId, on: bool) {
-        let Look { chosen, hover, .. } = *self.look.get();
-        let (bg, over) = if on { (chosen, chosen) } else { (Color::TRANSPARENT, hover) };
+        let theme = self.theme();
+        let (bg, over) = if on { (theme.pressed, theme.pressed) } else { (Color::TRANSPARENT, theme.hover) };
         ui.set_bg(row, bg);
         ui.set_hover(row, |r| r.bg = Some(over));
         ui.set_access(row, |a| a.selected = on);
@@ -330,9 +346,8 @@ pub(crate) fn movable<L: Listed>(list: impl Fn() -> Rc<L> + 'static, view: El) -
             && ui.dragged().is_some_and(|row| ui.parent(row) == Some(body))
         {
             // A line is no more than its border.
-            let Look { goal, radius, .. } = *rows.look.get();
-            let el =
-                div().absolute().ignore_pointer().access_hidden().rounded(radius).border(LINE / 2.).border_color(goal);
+            let el = div().absolute().ignore_pointer().access_hidden().rounded(rows.radius()).border(LINE / 2.);
+            let el = el.border_color(rows.theme().focus);
             if let Some(goal) = ui.append(body, el) {
                 rows.goal.set(Some(goal));
                 follow(&list, ui, goal);
@@ -415,7 +430,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
     let (Some(view), Some(body)) = (rows.view.get(), rows.body.get()) else { return };
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return };
     let grid = grid.get_or_insert_with(|| VirtualGrid::new(body, rows.shape));
-    // The app may have changed the list in another window, which cannot reach these rows.
+    // What changed the list in another window reaches these rows only when its event is over.
     if grid.count() != rows.count() {
         grid.set_count(rows.count());
     }
@@ -432,7 +447,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
         rows.listing.note_scroll(ui, view);
     }
     let mut make = |_: &mut Ui| {
-        let (look, (el, parts)) = (rows.look.get(), list.make());
+        let (theme, (el, parts)) = (rows.theme(), list.make());
         let index = Rc::new(Cell::new(usize::MAX));
         let (pressed, at) = (list.clone(), index.clone());
         let (clicked, up) = (list.clone(), index.clone());
@@ -444,7 +459,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
                 }
             })
         });
-        let el = el.role(Role::ListItem).rounded(look.radius).hover_bg(look.hover).on_press(move |ui, _, press| {
+        let el = el.role(Role::ListItem).rounded(rows.radius()).hover_bg(theme.hover).on_press(move |ui, _, press| {
             if press.button == organza::PointerButton::Primary {
                 pressed.press(ui, at.get(), press);
             }
@@ -474,23 +489,10 @@ pub(crate) fn reset_to<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: O
     listing.from.set(at);
     listing.pending.set(None);
     listing.chosen.replace(chosen);
-    let others = list.others(ui);
-    let lists = || std::iter::once(list).chain(&others);
-    lists().for_each(|list| list.rows().count_again());
-    lists().for_each(|list| update(list, ui));
-}
-
-/// Has the rows made anew in the look of `next`. A reset has to follow.
-pub(crate) fn renew<L: Listed>(list: &Rc<L>, ui: &mut Ui, next: &L) {
-    for list in std::iter::once(list).chain(&list.others(ui)) {
-        let rows = list.rows();
-        rows.look.take(&next.rows().look);
-        if let Ok(mut grid) = rows.grid.try_borrow_mut()
-            && let Some(mut grid) = grid.take()
-        {
-            grid.clear(ui);
-        }
-    }
+    list.rows().count_again();
+    list.elsewhere(ui, |other, _| other.rows().count_again());
+    update(list, ui);
+    list.elsewhere(ui, update);
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
@@ -514,7 +516,7 @@ pub(crate) fn put<L: Listed>(list: &Rc<L>, ui: &mut Ui, chosen: Ranges) -> bool 
         return false;
     }
     rows.mark_others(ui, &before);
-    list.others(ui).iter().for_each(|other| other.rows().mark_others(ui, &before));
+    list.elsewhere(ui, move |other, ui| other.rows().mark_others(ui, &before));
     true
 }
 

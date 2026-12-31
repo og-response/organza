@@ -772,15 +772,10 @@ fn an_editor_on_the_page_and_in_a_dialog_shows_each_change_in_both() {
         ui.scroll_to(*view, y);
     }
     settle(&mut ui);
-    // The rows are made anew in other colours. Each place stays where it is.
+    // The rows on the page are made anew in other colours. Each place stays where it is.
     view.update(&mut ui, |now| *now = Theme::dark());
     settle(&mut ui);
     assert_eq!(views.map(|view| ui.scroll_y(view).unwrap()), [900., 300.]);
-    let light = Theme::light();
-    assert!(
-        !focus_drawn(&ui, light.text) && !focus_drawn(&ui, light.code_colors().number),
-        "no row has the old colours"
-    );
     // Another look and other code before the next frame.
     view.update(&mut ui, |now| *now = Theme::light());
     editor().select(&mut ui, CodePlace::new(99, 0)..CodePlace::new(99, 7));
@@ -816,5 +811,247 @@ fn an_editor_in_two_windows_draws_no_line_that_is_gone() {
         let view = editor.page(ui).view.get().unwrap();
         ui.scroll_to(view, 2000.);
         settle(ui);
+    }
+}
+
+/// What the numbers and the lines in view say, from the top.
+fn numbered(ui: &Ui, editor: &CodeEditor) -> Vec<(String, String)> {
+    let page = editor.page(ui);
+    let rows = page.rows.borrow();
+    let rows = rows.as_ref().expect("rows");
+    let words = |id: NodeId| ui.text(id).expect("a live row").to_string();
+    let mut cells: Vec<_> = rows.lines.cells().iter().collect();
+    cells.sort_by_key(|cell| cell.index);
+    let number = |index: usize| words(rows.numbers.as_ref().unwrap().cell(index).expect("a number").node);
+    cells.into_iter().map(|cell| (number(cell.index).trim().to_string(), words(cell.node))).collect()
+}
+
+#[test]
+fn an_editor_in_two_windows_shows_each_change_in_both() {
+    let last: Last = Rc::default();
+    let held = last.clone();
+    let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+        let editor = theme.code_editor("rust", "a\nb\nc\nd\ne\nf\ng\nh");
+        held.replace(Some(editor.clone()));
+        div().child(editor.el().w(300.).h(200.))
+    });
+    let editor = || last.borrow().clone().expect("an editor");
+    let mut windows = [ui_with(view.el()), ui_with(div())];
+    let (root, others) = (windows[1].root(), (0..5).map(|_| div().h(1.)));
+    windows[1].append(root, div().flex_col().children(others).child(editor().el().w(300.).h(200.)));
+    hear(&mut windows);
+    let both = |windows: &[Ui; 2], lines: &str| {
+        let lines: Vec<_> = lines.split(' ').enumerate().map(|(i, line)| ((i + 1).to_string(), line.into())).collect();
+        for ui in windows {
+            assert_eq!(numbered(ui, &editor()), lines);
+        }
+    };
+    both(&windows, "a b c d e f g h");
+    for (at, lines) in [(0, "x a b c d e f g h"), (1, "x x a b c d e f g h")] {
+        editor().focus(&mut windows[at]);
+        editor().select(&mut windows[at], CodePlace::new(0, 0)..CodePlace::new(0, 0));
+        insert(&mut windows[at], "x\n");
+        assert_eq!(numbered(&windows[at], &editor()).len(), lines.split(' ').count(), "at once where the user is");
+        hear(&mut windows);
+        both(&windows, lines);
+    }
+    view.update(&mut windows[0], |now| *now = Theme::dark());
+    windows[0].prepare();
+    hear(&mut windows);
+    both(&windows, "x x a b c d e f g h");
+}
+
+#[test]
+fn an_editor_in_a_new_look_is_drawn_as_one_that_is_made_in_it() {
+    type Look = (Theme, CodeOptions);
+    let code = "a\n\tb 1\n".repeat(20);
+    let options = CodeOptions::default;
+    let looks = [
+        (Theme::light(), options()),
+        (Theme::dark(), options()),
+        (Theme::dark(), CodeOptions { text_size: 20., ..options() }),
+        (Theme::light(), CodeOptions { tab: 8, text_size: 9., ..options() }),
+        (Theme::light(), CodeOptions { tab: 2, colors: Some(CodeColors::dark()), ..options() }),
+        (Theme::dark(), options()),
+    ];
+    for composed in [None, Some("n")] {
+        // The view makes the editor anew in one window, and the app has put it into another one.
+        let open = |look: &Look| {
+            let last: Last = Rc::default();
+            let (held, code) = (last.clone(), code.clone());
+            let view = View::new(look.clone(), move |(theme, options): &Look, _: &View<Look>| {
+                let editor = theme.code_editor("rust", code.as_str()).options(options.clone());
+                held.replace(Some(editor.clone()));
+                div().child(editor.el().w(300.).h(200.))
+            });
+            let mut windows = [ui_with(view.el()), ui_with(div())];
+            let (root, editor) = (windows[1].root(), last.borrow().clone().expect("an editor"));
+            windows[1].append(root, div().child(editor.el().w(300.).h(200.)));
+            editor.focus(&mut windows[0]);
+            editor.select(&mut windows[0], CodePlace::new(1, 2)..CodePlace::new(1, 2));
+            composed.into_iter().for_each(|text| mark(&mut windows[0], text));
+            hear(&mut windows);
+            for ui in &mut windows {
+                let code = editor.page(ui).view.get().expect("a view");
+                ui.scroll_to(code, 30.);
+                settle(ui);
+            }
+            (windows, view)
+        };
+        // The input itself is not drawn, but a system asks where it is.
+        let seen = |ui: &Ui| (all_drawn(ui), ui.focused_input().and_then(|input| ui.bounds(input)));
+        let (mut windows, view) = open(&looks[0]);
+        let input = windows[0].focused_input();
+        for look in &looks {
+            view.update(&mut windows[0], |now| *now = look.clone());
+            windows[0].prepare();
+            hear(&mut windows);
+            // Another input would have the input method drop what it composes.
+            assert_eq!((windows[0].focused_input(), marked(&windows[0]).as_deref()), (input, composed));
+            assert_eq!(seen(&windows[0]), seen(&open(look).0[0]), "{look:?}");
+            // The ground there has the first theme still, and so have the letters on it.
+            let there = (Theme::light(), CodeOptions { colors: None, ..look.1.clone() });
+            assert_eq!(seen(&windows[1]), seen(&open(&there).0[1]), "{look:?}");
+        }
+    }
+}
+
+/// One step of an input method, and then a frame.
+fn mark(ui: &mut Ui, text: &str) {
+    ui.edit(EditCommand::Mark { text: text.into(), selected: text.len()..text.len() });
+    settle(ui);
+}
+
+#[test]
+fn what_an_input_method_composes_goes_on_while_the_editor_comes_to_other_places_and_leaves_them() {
+    let (mut ui, editor) = editor("ab");
+    let (dialog, root) = (Slot::default(), ui.root());
+    mark(&mut ui, "n");
+    ui.append(root, div().slot(&dialog).child(editor.el().w(300.).h(90.)));
+    settle(&mut ui);
+    mark(&mut ui, "ni");
+    let mut window = page(&editor);
+    mark(&mut ui, "nih");
+    assert_eq!(editor.text(), "nihab");
+    ui.remove(dialog.get().expect("a dialog"));
+    // The other window gets the focus and loses it, which ends nothing here.
+    editor.focus(&mut window);
+    settle(&mut window);
+    window.blur();
+    settle(&mut window);
+    mark(&mut ui, "niha");
+    ui.edit(EditCommand::Insert("\u{4f60}".into()));
+    assert_eq!(editor.text(), "\u{4f60}ab");
+}
+
+#[test]
+fn what_is_composed_in_one_place_stays_when_the_user_types_in_another_one() {
+    let (mut ui, editor) = editor("ab");
+    let mut window = page(&editor);
+    mark(&mut ui, "ni");
+    editor.focus(&mut window);
+    insert(&mut window, "x");
+    assert_eq!(editor.text(), "nixab");
+    mark(&mut window, "h");
+    mark(&mut window, "ha");
+    assert_eq!(editor.text(), "nixhaab");
+    // The one that composed leaves the page, and another place is there still.
+    let (dialog, root) = (Slot::default(), window.root());
+    window.append(root, div().slot(&dialog).child(editor.el().w(300.).h(90.)));
+    settle(&mut window);
+    editor.focus(&mut window);
+    mark(&mut window, "o");
+    window.remove(dialog.get().expect("a dialog"));
+    editor.focus(&mut window);
+    insert(&mut window, "y");
+    assert_eq!(editor.text(), "nixhaoyab");
+}
+
+#[test]
+fn what_is_composed_stays_as_it_is_when_its_place_goes() {
+    let is_composing = |editor: &CodeEditor| editor.0.get().buffer().composing.is_some();
+    let (mut ui, editor) = editor("ab");
+    let root = ui.root();
+    mark(&mut ui, "n");
+    // A handler may hold on to what it was called for.
+    let held = editor.page(&ui);
+    ui.clear_children(root);
+    come_back(&mut ui, &editor);
+    assert!(!is_composing(&editor));
+    drop(held);
+    let dialog = Slot::default();
+    ui.append(root, div().slot(&dialog).child(editor.el().w(300.).h(90.)));
+    settle(&mut ui);
+    editor.focus(&mut ui);
+    mark(&mut ui, "o");
+    ui.remove(dialog.get().expect("a dialog"));
+    settle(&mut ui);
+    // The place that is there still loses the focus.
+    editor.focus(&mut ui);
+    settle(&mut ui);
+    ui.blur();
+    settle(&mut ui);
+    assert!(!is_composing(&editor));
+}
+
+/// What is marked in the input that has the focus.
+fn marked(ui: &Ui) -> Option<String> {
+    let input = ui.focused_input()?;
+    Some(ui.input_text(input)?[ui.input_marked(input)?].to_string())
+}
+
+#[test]
+fn what_is_composed_goes_on_while_a_view_here_or_in_another_window_draws_again() {
+    for at in [0, 1] {
+        let last: Last = Rc::default();
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let editor = theme.code_editor("rust", "ab");
+            held.replace(Some(editor.clone()));
+            div().child(editor.el().w(300.).h(200.))
+        });
+        let editor = || last.borrow().clone().expect("an editor");
+        let mut windows = [ui_with(view.el()), ui_with(div().child(editor().el().w(300.).h(200.)))];
+        editor().focus(&mut windows[at]);
+        hear(&mut windows);
+        mark(&mut windows[at], "n");
+        let input = windows[at].focused_input();
+        // As after `on_change`, with another look, and back in the first one.
+        for theme in [Theme::light(), Theme::dark(), Theme::light(), Theme::dark()] {
+            view.update(&mut windows[0], |now| *now = theme);
+            hear(&mut windows);
+            assert_eq!(marked(&windows[at]).as_deref(), Some("n"), "window {at}");
+            // A system drops what is composed when the focus goes to another node.
+            assert_eq!(windows[at].focused_input(), input);
+            let other = editor().page(&windows[1 - at]).input.get().expect("an input");
+            assert_eq!(windows[1 - at].input_marked(other), None, "it is composed in one window alone");
+        }
+        mark(&mut windows[at], "ni");
+        assert_eq!((editor().text().as_str(), marked(&windows[at]).as_deref()), ("niab", Some("ni")));
+        windows[at].edit(EditCommand::Unmark);
+        hear(&mut windows);
+        assert_eq!(windows[at].focused_input(), input);
+        mark(&mut windows[at], "x");
+        assert_eq!((editor().text().as_str(), marked(&windows[at]).as_deref()), ("nixab", Some("x")));
+    }
+}
+
+#[test]
+fn what_is_composed_is_marked_whole_behind_a_tab_and_past_the_last_letter_that_is_drawn() {
+    let long = "\u{e9}".repeat(SHOWN);
+    let odd = format!("a{long}");
+    for (code, column, place) in [("\tab", 2, 5), (&long, long.len(), SHOWN), (&odd, odd.len(), SHOWN - 1)] {
+        let (mut ui, editor) = editor(code);
+        editor.select(&mut ui, CodePlace::new(0, column)..CodePlace::new(0, column));
+        ui.edit(EditCommand::Mark { text: "\u{4f60}\u{597d}".into(), selected: 0..3 });
+        assert_eq!(marked(&ui).as_deref(), Some("\u{4f60}\u{597d}"));
+        // The part that the input method works on is selected.
+        let input = ui.focused_input().unwrap();
+        assert_eq!(
+            (ui.input_marked(input), ui.input_selection(input)),
+            (Some(place..place + 6), Some(place..place + 3))
+        );
+        mark(&mut ui, "");
+        assert_eq!((editor.text().as_str(), marked(&ui)), (code, None));
     }
 }

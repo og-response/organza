@@ -241,7 +241,7 @@ impl Table {
     pub fn el(&self) -> El {
         let state = self.0.draw(State::new);
         let shared = Local::of(&state);
-        let theme = self.0.get().theme.get();
+        let theme = state.rows.theme();
         let titles = (0..self.0.get().columns.len()).map(|column| state.title(&shared, column));
         let head = div().slot(&state.head).flex_row().min_w(state.width()).children(titles);
         let (follow, keys, rows) = (shared.clone(), shared.clone(), shared.clone());
@@ -347,7 +347,7 @@ impl State {
 
     fn title(&self, shared: &Local<Rc<State>>, column: usize) -> El {
         let source = &self.source;
-        let theme = source.theme.get();
+        let theme = self.rows.theme();
         let Column { title, right, .. } = &source.columns[column];
         let ink = theme.muted;
         let words = text(title).truncate().min_w_0().text_size(theme.text_size - 1.).text_color(theme.muted);
@@ -412,7 +412,7 @@ impl State {
             .access_hidden()
             // The end of a drag is no press on the title.
             .on_click(|_, _| {})
-            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.source.theme.get().border))
+            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.rows.theme().border))
             .on_drag(move |ui, _, e| match (e.phase, shared.get()) {
                 (DragPhase::Start, drag) => drag.drag.set((e.pos.x, drag.source.widths[column].get())),
                 (DragPhase::Move, drag) => {
@@ -438,7 +438,7 @@ impl State {
         let width = width.round().max(LEAST);
         if self.source.widths[column].replace(width) != width {
             self.fit(ui, column);
-            self.others(ui).iter().for_each(|other| other.fit(ui, column));
+            self.elsewhere(ui, move |other, ui| other.fit(ui, column));
         }
     }
 
@@ -492,7 +492,7 @@ impl State {
     fn show_sorted(&self, ui: &mut Ui, by: Option<(usize, bool)>) {
         if self.source.sorted.replace(by) != by {
             self.mark_titles(ui);
-            self.others(ui).iter().for_each(|other| other.mark_titles(ui));
+            self.elsewhere(ui, |other, ui| other.mark_titles(ui));
         }
     }
 
@@ -570,8 +570,8 @@ impl State {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.rows.view.get()
+    fn view(&self) -> &Slot {
+        &self.rows.view
     }
 }
 
@@ -588,7 +588,12 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
+        // The ground has the theme of `next` already. In other places the table keeps its look.
+        let is_restyled = self.rows.go_on(ui, &next.rows);
         if !this.go_on(self, new, next) {
+            if is_restyled {
+                rows::update(self, ui);
+            }
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
@@ -598,9 +603,7 @@ impl Lasting for State {
         Callback::go_on_any(&this.on_sort, &new.on_sort);
         this.cell.take(&new.cell);
         this.icons.swap(&new.icons);
-        if this.theme.go_on(&new.theme) {
-            rows::renew(self, ui, next);
-        }
+        this.theme.take(&new.theme);
         let listing = &this.listing;
         listing.chosen_by(&new.listing);
         rows::reset_to(self, ui, new.listing.count(), listing.at(), listing.chosen());
@@ -614,8 +617,8 @@ impl Listed for State {
         &self.rows
     }
 
-    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
-        self.source.others(ui, self)
+    fn elsewhere(&self, ui: &mut Ui, change: impl Fn(&Rc<State>, &mut Ui) + Clone + 'static) {
+        self.source.elsewhere(ui, self, change);
     }
 
     fn body(&self, body: El) -> El {
@@ -623,7 +626,7 @@ impl Listed for State {
     }
 
     fn make(&self) -> (El, Vec<Cells>) {
-        let theme = self.source.theme.get();
+        let theme = self.rows.theme();
         let picture = |icons: &Option<Icons>| icons.is_some().then(Picture::default);
         let cells: Vec<Cells> = self
             .source
@@ -656,7 +659,7 @@ impl Listed for State {
             }
             let icons = self.source.icons.borrow()[column].clone();
             if let (Some(picture), Some(icons), Some(cell)) = (picture, icons, cell.get()) {
-                picture.show(ui, cell, self.source.theme.get().muted, icons(row), true);
+                picture.show(ui, cell, self.rows.theme().muted, icons(row), true);
             }
         }
     }
@@ -1142,9 +1145,7 @@ mod tests {
             [|table, ui| table.select(ui, Some(2)), |table, ui| table.refresh(ui, 3)];
         for change in changes {
             let (light, dark) = (Theme::light(), Theme::dark());
-            for (theme, old, numbers) in
-                [(&dark, &light, 20..100), (&light, &dark, 4..7), (&dark, &light, 1..4), (&light, &dark, 0..90)]
-            {
+            for (theme, numbers) in [(&dark, 20..100), (&light, 4..7), (&dark, 1..4), (&light, 0..90)] {
                 // The view waits to be drawn, and has other rows in other colours then.
                 view.update(&mut ui, |now| *now = (theme.clone(), numbers.clone()));
                 change(&table(), &mut ui);
@@ -1153,7 +1154,10 @@ mod tests {
                 let first: Vec<_> = numbers.clone().take(3).flat_map(|n| [n.to_string(), n.to_string()]).collect();
                 assert_eq!(labels[..6], first);
                 assert_eq!(labels.len() == 6, numbers.len() == 3, "{labels:?}");
-                assert!(focus_drawn(&ui, theme.text) && !focus_drawn(&ui, old.text), "a row has the old colours");
+                // Of each two rows the first one is on the page, and the other one where the view does not draw.
+                let borders: Vec<_> = rows(&ui).into_iter().map(|n| ui.paint(n.id).unwrap().border_color).collect();
+                let wanted = [theme, &light].map(|theme| theme.border.opacity(0.5));
+                assert!(borders.chunks(2).all(|two| two == wanted), "a row has the colours of another place");
             }
         }
     }
@@ -1172,6 +1176,62 @@ mod tests {
             ui.scroll_to(list, 2000.);
             settle(ui);
         }
+    }
+
+    #[test]
+    fn a_table_in_two_windows_shows_each_change_in_both() {
+        let data = Rc::new(RefCell::new((0..100).collect::<Vec<i32>>()));
+        let (shown, sorted) = (data.clone(), data.clone());
+        let table = Theme::light()
+            .table([Column::new("N", 80.), Column::new("M", 80.)], 100, move |row, column| match column {
+                0 => shown.borrow()[row].to_string(),
+                _ => "-".into(),
+            })
+            .on_sort(move |_, _, down| sorted.borrow_mut().sort_by_key(|&n| if down { -n } else { n }));
+        let mut windows = two_windows(|| table.el().h(150.));
+        let seen = |ui: &Ui| {
+            let row = |n: AccessNode| if n.selected { format!(">{}", n.label) } else { n.label };
+            let rows: Vec<_> = rows(ui).into_iter().take(4).map(row).collect();
+            let cell = ui.children(super::tests::rows(ui)[0].id)[0];
+            (rows.join(" "), titles(ui)[0].label.clone(), ui.bounds(cell).unwrap().w)
+        };
+        let both = |windows: &[Ui; 2], rows: &str, title: &str, width: f32| {
+            for ui in windows {
+                assert_eq!(seen(ui), (rows.into(), title.into(), width));
+            }
+        };
+        both(&windows, "0 - 1 - 2 - 3 -", "N", 80.);
+        for (at, numbers, title) in [(0, [0, 1, 2, 3], "N ▲"), (1, [3, 2, 1, 0], "N ▼")] {
+            let width = 80. + at as f32 * super::STEP;
+            data.borrow_mut().truncate(4);
+            table.refresh(&mut windows[at], 4);
+            let row = rows(&windows[at])[1].id;
+            click_on(&mut windows[at], row);
+            // The window of the user shows it at once, and the other one when that event is over.
+            assert_eq!(rows(&windows[at]).iter().filter(|n| n.selected).count(), 1);
+            let after = seen(&windows[at]);
+            hear(&mut windows);
+            both(&windows, &after.0, &after.1, width);
+            let title_node = titles(&windows[at])[0].id;
+            click_on(&mut windows[at], title_node);
+            hear(&mut windows);
+            both(&windows, &numbers.map(|n| format!("{n} -")).join(" "), title, width);
+            windows[at].focus(title_node);
+            windows[at].key(&Key { name: "right".into(), shift: true, ..Default::default() });
+            hear(&mut windows);
+            both(&windows, &numbers.map(|n| format!("{n} -")).join(" "), title, width + super::STEP);
+        }
+        // The later one of two changes counts, also where the earlier one is heard of after it.
+        table.select(&mut windows[0], Some(1));
+        table.select(&mut windows[1], Some(2));
+        hear(&mut windows);
+        both(&windows, "3 - 2 - >1 - 0 -", "N ▼", 80. + 2. * super::STEP);
+        // One that has left its page by then hears of nothing.
+        table.select(&mut windows[0], None);
+        let root = windows[1].root();
+        windows[1].clear_children(root);
+        hear(&mut windows);
+        assert_eq!((rows(&windows[1]).len(), seen(&windows[0]).0.as_str()), (0, "3 - 2 - 1 - 0 -"));
     }
 
     #[test]
@@ -1308,9 +1368,14 @@ mod tests {
     /// A table of the letters of `letters`, in one column, whose rows move in it.
     fn letters(letters: &str) -> (Table, Rc<RefCell<Vec<char>>>) {
         let data = Rc::new(RefCell::new(letters.chars().collect::<Vec<char>>()));
+        (letters_in(&Theme::light(), &data), data)
+    }
+
+    fn letters_in(theme: &Theme, data: &Rc<RefCell<Vec<char>>>) -> Table {
         let (shown, moved) = (data.clone(), data.clone());
-        let table = Theme::light()
-            .table([Column::new("Letter", 80.)], letters.len(), move |row, _| shown.borrow()[row].to_string())
+        let count = data.borrow().len();
+        theme
+            .table([Column::new("Letter", 80.)], count, move |row, _| shown.borrow()[row].to_string())
             .on_select_rows(|_, _| {})
             .on_sort(|_, _, _| {})
             .on_move(move |_, rows, before| {
@@ -1318,8 +1383,7 @@ mod tests {
                 let at = before - rows.iter().filter(|&&row| row < before).count();
                 let taken: Vec<char> = rows.iter().rev().map(|&row| data.remove(row)).collect();
                 data.splice(at..at, taken.into_iter().rev());
-            });
-        (table, data)
+            })
     }
 
     fn word(data: &Rc<RefCell<Vec<char>>>) -> String {
@@ -1450,6 +1514,83 @@ mod tests {
         ui.remove(places[1].get().unwrap());
         assert!(ui.key(&Key { name: "a".into(), command: true, ..Default::default() }));
         assert_eq!(seen_in(&ui, &places[0]).0, ">b >d >a >c");
+    }
+
+    #[test]
+    fn several_rows_in_two_windows_are_selected_and_moved_in_both_each_in_its_colours() {
+        let data = Rc::new(RefCell::new("abcdef".chars().collect::<Vec<char>>()));
+        let last = Rc::new(RefCell::new(None));
+        let (shown, held) = (data.clone(), last.clone());
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let table = letters_in(theme, &shown);
+            held.replace(Some(table.clone()));
+            div().flex_col().child(table.el().h(250.))
+        });
+        let mut windows = [ui_with(view.el()), ui_with(div())];
+        let (root, there) = (windows[1].root(), last.borrow().as_ref().map(Table::el).expect("a table"));
+        windows[1].append(root, div().flex_col().child(div().h(20.)).child(there.h(250.)));
+        view.update(&mut windows[0], |now| *now = Theme::dark());
+        hear(&mut windows);
+        let themes = [Theme::dark(), Theme::light()];
+        let both = |windows: &[Ui; 2], wanted: &str, title: &str| {
+            for (ui, theme) in windows.iter().zip(&themes) {
+                let row = |n: &AccessNode| if n.selected { format!(">{}", n.label) } else { n.label.clone() };
+                let seen: Vec<_> = rows(ui).iter().map(row).collect();
+                assert_eq!((seen.join(" ").as_str(), titles(ui)[0].label.as_str()), (wanted, title));
+                for row in rows(ui) {
+                    let ground = if row.selected { theme.pressed } else { organza::Color::TRANSPARENT };
+                    assert_eq!(ui.paint(row.id).unwrap().bg, ground);
+                }
+            }
+        };
+        let steps = [
+            (0, "a b c d e f", ">a b >c d e f", "b d e >a >c f"),
+            (1, "b d e a c f", ">b d >e a c f", "d a c >b >e f"),
+        ];
+        for (at, sorted, selected, moved) in steps {
+            let title = titles(&windows[at])[0].id;
+            click_on(&mut windows[at], title);
+            hear(&mut windows);
+            both(&windows, sorted, "Letter ▲");
+            press_row(&mut windows[at], 0, KeyModifiers::default());
+            hear(&mut windows);
+            press_row(&mut windows[1 - at], 2, COMMAND);
+            hear(&mut windows);
+            both(&windows, selected, "Letter ▲");
+            // The line is in the window alone where the rows are carried.
+            let (from, to) = (middle(&windows[at], 2), middle(&windows[at], 4));
+            press(&mut windows[at], from);
+            move_to(&mut windows[at], point(to.x, to.y + 6.));
+            hear(&mut windows);
+            assert_eq!([0, 1].map(|ui| line(&windows[ui]).is_some()), [at == 0, at == 1]);
+            let goal = *windows[at].children(windows[at].children(list(&windows[at]))[0]).last().unwrap();
+            assert_eq!(windows[at].paint(goal).unwrap().border_color, themes[at].focus);
+            release(&mut windows[at], point(to.x, to.y + 6.));
+            hear(&mut windows);
+            both(&windows, moved, "Letter");
+        }
+    }
+
+    #[test]
+    fn no_line_stays_when_the_rows_get_other_colours_while_one_is_carried() {
+        let data = Rc::new(RefCell::new("abcdef".chars().collect::<Vec<char>>()));
+        let shown = data.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            div().flex_col().child(letters_in(theme, &shown).el().h(250.))
+        });
+        let mut ui = ui_with(view.el());
+        settle(&mut ui);
+        let (count, from, to) = (ui.node_count(), middle(&ui, 1), middle(&ui, 4));
+        press(&mut ui, from);
+        move_to(&mut ui, to);
+        assert_eq!(ui.node_count(), count + 1);
+        view.update(&mut ui, |now| *now = Theme::dark());
+        settle(&mut ui);
+        move_to(&mut ui, from);
+        release(&mut ui, from);
+        settle(&mut ui);
+        assert_eq!((ui.node_count(), word(&data).as_str()), (count, "abcdef"));
+        assert!(!ui.wants_frame(), "it rests");
     }
 
     #[test]

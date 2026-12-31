@@ -24,6 +24,7 @@ use crate::text::{Ellipsis, LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
+use crate::windows::WindowId;
 
 /// A callback for a node's event. It gets the `Ui` and the node's id.
 /// It may change the tree, and may remove its own node.
@@ -154,17 +155,23 @@ fn then_press(
 /// assert!(slot.get().is_some());
 /// ```
 #[derive(Clone, Default, Debug)]
-pub struct Slot(Rc<Cell<Option<NodeId>>>);
+pub struct Slot(Rc<Cell<Option<(NodeId, WindowId)>>>);
 
 impl Slot {
     /// The id of the node this slot was given to at its latest mount, or None before one.
     /// The id is not cleared when the node is removed. Setters then ignore it.
     pub fn get(&self) -> Option<NodeId> {
-        self.0.get()
+        self.0.get().map(|(id, _)| id)
     }
 
-    pub(crate) fn set(&self, id: Option<NodeId>) {
-        self.0.set(id);
+    /// The window of the page that the node is in, or was. The page of another window may have a node with the same id.
+    #[doc(hidden)]
+    pub fn window(&self) -> Option<WindowId> {
+        self.0.get().map(|(_, window)| window)
+    }
+
+    pub(crate) fn set(&self, id: NodeId, window: WindowId) {
+        self.0.set(Some((id, window)));
     }
 }
 

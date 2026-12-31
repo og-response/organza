@@ -4,14 +4,14 @@
 
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use organza::style::LengthPercentageAuto;
+use organza::style::{Dimension, LengthPercentageAuto};
 use organza::text::{FontSpec, TextStyle, columns};
 use organza::{
-    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, NodeId, Point,
-    PointerButton, PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
+    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, Point, PointerButton,
+    PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
 };
 
 use super::CODE_FONT;
@@ -116,11 +116,16 @@ struct Source {
     buffer: OnceCell<RefCell<Buffer>>,
     /// How far the code is scrolled. None when it goes to the caret as soon as there are nodes.
     scroll: Cell<Option<Point>>,
+    /// The nodes in which an input method composes text, or did last.
+    composer: RefCell<Weak<State>>,
     on_change: RefCell<Option<Callback<CodeEditor>>>,
 }
 
 struct State {
     source: Rc<Kept<Source, State>>,
+    /// The theme of these nodes, and the colours of the code on it. Another place may show the editor in others.
+    theme: Given<Theme>,
+    colors: Given<CodeColors>,
     rows: RefCell<Option<Rows>>,
     root: Slot,
     view: Slot,
@@ -164,6 +169,7 @@ impl Theme {
             first: Given::new(code.into()),
             buffer: OnceCell::new(),
             scroll: Cell::new(Some(Point::default())),
+            composer: RefCell::default(),
             on_change: RefCell::new(None),
         }))
     }
@@ -194,7 +200,7 @@ impl CodeEditor {
     pub fn el(&self) -> El {
         let state = self.0.draw(State::new);
         let shared = Local::of(&state);
-        let theme = self.0.get().theme.get();
+        let theme = state.theme.get();
         let (rows, scroll) = (shared.clone(), shared.clone());
         let (press, drag) = (shared.clone(), shared.clone());
         let view = div()
@@ -313,8 +319,8 @@ impl CodeEditor {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.view.get()
+    fn view(&self) -> &Slot {
+        &self.view
     }
 }
 
@@ -326,13 +332,19 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
+        // The ground has the theme of `next` already. In other places the editor keeps its colours.
+        let is_recolored = self.theme.go_on(&next.theme) | self.colors.go_on(&next.colors);
         if !this.go_on(self, new, next) {
+            if is_recolored {
+                self.renew(ui);
+                self.show(ui, false);
+            }
             return;
         }
         Callback::go_on_any(&this.on_change, &new.on_change);
-        let looks = this.theme.go_on(&new.theme) | this.options.go_on(&new.options);
-        let speaks = this.lang.go_on(&new.lang);
-        if looks || speaks {
+        this.theme.take(&new.theme);
+        let is_set_anew = this.options.go_on(&new.options);
+        if this.lang.go_on(&new.lang) || is_set_anew {
             let habits = this.habits();
             this.buffer().set_habits(habits);
         }
@@ -341,9 +353,11 @@ impl Lasting for State {
             let new = Buffer::new(&code, this.habits());
             *this.buffer() = new;
         }
-        if looks {
+        if is_recolored || is_set_anew {
             self.renew(ui);
-            this.others(ui, self).iter().for_each(|other| other.renew(ui));
+        }
+        if is_set_anew {
+            this.elsewhere(ui, self, |other, ui| other.renew(ui));
         }
         self.refresh(ui, false);
     }
@@ -454,12 +468,22 @@ impl Source {
     fn buffer(&self) -> RefMut<'_, Buffer> {
         self.buffer.get_or_init(|| RefCell::new(Buffer::new(&self.first.get(), self.habits()))).borrow_mut()
     }
+
+    /// Whether the nodes in which an input method composed last are there still. Of another window it is not known here.
+    fn has_composer(&self, ui: &Ui) -> bool {
+        let composer = self.composer.borrow().upgrade();
+        composer.is_some_and(|page| page.is_there(ui) || page.view.window() != Some(ui.window_id()))
+    }
 }
 
 impl State {
     fn new(source: Rc<Kept<Source, State>>) -> State {
+        let theme = source.theme.get();
+        let colors = source.options.get().colors.unwrap_or_else(|| theme.code_colors());
         State {
             source,
+            theme: Given::new(Theme::clone(&theme)),
+            colors: Given::new(colors),
             rows: RefCell::new(None),
             root: Slot::default(),
             view: Slot::default(),
@@ -470,10 +494,6 @@ impl State {
             numbers: Slot::default(),
             drag: RefCell::new(None),
         }
-    }
-
-    fn theme(&self) -> Rc<Theme> {
-        self.source.theme.get()
     }
 
     fn options(&self) -> Rc<CodeOptions> {
@@ -489,15 +509,26 @@ impl State {
         (self.options().text_size * LINE).round()
     }
 
-    fn style(&self) -> TextStyle {
+    /// Sets the text of `el` as the code.
+    fn set(&self, el: El) -> El {
+        let options = self.options();
+        el.text_size(options.text_size).font_family(&options.font).line_height(self.line())
+    }
+
+    /// The width of a letter.
+    fn letter(&self, ui: &mut Ui) -> f32 {
         let options = self.options();
         let font = FontSpec { family: Some(options.font.clone()), ..FontSpec::default() };
-        TextStyle { font, size: options.text_size, ..TextStyle::default() }
+        ui.text_width("0", &TextStyle { font, size: options.text_size, ..TextStyle::default() })
+    }
+
+    fn shape(&self) -> GridShape {
+        GridShape::rows(self.line()).padding(0., EDGE, EDGE)
     }
 
     /// The column of the line numbers. It scrolls with the code, but not sideways.
     fn gutter(&self, shared: &Local<Rc<State>>) -> El {
-        let theme = self.theme();
+        let theme = self.theme.get();
         let (scroll, press) = (shared.clone(), shared.clone());
         div()
             .slot(&self.gutter)
@@ -558,23 +589,23 @@ impl State {
         }
     }
 
+    /// An input of which only the caret is seen: the rows draw the code.
+    fn blank_input(&self) -> El {
+        self.set(text_input("")).text_color(Color::TRANSPARENT).caret_color(self.theme.get().text)
+    }
+
     /// Makes the nodes in the code: the box behind the line of the caret, and the input.
     fn furnish(self: &Rc<Self>, ui: &mut Ui) -> Option<Rows> {
-        let body = self.body.get()?;
-        let (theme, options, line) = (self.theme(), self.options(), self.line());
-        let current = div().slot(&self.current).absolute().left(0.).right(0.).h(line).bg(theme.hover).ignore_pointer();
+        let (body, line) = (self.body.get()?, self.line());
+        let current = div().slot(&self.current).absolute().left(0.).right(0.).h(line).ignore_pointer();
         let (edits, keys, leaves) = (self.clone(), self.clone(), self.clone());
-        let input = text_input("")
+        let input = self
+            .blank_input()
             .slot(&self.input)
             .absolute()
             .left(PAD)
             .right(0.)
             .h(line)
-            .line_height(line)
-            .text_size(options.text_size)
-            .font_family(&options.font)
-            .text_color(Color::TRANSPARENT)
-            .caret_color(theme.text)
             .ignore_pointer()
             .access_label("Code")
             .keys_first()
@@ -583,22 +614,31 @@ impl State {
             .on_focus_visible(move |ui, _, on| leaves.focus_moved(ui, on));
         ui.append(body, current)?;
         ui.append(body, input)?;
-        let shape = GridShape::rows(line).padding(0., EDGE, EDGE);
-        let letter = ui.text_width("0", &self.style());
-        let numbers = self.numbers.get().map(|numbers| VirtualGrid::new(numbers, shape));
-        Some(Rows { lines: VirtualGrid::new(body, shape), numbers, letter })
+        let numbers = self.numbers.get().map(|numbers| VirtualGrid::new(numbers, self.shape()));
+        Some(Rows { lines: VirtualGrid::new(body, self.shape()), numbers, letter: self.letter(ui) })
     }
 
-    /// Makes the nodes in the code anew, in another look.
-    fn renew(self: &Rc<Self>, ui: &mut Ui) {
-        let focused = self.input.get().is_some_and(|input| ui.focused() == Some(input));
-        self.rows.replace(None);
-        for body in [self.body.get(), self.numbers.get()].into_iter().flatten() {
-            ui.clear_children(body);
+    /// Gives the nodes in the code the look that the editor has here now. [`State::show`] has to follow. The input stays:
+    /// with another one an input method would lose the text that it composes.
+    fn renew(&self, ui: &mut Ui) {
+        let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
+        let (Some(rows), Some(input), Some(current)) = (rows.as_mut(), self.input.get(), self.current.get()) else {
+            return;
+        };
+        rows.lines.clear(ui);
+        rows.lines.set_shape(self.shape());
+        if let Some(numbers) = &mut rows.numbers {
+            numbers.clear(ui);
+            numbers.set_shape(self.shape());
         }
-        self.update(ui);
-        if let Some(input) = self.input.get().filter(|_| focused) {
-            ui.focus(input);
+        rows.letter = self.letter(ui);
+        let line = self.line();
+        for node in [current, input] {
+            ui.set_style(node, |s| s.size.height = Dimension::Length(line));
+        }
+        ui.restyle_input(input, self.blank_input());
+        if ui.focused() == Some(input) {
+            self.border(ui, true);
         }
     }
 
@@ -610,21 +650,21 @@ impl State {
         let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
         if rows.is_none() {
             let is_new = self.input.get().is_none();
-            if is_new {
+            if is_new && !self.source.has_composer(ui) {
                 // What an input method composed on the page before stays as it is.
                 self.buffer().composing = None;
             }
             *rows = self.furnish(ui);
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
-                self.place_input(ui, true);
+                self.place_input(ui);
                 if is_new {
                     self.scroll_back(ui, rows);
                 }
             }
         }
         let Some(rows) = rows.as_mut() else { return };
-        // The app may have changed the code in another window, which cannot reach these rows.
+        // What changed the code in another window reaches these rows only when its event is over.
         if rows.lines.count() != self.source.buffer().len() {
             self.fit(ui, rows);
         }
@@ -652,32 +692,29 @@ impl State {
     }
 
     fn draw(&self, ui: &mut Ui, rows: &mut Rows) {
-        let (theme, options) = (self.theme(), self.options());
-        let colors = options.colors.unwrap_or_else(|| theme.code_colors());
+        let (theme, colors, tab) = (self.theme.get(), self.colors.get(), self.options().tab);
         let (pair, selection) = {
             let mut buffer = self.buffer();
             (buffer.pair(), buffer.selection)
         };
-        let line = self.line();
-        let label = |el: El| el.text_size(options.text_size).font_family(&options.font).line_height(line);
         rows.lines.update(
             ui,
             &mut |_| {
-                let row = label(rich_text([span("")])).pl(PAD).whitespace_nowrap().text_color(theme.text);
+                let row = self.set(rich_text([span("")])).pl(PAD).whitespace_nowrap().text_color(theme.text);
                 (row, RefCell::new(None))
             },
             &mut |ui, cell| {
                 let shown = self.shown(cell.index, &selection, pair);
                 let before = cell.state.get_mut();
                 if before.as_ref() != Some(&shown) {
-                    ui.set_rich_text(cell.node, shown.spans(&theme, &colors, options.tab));
+                    ui.set_rich_text(cell.node, shown.spans(&theme, &colors, tab));
                     *before = Some(shown);
                 }
             },
         );
         if let Some(numbers) = &mut rows.numbers {
             let here = selection.head.line;
-            numbers.update(ui, &mut |_| (label(text("")).px(PAD).text_right(), ()), &mut |ui, cell| {
+            numbers.update(ui, &mut |_| (self.set(text("")).px(PAD).text_right(), ()), &mut |ui, cell| {
                 ui.set_text(cell.node, &(cell.index + 1).to_string());
                 ui.set_text_color(cell.node, if cell.index == here { theme.text } else { theme.muted });
             });
@@ -710,19 +747,19 @@ impl State {
 
     /// Shows the code, the selection and the caret as they are now, wherever the editor is. With `reveal` it scrolls to the
     /// caret here.
-    fn refresh(&self, ui: &mut Ui, reveal: bool) {
+    fn refresh(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
         self.show(ui, reveal);
-        self.source.others(ui, self).iter().for_each(|other| other.show(ui, false));
+        self.source.elsewhere(ui, self, |other, ui| other.show(ui, false));
     }
 
     /// The same in these nodes alone.
-    fn show(&self, ui: &mut Ui, reveal: bool) {
+    fn show(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
         // As in `update`.
         ui.layout();
         if let Ok(mut rows) = self.rows.try_borrow_mut() {
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
-                self.place_input(ui, true);
+                self.place_input(ui);
                 if reveal {
                     self.reveal(ui, rows);
                 }
@@ -734,27 +771,40 @@ impl State {
         self.scroll_together(ui, true);
     }
 
-    /// Puts the input over the line of the caret, with the text of that line. With `fill` false its text stays.
-    fn place_input(&self, ui: &mut Ui, fill: bool) {
+    /// Puts the input over the line of the caret, with the text of that line. What is composed here is marked in it, so that
+    /// the system knows where it is.
+    fn place_input(&self, ui: &mut Ui) {
         let (Some(input), Some(current)) = (self.input.get(), self.current.get()) else { return };
-        let tab = self.options().tab;
-        let (line, words, at, alone, steps) = {
+        let (tab, is_composing) = (self.options().tab, self.is_composing());
+        let (line, words, at, marked, alone, steps) = {
             let buffer = self.buffer();
             let CodePlace { line, column } = buffer.selection.head;
             let text = buffer.line(line);
-            let steps = (buffer.can_undo(), buffer.can_redo());
-            (line, drawn(text, tab), to_drawn(text, column, tab), buffer.selection.is_empty(), steps)
+            let composed = buffer.composing.as_ref().filter(|at| is_composing && at.start.line == at.end.line);
+            let (words, at, marked) = if let Some(at) = composed {
+                // It is whole there, also behind the last letter that is drawn.
+                let (from, to) = (at.start.column, at.end.column);
+                let rest = [&text[..from], &text[to..]].concat();
+                let (mut words, start) = (drawn(&rest, tab), to_drawn(&rest, from, tab));
+                let start = (0..=start).rev().find(|&at| words.is_char_boundary(at)).unwrap_or(0);
+                words.insert_str(start, &text[from..to]);
+                let place = |column: usize| start + column.clamp(from, to) - from;
+                (words, place(buffer.selection.anchor.column)..place(column), start..start + to - from)
+            } else {
+                let at = to_drawn(text, column, tab);
+                (drawn(text, tab), at..at, 0..0)
+            };
+            (line, words, at, marked, buffer.selection.is_empty(), (buffer.can_undo(), buffer.can_redo()))
         };
         let top = LengthPercentageAuto::Length(EDGE + line as f32 * self.line());
         ui.set_style(input, |s| s.inset.top = top);
         ui.set_style(current, |s| s.inset.top = top);
-        let hover = if alone { self.theme().hover } else { Color::TRANSPARENT };
+        let hover = if alone { self.theme.get().hover } else { Color::TRANSPARENT };
         ui.set_bg(current, hover);
         ui.set_input_steps(input, steps.0, steps.1);
-        if fill {
-            ui.set_input_text(input, &words);
-            ui.set_input_selection(input, at..at);
-        }
+        ui.set_input_text(input, &words);
+        ui.set_input_selection(input, at);
+        ui.set_input_marked(input, marked);
     }
 
     /// Scrolls sideways until the caret is in view.
@@ -825,8 +875,22 @@ impl State {
         }
     }
 
+    /// Whether these are the nodes in which an input method composed last.
+    fn is_composer(&self) -> bool {
+        std::ptr::eq(self.source.composer.borrow().as_ptr(), self)
+    }
+
+    /// Whether an input method composes text in these nodes.
+    fn is_composing(&self) -> bool {
+        self.is_composer() && self.buffer().composing.is_some()
+    }
+
     /// Makes an edit of the keyboard. Returns whether the input leaves it.
     fn edit(self: &Rc<Self>, ui: &mut Ui, edit: &EditCommand) -> bool {
+        if !self.is_composer() {
+            // What is composed in another place stays as it is.
+            self.buffer().composing = None;
+        }
         let read_only = self.options().read_only;
         match edit {
             EditCommand::Move(motion, extend) => {
@@ -849,11 +913,7 @@ impl State {
             _ => {}
         }
         match edit {
-            EditCommand::Mark { text, selected } => {
-                self.compose(ui, text, selected.clone());
-                // The input marks the text too, so that the system knows where it is.
-                return false;
-            }
+            EditCommand::Mark { text, selected } => self.compose(ui, text, selected.clone()),
             EditCommand::Unmark => self.with(ui, |_| ()),
             EditCommand::Insert(text) => self.change(ui, |buffer| {
                 if buffer.composing.is_some() {
@@ -929,25 +989,9 @@ impl State {
 
     /// Shows what an input method composes.
     fn compose(self: &Rc<Self>, ui: &mut Ui, text: &str, selected: Range<usize>) {
+        self.source.composer.replace(Rc::downgrade(self));
         self.buffer().compose(text, selected);
         self.refresh(ui, true);
-        // The input gets the line without the composed text, which it puts there by itself.
-        let tab = self.options().tab;
-        let (line, from) = {
-            let buffer = self.buffer();
-            let start = buffer.composing.as_ref().map_or(buffer.selection.range().start, |c| c.start);
-            let mut line = buffer.line(start.line).to_string();
-            line.replace_range(
-                start.column..start.column + if buffer.composing.is_some() { text.len() } else { 0 },
-                "",
-            );
-            let from = to_drawn(&line, start.column, tab);
-            (drawn(&line, tab), from)
-        };
-        if let Some(input) = self.input.get() {
-            ui.set_input_text(input, &line);
-            ui.set_input_selection(input, from..from);
-        }
         self.tell(ui);
     }
 
@@ -978,14 +1022,20 @@ impl State {
         true
     }
 
+    /// Draws the border as it is with the focus, or without.
+    fn border(&self, ui: &mut Ui, on: bool) {
+        let theme = self.theme.get();
+        let color = if on { theme.focus } else { theme.border };
+        if let Some(root) = self.root.get() {
+            ui.set_paint(root, |p| p.border_color = color);
+        }
+    }
+
     /// The input got the focus, or lost it. What an input method composed then stays as it is.
     fn focus_moved(self: &Rc<Self>, ui: &mut Ui, on: bool) {
-        let theme = self.theme();
-        if let Some(root) = self.root.get() {
-            let border = if on { theme.focus } else { theme.border };
-            ui.set_paint(root, |p| p.border_color = border);
-        }
-        let composed = !on && self.buffer().composing.take().is_some();
+        self.border(ui, on);
+        let ends = !on && (self.is_composer() || !self.source.has_composer(ui));
+        let composed = ends && self.buffer().composing.take().is_some();
         if composed {
             self.refresh(ui, false);
         }

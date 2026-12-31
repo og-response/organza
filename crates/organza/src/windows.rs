@@ -107,7 +107,7 @@ mod tests {
 
     use super::*;
     use crate::text::FakeText;
-    use crate::{div, size, text};
+    use crate::{Slot, View, div, size, text};
 
     fn page() -> Ui {
         Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., div())
@@ -147,5 +147,22 @@ mod tests {
     #[test]
     fn every_page_has_a_name_of_its_own() {
         assert_ne!(page().window_id(), page().window_id());
+    }
+
+    #[test]
+    fn a_slot_knows_the_window_of_its_node() {
+        let slot = Slot::default();
+        assert_eq!(slot.window(), None);
+        let (mut first, shown) = (page(), slot.clone());
+        let view = View::new((), move |_: &(), _: &View<()>| div().slot(&shown));
+        first.append(first.root(), view.el());
+        assert_eq!(slot.window(), Some(first.window_id()));
+        let mut second = page();
+        second.append(second.root(), div().slot(&slot));
+        assert_eq!(slot.window(), Some(second.window_id()));
+        // Drawing it again gives the slot the node that is there still.
+        view.update(&mut first, |_| ());
+        first.prepare();
+        assert_eq!(slot.window(), Some(first.window_id()));
     }
 }

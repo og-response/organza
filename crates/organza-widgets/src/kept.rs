@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
-use organza::{DrawRun, NodeId, Ui, draw_run};
+use organza::{DrawRun, Slot, Ui, draw_run};
 
 /// The data `S` of a widget: what the app gave to it, and what the user did with it. `W` is the state of the nodes that
 /// show it, which are made anew for each page that the widget comes to.
@@ -45,14 +45,27 @@ impl<S, W> Kept<S, W> {
         is_other
     }
 
-    /// The states of other nodes in the page of `ui` that show it, such as those in a dialog. A change in `page` is to be
-    /// seen there too.
-    pub fn others(&self, ui: &Ui, page: &W) -> Vec<Rc<W>>
+    /// Runs `change` on the states of the nodes that show it beside `page`: at once on those in the page of `ui`, such as
+    /// the ones in a dialog, and on those in other windows when this event or frame is over.
+    pub fn elsewhere(&self, ui: &mut Ui, page: &W, change: impl Fn(&Rc<W>, &mut Ui) + Clone + 'static)
     where
         W: OnPage,
     {
-        let is_other = |other: &Rc<W>| other.is_there(ui) && other.node() != page.node();
-        self.shown_by.borrow().iter().filter_map(Weak::upgrade).filter(is_other).collect()
+        let pages: Vec<Rc<W>> = self.shown_by.borrow().iter().filter_map(Weak::upgrade).collect();
+        for other in pages {
+            if other.is_there(ui) {
+                if other.view().get() != page.view().get() {
+                    change(&other, ui);
+                }
+            } else if let Some(window) = other.view().window().filter(|&window| window != ui.window_id()) {
+                let (other, change) = (Rc::downgrade(&other), change.clone());
+                ui.in_window(window, move |ui| {
+                    if let Some(other) = other.upgrade().filter(|other| other.is_there(ui)) {
+                        change(&other, ui);
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -139,18 +152,128 @@ impl<S, W> Handle<S, W> {
 }
 
 /// The state of nodes that show a widget.
-pub(crate) trait OnPage {
-    /// One of the nodes, which is there as long as the widget is on the page.
-    fn node(&self) -> Option<NodeId>;
+pub(crate) trait OnPage: 'static {
+    /// The slot of one of the nodes, which is there as long as the widget is on the page.
+    fn view(&self) -> &Slot;
 
-    /// Whether the nodes are in the page of `ui`.
+    /// Whether the nodes are in the page of `ui`. Those in another window may have the ids of others here.
     fn is_there(&self, ui: &Ui) -> bool {
-        self.node().is_some_and(|node| ui.is_live(node))
+        self.view().window() == Some(ui.window_id()) && self.view().get().is_some_and(|view| ui.is_live(view))
     }
 }
 
 impl<S, W> Clone for Handle<S, W> {
     fn clone(&self) -> Handle<S, W> {
         Handle::to(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use organza::{El, Ui, View, div, size};
+
+    use crate::test_support::*;
+    use crate::{Column, Theme, TreeItem};
+
+    /// Gives an element of a widget each time that it is called.
+    type Shows = Box<dyn Fn() -> El>;
+
+    /// Makes an editor, a table or a tree with more rows than are in view.
+    const WIDGETS: [fn(&Theme) -> Shows; 3] = [
+        |theme| {
+            let editor = theme.code_editor("rust", "let a = 1; // b\n".repeat(30));
+            Box::new(move || editor.el())
+        },
+        |theme| {
+            let table = theme.table([Column::new("Row", 80.), Column::new("Column", 80.)], 30, |row, column| {
+                format!("{row} {column}")
+            });
+            let icon = an_icon();
+            let table = table.icon(1, move |row| (row % 3 > 0).then_some(icon));
+            Box::new(move || table.el())
+        },
+        |theme| {
+            let icon = an_icon();
+            let tree = theme.tree((0..30).map(|id| TreeItem::new(id, format!("item {id}")).icon(icon)));
+            Box::new(move || tree.el())
+        },
+    ];
+
+    fn page(el: El) -> El {
+        div().size_full().flex_col().child(el.flex_1())
+    }
+
+    #[test]
+    fn each_place_of_a_widget_is_whole_in_the_theme_that_it_was_last_drawn_in() {
+        for make in WIDGETS {
+            let last: Rc<RefCell<Option<Shows>>> = Rc::default();
+            let (made, held) = (last.clone(), last.clone());
+            let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+                let widget = make(theme);
+                let el = widget();
+                made.replace(Some(widget));
+                page(el)
+            });
+            let other = move || page(held.borrow().as_ref().expect("a widget")());
+            let view_there = View::new((), {
+                let other = other.clone();
+                move |_: &(), _: &View<()>| other()
+            });
+            // One place is in the view that makes the widget, one is in another window that draws it, and one was put into a
+            // third window by the app.
+            let mut windows = [ui_with(view.el()), ui_with(view_there.el()), ui_with(other())];
+            let looks = |windows: &mut [Ui; 3], themes: [Theme; 3], h: f32| {
+                for ui in &mut *windows {
+                    ui.set_viewport(size(400., h), 1.);
+                    ui.prepare();
+                }
+                hear(windows);
+                for (at, theme) in themes.iter().enumerate() {
+                    let mut ui = ui_with(page(make(theme)()));
+                    ui.set_viewport(size(400., h), 1.);
+                    settle(&mut ui);
+                    assert_eq!(all_drawn(&windows[at]), all_drawn(&ui), "window {at}");
+                }
+            };
+            let (light, dark) = (Theme::light, Theme::dark);
+            looks(&mut windows, [light(), light(), light()], 300.);
+            view.update(&mut windows[0], |now| *now = dark());
+            looks(&mut windows, [dark(), light(), light()], 300.);
+            // Rows that come into view later have the look of those that are there.
+            looks(&mut windows, [dark(), light(), light()], 450.);
+            view_there.update(&mut windows[1], |_| ());
+            looks(&mut windows, [dark(), dark(), light()], 450.);
+            looks(&mut windows, [dark(), dark(), light()], 600.);
+        }
+    }
+
+    #[test]
+    fn two_places_in_one_page_may_have_two_themes() {
+        for make in WIDGETS {
+            let last: Rc<RefCell<Option<Shows>>> = Rc::default();
+            let made = last.clone();
+            let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+                let widget = make(theme);
+                let el = widget();
+                made.replace(Some(widget));
+                div().flex_col().child(el.h(140.))
+            });
+            let pair = |first: El, second: El| {
+                let mut ui = ui_with(div().flex_col().child(first).child(second));
+                settle(&mut ui);
+                ui
+            };
+            let first = view.el();
+            let mut ui = pair(first, div());
+            let (root, second) = (child(&ui, ui.root(), 0), last.borrow().as_ref().expect("a widget")());
+            ui.append(root, div().flex_col().child(second.h(140.)));
+            view.update(&mut ui, |now| *now = Theme::dark());
+            settle(&mut ui);
+            let el = |theme: Theme| div().flex_col().child(make(&theme)().h(140.));
+            assert_eq!(all_drawn(&ui), all_drawn(&pair(el(Theme::dark()), el(Theme::light()))));
+        }
     }
 }

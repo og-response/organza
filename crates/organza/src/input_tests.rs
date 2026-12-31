@@ -957,6 +957,60 @@ fn set_input_selection_ends_a_composition_and_keeps_the_text() {
 }
 
 #[test]
+fn set_input_marked_marks_text_that_is_there_for_the_next_step_of_a_composition() {
+    let (mut ui, id) = input(text_input("h\u{e9}llo"));
+    ui.focus(id);
+    ui.prepare();
+    ui.set_input_marked(id, 2..4);
+    ui.prepare();
+    let is_line = |i: &Instance| i.kind == KIND_QUAD && (i.rect[3] - 1.).abs() < 0.01;
+    assert!(field_layer(&ui, id).iter().any(is_line), "the line under it is drawn");
+    assert_eq!((ui.input_marked(id), ui.input_selection(id)), (Some(1..4), Some(6..6)));
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    assert_eq!((text_of(&ui, id).as_str(), ui.input_marked(id)), ("hxylo", Some(1..3)));
+    ui.set_input_marked(id, 9..99);
+    assert_eq!((text_of(&ui, id).as_str(), ui.input_marked(id)), ("hxylo", None));
+}
+
+#[test]
+fn restyle_input_draws_an_input_as_one_made_so_and_keeps_what_is_composed_in_it() {
+    let made = |look: usize| {
+        let el = || text_input("").w(200.);
+        let red = |el: El| el.text_size(20.).line_height(30.).font_family("Other").caret_color(crate::rgb(0xff0000));
+        match look {
+            0 => el(),
+            1 => red(el()),
+            // Only the caret is another one.
+            _ => red(el()).caret_color(crate::rgb(0x00ff00)),
+        }
+    };
+    let open = |look: usize| {
+        let (mut ui, id) = input(made(look));
+        ui.focus(id);
+        ui.edit(EditCommand::Mark { text: "abc".into(), selected: 1..2 });
+        ui.prepare();
+        (ui, id)
+    };
+    let shown = |(ui, id): &(Ui, NodeId)| {
+        let styles = [*id, field(ui, *id)].map(|id| ui.nodes[ui.resolve(id).unwrap() as usize].ts.clone());
+        (format!("{:?}", field_layer(ui, *id)), ui.bounds(*id), ui.caret_rect(*id), styles)
+    };
+    let mut page = open(0);
+    for look in [1, 2, 0, 2, 1] {
+        page.0.restyle_input(page.1, made(look));
+        page.0.prepare();
+        assert_eq!(shown(&page), shown(&open(look)), "look {look}");
+        assert_eq!((page.0.input_marked(page.1), page.0.input_selection(page.1)), (Some(0..3), Some(1..2)));
+    }
+    // Neither another node nor another element changes anything.
+    let (before, root) = (shown(&page), page.0.root());
+    page.0.restyle_input(root, made(0));
+    page.0.restyle_input(page.1, div().text_size(9.));
+    page.0.prepare();
+    assert_eq!(shown(&page), before);
+}
+
+#[test]
 fn set_input_selection_does_not_call_on_change_and_works_without_focus() {
     let (count, on_change) = counter();
     let (mut ui, id) = input(text_input("ab").on_change(on_change));

@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use organza::{Canvas, El, IconId, Key, Lasting, Local, NodeId, PressEvent, Slot, Ui, canvas, div};
+use organza::{Canvas, El, IconId, Key, Lasting, Local, PressEvent, Slot, Ui, canvas, div};
 
 use crate::Theme;
 use crate::callback::Callback;
@@ -235,7 +235,7 @@ impl Tree {
     /// left it.
     pub fn el(&self) -> El {
         let state = self.0.draw(State::new);
-        let (theme, shared) = (self.0.get().theme.get(), Local::of(&state));
+        let (theme, shared) = (state.rows.theme(), Local::of(&state));
         let (rows, keys) = (shared.clone(), shared.clone());
         let view = rows::view(&*state, move || rows.get())
             .focusable()
@@ -578,8 +578,8 @@ impl State {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.rows.view.get()
+    fn view(&self) -> &Slot {
+        &self.rows.view
     }
 }
 
@@ -590,7 +590,12 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
+        // The ground has the theme of `next` already. In other places the tree keeps its look.
+        let is_restyled = self.rows.go_on(ui, &next.rows);
         if !this.go_on(self, new, next) {
+            if is_restyled {
+                rows::update(self, ui);
+            }
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
@@ -599,9 +604,7 @@ impl Lasting for State {
         Callback::go_on_any(&this.on_open, &new.on_open);
         this.listing.chosen_by(&new.listing);
         let chosen = this.take(new.items.take());
-        if this.theme.go_on(&new.theme) {
-            rows::renew(self, ui, next);
-        }
+        this.theme.take(&new.theme);
         self.show(ui, chosen);
     }
 }
@@ -613,14 +616,14 @@ impl Listed for State {
         &self.rows
     }
 
-    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
-        self.source.others(ui, self)
+    fn elsewhere(&self, ui: &mut Ui, change: impl Fn(&Rc<State>, &mut Ui) + Clone + 'static) {
+        self.source.elsewhere(ui, self, change);
     }
 
     fn make(&self) -> (El, Parts) {
         let (row, arrow, label) = (Slot::default(), Slot::default(), Slot::default());
         let parts = Parts { row, arrow, picture: Picture::default(), label };
-        let theme = self.source.theme.get();
+        let theme = self.rows.theme();
         let ink = theme.muted;
         // It turns at once: a row shows other items as the view scrolls, and a slow turn would show then too.
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).slot(&parts.arrow).w(8.).h(5.);
@@ -646,7 +649,7 @@ impl Listed for State {
         let start = START + item.depth as f32 * INDENT;
         ui.set_style(node, |s| s.padding.left = organza::style::LengthPercentage::Length(start));
         ui.set_text(label, &item.label);
-        parts.picture.show(ui, node, self.source.theme.get().muted, item.icon, false);
+        parts.picture.show(ui, node, self.rows.theme().muted, item.icon, false);
         ui.set_paint(arrow, |p| {
             p.opacity = if folder { 1. } else { 0. };
             p.transform.rotate = if item.open.get() { 0. } else { CLOSED };
@@ -873,12 +876,12 @@ mod tests {
         }
         settle(&mut ui);
         tree().select(&mut ui, Some(70));
-        // The rows are made anew in other colours. Each list stays where it is.
+        // The rows on the page are made anew in other colours. Each list stays where it is.
         view.update(&mut ui, |now| *now = Theme::dark());
         settle(&mut ui);
         assert_eq!(lists.iter().map(|&list| ui.scroll_y(list).unwrap()).collect::<Vec<_>>(), [140., 100.]);
         let chosen = nodes(&ui).into_iter().filter(|n| n.selected).map(|n| ui.paint(n.id).unwrap().bg);
-        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed; 2]);
+        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed, Theme::light().pressed]);
         ui.set_viewport(organza::size(300., 280.), 1.);
         tree().set_items(&mut ui, items());
         settle(&mut ui);
@@ -903,6 +906,42 @@ mod tests {
             key(&mut ui, "right");
             settle(&mut ui);
             twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
+        }
+    }
+
+    #[test]
+    fn a_tree_in_two_windows_shows_each_change_in_both() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let tree = theme.tree(items());
+            held.replace(Some(tree.clone()));
+            div().flex_col().child(tree.el().h(200.))
+        });
+        let tree = || last.borrow().clone().expect("a tree");
+        let mut windows = [ui_with(view.el()), ui_with(div())];
+        let root = windows[1].root();
+        windows[1].append(root, div().flex_col().children((0..5).map(|_| div().h(1.))).child(tree().el().h(200.)));
+        hear(&mut windows);
+        for at in [0, 1] {
+            let list = windows[at].access_tree().into_iter().find(|n| n.role == Role::List).unwrap().id;
+            windows[at].focus(list);
+            key(&mut windows[at], "down");
+            assert_eq!(rows(&windows[at]), [">src ui main.rs tests README.md", "src >ui main.rs tests README.md"][at]);
+            hear(&mut windows);
+            assert_eq!(rows(&windows[0]), rows(&windows[1]));
+        }
+        key(&mut windows[1], "right");
+        hear(&mut windows);
+        assert_eq!(rows(&windows[0]), "src >ui button.rs tree.rs main.rs tests README.md");
+        // The rows are made anew in other colours in the window of the view.
+        view.update(&mut windows[0], |now| *now = Theme::dark());
+        windows[0].prepare();
+        hear(&mut windows);
+        for (ui, theme) in windows.iter().zip([Theme::dark(), Theme::light()]) {
+            assert_eq!(rows(ui), "src >ui button.rs tree.rs main.rs tests README.md");
+            let chosen = nodes(ui).into_iter().find(|n| n.selected).unwrap().id;
+            assert_eq!(ui.paint(chosen).unwrap().bg, theme.pressed);
         }
     }
 
@@ -1127,6 +1166,38 @@ mod tests {
         ui.append(root, div().size_full().flex_col().children([place(), place()]));
         settle(&mut ui);
         both(&ui, ">src tests >README.md");
+    }
+
+    #[test]
+    fn several_items_in_two_windows_are_selected_hidden_and_moved_in_both() {
+        let shown = Rc::new(RefCell::new(None::<Tree>));
+        let change = shown.clone();
+        let tree = Theme::light().tree(items()).on_select_items(|_, _| {}).on_move(move |ui, ids, place| {
+            assert_eq!((ids, place), (vec![1, 6], TreePlace::After(8)));
+            let [src, tests, readme] = items();
+            change.borrow().as_ref().expect("a tree").set_items(ui, [readme, src, tests]);
+        });
+        shown.replace(Some(tree.clone()));
+        let mut windows = two_windows(|| tree.el().h(200.));
+        let mut both = |act: &mut dyn FnMut(&mut [Ui; 2]), wanted: &str| {
+            act(&mut windows);
+            hear(&mut windows);
+            assert_eq!([rows(&windows[0]), rows(&windows[1])], [wanted; 2]);
+        };
+        let press = |ui: &mut Ui, row: usize, modifiers: KeyModifiers| {
+            let bounds = nodes(ui)[row].bounds;
+            ui.set_modifiers(modifiers);
+            click(ui, point(120., bounds.y + bounds.h / 2.));
+            ui.set_modifiers(KeyModifiers::default());
+        };
+        both(&mut |two| press(&mut two[0], 3, KeyModifiers::default()), "src ui main.rs >tests README.md");
+        both(&mut |two| press(&mut two[1], 2, COMMAND), "src ui >main.rs >tests README.md");
+        // The user closes what holds one of them, and moves both down.
+        both(&mut |two| press(&mut two[1], 0, COMMAND), ">src ui >main.rs >tests README.md");
+        both(&mut |two| assert!(key(&mut two[1], "left")), ">src >tests README.md");
+        let down = Key { name: "down".into(), option: true, ..Default::default() };
+        both(&mut |two| assert!(two[1].key(&down)), "README.md >src >tests");
+        both(&mut |two| tree.select_items(&mut two[0], [8, 5]), ">README.md src ui >main.rs tests");
     }
 
     #[test]

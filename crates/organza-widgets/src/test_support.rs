@@ -15,6 +15,26 @@ pub(crate) fn ui_with(root: El) -> Ui {
     ui
 }
 
+/// Two windows with what `el` gives. Their pages differ, so the ids of its nodes in one are those of other nodes in the
+/// other one.
+pub(crate) fn two_windows(el: impl Fn() -> El) -> [Ui; 2] {
+    let mut windows = [0, 5].map(|before| {
+        let others = (0..before).map(|_| div().h(1.));
+        ui_with(div().flex_col().children(others).child(el()))
+    });
+    windows.iter_mut().for_each(settle);
+    windows
+}
+
+/// Has each window do what the pages of others asked of it, as after an event, and then a frame.
+pub(crate) fn hear(windows: &mut [Ui]) {
+    let tasks: Vec<_> = windows.iter_mut().flat_map(Ui::take_window_tasks).collect();
+    for (id, task) in tasks {
+        task(windows.iter_mut().find(|ui| ui.window_id() == id).expect("an open window"));
+    }
+    windows.iter_mut().for_each(settle);
+}
+
 fn add_icon(ui: &mut Ui) -> IconId {
     ui.add_icon(Icon::from_svg(icons::CLOSE).expect("a valid icon"))
 }
@@ -105,6 +125,17 @@ pub(crate) fn focus_drawn(ui: &Ui, color: organza::Color) -> bool {
     (0..ui.layer_slots() as u32)
         .filter(|&l| ui.layer_live(l))
         .any(|l| ui.layer_instances(l).0.iter().any(|i| i.border_color == packed || i.color == packed))
+}
+
+/// All that is drawn in the window, in no order.
+pub(crate) fn all_drawn(ui: &Ui) -> Vec<String> {
+    let mut drawn: Vec<_> = (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        // A text that became shorter leaves places with nothing in them.
+        .flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| i.rect != [0.; 4]).map(|i| format!("{i:?}")))
+        .collect();
+    drawn.sort();
+    drawn
 }
 
 /// The corner radius of the focus ring of `color` drawn `d` px around `id`'s box, if there is one.
