@@ -1,0 +1,160 @@
+### backgrounds: passed
+
+- ✓ the window opens
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "satin"}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "satin-later", "differs": "satin"}`
+- ✓ `{"press": "right"}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "borealis", "differs": "satin-later"}`
+- ✓ `{"click": [308, 548]}`
+- ✓ `{"move": [640, 300]}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "pond-with-the-pointer", "differs": "borealis"}`
+- ✓ `{"click": [538, 548]}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "mercury"}`
+
+Pictures: backgrounds-satin.png, backgrounds-satin-later.png, backgrounds-borealis.png, backgrounds-pond-with-the-pointer.png, backgrounds-mercury.png
+
+### chrome: passed
+
+- ✓ the window opens
+- ✓ `{"picture": "before"}`
+- ✓ `{"click": [494, 18], "wait": 1}`
+- ✓ `{"picture": "maximized", "screen": true}`
+- ✓ `{"click": [200, 18], "count": 2, "wait": 1}`
+- ✓ `{"picture": "after"}`
+
+Pictures: chrome-before.png, chrome-maximized.png, chrome-after.png
+
+### devtools: passed
+
+- ✓ the window opens
+- ✓ `{"picture": "start"}`
+- ✓ `{"tool": "type", "args": {"target": "New task", "text": "Feed the cat", "submit": true}, "says": "3 tasks left"}`
+- ✓ `{"tool": "click", "args": {"target": "Call Ada"}, "says": "2 tasks left"}`
+- ✓ `{"tool": "picture", "as": "by-the-agent"}`
+- ✓ `{"picture": "after-the-agent", "differs": "start"}`
+- ✓ `{"click": "New task"}`
+- ✓ `{"type": "Typed by hand"}`
+- ✓ `{"click": "Add"}`
+- ✓ `{"tool": "page", "says": "Typed by hand"}`
+- ✓ `{"press": "f12"}`
+- ✓ `{"opens": "Inspector"}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "inspector", "window": "Inspector"}`
+- ✓ `{"click": [60, 20], "window": "Inspector"}`
+- ✓ `{"click": "Add"}`
+- ✓ `{"tool": "page", "says": "3 tasks left"}`
+- ✓ `{"top": "Inspector"}`
+- ✓ `{"picture": "picked", "window": "Inspector", "differs": "inspector"}`
+- ✓ `{"drag": [300, -14], "to": [300, 260], "window": "Inspector"}`
+- ✓ `{"picture": "marked", "differs": "after-the-agent"}`
+- ✓ `{"press": "f12"}`
+- ✓ `{"closes": "Inspector"}`
+- ✓ `{"tool": "stop", "says": "The app closed"}`
+
+Pictures: devtools-start.png, devtools-by-the-agent.png, devtools-after-the-agent.png, devtools-inspector.png, devtools-picked.png, devtools-marked.png
+
+### effects: passed
+
+- ✓ the window opens
+- ✓ `{"wait": 2}`
+- ✓ `{"picture": "start"}`
+- ✓ `{"move": [150, 205]}`
+- ✓ `{"wait": 1}`
+- ✓ `{"picture": "lens", "differs": "start"}`
+- ✓ `{"move": [571, 289], "wait": 1.5}`
+- ✓ `{"picture": "ring", "differs": "lens"}`
+- ✓ `{"click": [571, 289], "wait": 0.05}`
+- ✓ `{"picture": "changing", "differs": "ring"}`
+- ✓ `{"wait": 2}`
+- ✓ `{"picture": "changed", "differs": "ring"}`
+- ✓ `{"click": [571, 289], "wait": 0.3}`
+- ✓ `{"picture": "changing-again"}`
+- ✓ `{"move": [130, 420], "wait": 1}`
+- ✓ `{"picture": "light", "differs": "changed"}`
+- ✓ `{"click": [480, 445], "wait": 0.05}`
+- ✓ `{"picture": "sparks"}`
+
+Pictures: effects-start.png, effects-lens.png, effects-ring.png, effects-changing.png, effects-changed.png, effects-changing-again.png, effects-light.png, effects-sparks.png
+
+### glass: passed
+
+- ✓ the window opens
+- ✓ `{"picture": "before"}`
+- ✓ `{"scroll": [0, 300], "at": [200, 200]}`
+- ✓ `{"picture": "after", "differs": "before"}`
+
+Pictures: glass-before.png, glass-after.png
+
+### tables: passed
+
+- ✓ the window opens
+- ✓ `{"picture": "1-icons"}`
+- ✓ `{"click": "Bolero 15:05"}`
+- ✓ `{"click": "Doina 3:08", "held": ["cmd"]}`
+- ✓ `{"click": "Fugue 4:06", "held": ["cmd"]}`
+- ✓ `{"sees": {"selected": ["Bolero 15:05", "Doina 3:08", "Fugue 4:06"]}}`
+- ✓ `{"picture": "2-several-rows", "differs": "1-icons"}`
+- ✓ `{"click": "Air 5:12"}`
+- ✓ `{"click": "Canon 4:34", "held": ["shift"]}`
+- ✓ `{"press": "shift-down"}`
+- ✓ `{"sees": {"selected": ["Air 5:12", "Bolero 15:05", "Canon 4:34", "Doina 3:08"]}}`
+- ✓ `{"press": "cmd-a"}`
+- ✓ `{"sees": {"selected": ["Air 5:12", "Bolero 15:05", "Canon 4:34", "Doina 3:08", "Elegy 7:01", "Fugue 4:06"]}}`
+- ✓ `{"click": "Air 5:12"}`
+- ✓ `{"click": "Canon 4:34", "held": ["cmd"]}`
+- ✓ `{"drag": "Canon 4:34", "to": ["Elegy 7:01", 0, 12], "carried": "3-rows-carried"}`
+- ✓ `{"sees": {"order": ["Bolero 15:05", "Doina 3:08", "Elegy 7:01", "Air 5:12", "Canon 4:34", "Fugue 4:06"], "selected": ["Air 5:12", "Canon 4:34"]}}`
+- ✓ `{"picture": "4-rows-moved"}`
+- ✓ `{"click": "Aubade"}`
+- ✓ `{"click": "Etude", "held": ["cmd"]}`
+- ✓ `{"drag": "Etude", "to": "Morning", "carried": "5-items-carried-into-a-folder"}`
+- ✓ `{"sees": {"order": ["Evening", "Morning"], "gone": ["Aubade", "Etude"]}}`
+- ✓ `{"click": "Morning"}`
+- ✓ `{"press": "right"}`
+- ✓ `{"sees": {"order": ["Evening", "Morning", "Aubade", "Etude"]}}`
+- ✓ `{"picture": "6-items-in-the-folder"}`
+- ✓ `{"press": "left"}`
+- ✓ `{"sees": {"gone": ["Aubade", "Etude"]}}`
+- ✓ `{"press": "right"}`
+- ✓ `{"drag": "Aubade", "to": ["Evening", 0, -11]}`
+- ✓ `{"sees": {"order": ["Aubade", "Evening", "Morning", "Etude"]}}`
+- ✓ `{"click": "Doina 3:08", "button": "right"}`
+- ✓ `{"click": "Repeat"}`
+- ✓ `{"click": "Doina 3:08", "button": "right"}`
+- ✓ `{"sees": {"checked": ["Repeat"]}}`
+- ✓ `{"move": "Sort by", "wait": 1}`
+- ✓ `{"move": "Title"}`
+- ✓ `{"move": "Order", "wait": 1}`
+- ✓ `{"sees": {"checked": ["Repeat", "Title", "Rising"]}}`
+- ✓ `{"picture": "7-submenus-and-check-marks"}`
+- ✓ `{"click": "Falling"}`
+- ✓ `{"sees": {"order": ["Fugue 4:06", "Elegy 7:01", "Doina 3:08", "Canon 4:34", "Bolero 15:05", "Air 5:12"], "selected": ["Aubade", "Canon 4:34", "Air 5:12"]}}`
+- ✓ `{"click": "Doina 3:08", "button": "right"}`
+- ✓ `{"press": "down"}`
+- ✓ `{"press": "down"}`
+- ✓ `{"press": "right"}`
+- ✓ `{"press": "down"}`
+- ✓ `{"sees": {"checked": ["Repeat", "Title"]}}`
+- ✓ `{"press": "enter"}`
+- ✓ `{"sees": {"order": ["Bolero 15:05", "Elegy 7:01", "Air 5:12", "Canon 4:34", "Fugue 4:06", "Doina 3:08"], "selected": ["Aubade", "Air 5:12", "Canon 4:34"]}}`
+- ✓ `{"click": "Length"}`
+- ✓ `{"sees": {"order": ["Doina 3:08", "Fugue 4:06", "Canon 4:34", "Air 5:12", "Elegy 7:01", "Bolero 15:05"], "selected": ["Aubade", "Canon 4:34", "Air 5:12"]}}`
+- ✓ `{"picture": "8-sorted-by-a-title"}`
+- ✓ `{"click": "Length ▲"}`
+- ✓ `{"sees": {"order": ["Bolero 15:05", "Elegy 7:01", "Air 5:12", "Canon 4:34", "Fugue 4:06", "Doina 3:08"], "selected": ["Aubade", "Air 5:12", "Canon 4:34"]}}`
+- ✓ `{"bar": ["Songs", "Sort by", "Length"], "marked": true, "on": "darwin"}`
+- ✓ `{"picture": "9-menu-bar", "screen": true, "on": "darwin"}`
+- ✓ `{"press": "escape", "on": "darwin"}`
+- ✓ `{"press": "escape", "on": "darwin"}`
+- ✓ `{"press": "escape", "on": "darwin"}`
+- ✓ `{"bar": ["Songs", "Sort by", "Order", "Rising"], "on": "darwin"}`
+- ✓ `{"sees": {"order": ["Doina 3:08", "Fugue 4:06", "Canon 4:34", "Air 5:12", "Elegy 7:01", "Bolero 15:05"], "selected": ["Aubade", "Canon 4:34", "Air 5:12"]}, "on": "darwin"}`
+- ✓ `{"bar": ["Songs", "Sort by", "Order", "Falling"], "marked": false, "on": "darwin"}`
+- ✓ `{"press": "escape", "on": "darwin"}`
+
+Pictures: tables-1-icons.png, tables-2-several-rows.png, tables-3-rows-carried.png, tables-4-rows-moved.png, tables-5-items-carried-into-a-folder.png, tables-6-items-in-the-folder.png, tables-7-submenus-and-check-marks.png, tables-8-sorted-by-a-title.png, tables-9-menu-bar.png
