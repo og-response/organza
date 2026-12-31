@@ -123,6 +123,7 @@ pub(crate) trait Canvas {
     fn lost(&self) -> Option<Handle>;
     fn replace_lost(&mut self) -> io::Result<()>;
     fn present(&mut self, ui: &Ui) -> io::Result<bool>;
+    fn capture(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<Vec<u8>>;
     fn trim(&mut self, how: Trim);
 }
 
@@ -149,6 +150,10 @@ impl Canvas for Renderer {
 
     fn present(&mut self, ui: &Ui) -> io::Result<bool> {
         self.present(ui)
+    }
+
+    fn capture(&mut self, ui: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
+        self.capture(ui, width, height)
     }
 
     fn trim(&mut self, how: Trim) {
@@ -648,6 +653,16 @@ impl Live {
         next.map_or(Rest::Forever, Rest::Until)
     }
 
+    /// Gives the page the pictures that it asked for. They have the pixels of the frame that was just drawn.
+    fn answer_pictures(&mut self, window: &Window) {
+        if self.shell.page().wants_picture() {
+            let (width, height, _) = window.page();
+            let size = (width as usize, height as usize);
+            let pixels = self.canvas.capture(self.shell.ui(), size);
+            self.shell.ui().answer_pictures(size, pixels);
+        }
+    }
+
     /// Presents the page. A frame the window could not take is asked for again.
     fn draw(&mut self, window: &Window, now: Instant) -> Rest {
         match self.canvas.present(self.shell.ui()) {
@@ -655,6 +670,7 @@ impl Live {
                 self.retry = RETRY;
                 self.drawn = Instant::now();
                 window.ready.set(false);
+                self.answer_pictures(window);
                 if now.duration_since(self.looked) >= LOOK {
                     self.look(window, now);
                 }

@@ -648,6 +648,7 @@ impl Live {
         self.host.frame();
         if self.renderer.present(self.shell.ui())? {
             self.host.drawn();
+            self.answer_pictures();
             self.readers.is_new = true;
             (self.retry, self.ready, self.drawn) = (RETRY, false, Instant::now());
             return Ok(Wait::Until(self.drawn + LONGEST_FRAME));
@@ -656,6 +657,16 @@ impl Live {
         let rest = Wait::Until(Instant::now() + self.retry);
         self.retry = (self.retry * 2).min(LONGEST_RETRY);
         Ok(rest)
+    }
+
+    /// Gives the page the pictures that it asked for. They have the pixels of the frame that was just drawn.
+    fn answer_pictures(&mut self) {
+        if self.shell.page().wants_picture() {
+            let page = self.host.page();
+            let size = (page.width as usize, page.height as usize);
+            let pixels = self.renderer.capture(self.shell.ui(), size.0, size.1);
+            self.shell.ui().answer_pictures(size, pixels);
+        }
     }
 }
 

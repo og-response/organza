@@ -10,7 +10,7 @@ use organza::{App, El, Key, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
 use crate::text::Text;
-use organza_shell::Shell;
+use organza_shell::{Shell, Turn};
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {
@@ -88,6 +88,15 @@ impl Headless {
         let now = frame_time(self.start, self.shell.frames() + 1);
         self.shell.run_frame(now);
         self.shell.ui().prepare();
+        self.answer_pictures();
+    }
+
+    /// Gives the page the pictures that it asked for.
+    fn answer_pictures(&mut self) {
+        if self.shell.page().wants_picture() {
+            let pixels = self.pixels();
+            self.shell.ui().answer_pictures((self.width, self.height), pixels);
+        }
     }
 
     /// Draws the current state on the GPU into a kept texture and waits for
@@ -106,7 +115,26 @@ impl Headless {
             return Ok(false);
         }
         self.shell.ui().prepare();
-        self.draw().map(|()| true)
+        self.draw()?;
+        self.answer_pictures();
+        Ok(true)
+    }
+
+    /// Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if
+    /// something changed. Returns when the next one is due: at the display's next refresh after [`Turn::Draw`]. So an app
+    /// can run on without a window, at the pace of a clock.
+    pub fn step(&mut self, now: Instant) -> io::Result<Turn> {
+        let turn = self.shell.turn(now);
+        if turn == Turn::Draw {
+            self.draw()?;
+            self.answer_pictures();
+        }
+        Ok(turn)
+    }
+
+    /// Runs the app's [`App::closing`], as a window does before it closes. Nothing runs in [`Headless::step`] after it.
+    pub fn close(&mut self) {
+        self.shell.close();
     }
 
     /// Gives memory back, as a window does by itself: at rest with
@@ -147,6 +175,41 @@ mod tests {
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
         let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_step_runs_only_the_frames_that_are_due_until_the_app_closes() {
+        struct Counts(Rc<Cell<(u32, u32)>>);
+        impl App for Counts {
+            fn frame(&mut self, _: &mut Ui, _: &FrameInfo) {
+                self.0.set((self.0.get().0 + 1, self.0.get().1));
+            }
+            fn closing(&mut self, _: &mut Ui) {
+                self.0.set((self.0.get().0, self.0.get().1 + 1));
+            }
+        }
+        let options = WindowOptions { width: 40., height: 30., ..Default::default() };
+        let seen = Rc::new(Cell::new((0, 0)));
+        let counts = seen.clone();
+        let mut app = Headless::new(&options, 1., |_| Box::new(Counts(counts))).expect("a headless app");
+        let mut now = Instant::now();
+        app.ui().request_frame();
+        assert_eq!(app.step(now).expect("a step"), Turn::Draw);
+        while app.step(now).expect("a step") == Turn::Draw {
+            now += Duration::from_millis(20);
+        }
+        let (frames, _) = seen.get();
+        app.step(now).expect("a step");
+        assert_eq!(seen.get(), (frames, 0), "nothing is due");
+        app.ui().request_tick();
+        app.ui().wake_at(now);
+        app.step(now).expect("a step");
+        assert_eq!(seen.get(), (frames + 1, 0));
+        app.close();
+        app.close();
+        app.ui().request_frame();
+        assert_eq!(app.step(now).expect("a step"), Turn::Wait);
+        assert_eq!(seen.get(), (frames + 1, 1));
     }
 
     #[test]

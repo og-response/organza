@@ -326,24 +326,8 @@ impl Shell {
     /// [`Ui::key`], then [`App::key`], then the menu item with its shortcut.
     /// Returns whether one of them used it.
     pub fn key(&mut self, press: &KeyPress) -> bool {
-        if self.ui.key_first(&keys::organza_key(press, self.modifiers)) {
-            return true;
-        }
-        if self.ui.focused_input().is_some() {
-            if let Some(command) = keys::edit_command(press, self.modifiers) {
-                self.ui.edit(command);
-                return true;
-            }
-            if let Some(text) = keys::typed_text(press, self.modifiers) {
-                self.ui.edit(EditCommand::Insert(text));
-                return true;
-            }
-        }
-        if let Some(command) = keys::edit_command(press, self.modifiers).filter(|c| self.ui.takes_edit(c)) {
-            self.ui.edit(command);
-            return true;
-        }
-        self.press_key(&keys::organza_key(press, self.modifiers))
+        keys::edit_by_key(&mut self.ui, press, self.modifiers)
+            || self.press_key(&keys::organza_key(press, self.modifiers))
     }
 
     /// Gives a organza key to the page, the app and the menus, in that order.
