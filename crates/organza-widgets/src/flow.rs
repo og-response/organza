@@ -7,7 +7,7 @@ use std::time::Duration;
 use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{
     Anchor, AnchorAlign, Canvas, Color, El, FONT_SEMIBOLD, Handler, IconId, Key, Lasting, Local, NodeId, Overlay,
-    Point, Rect, Role, Size, Slot, Transform, Ui, canvas, div, icon, point, size, text,
+    Point, PointerButton, Rect, Role, Size, Slot, Transform, Ui, canvas, div, icon, point, size, text,
 };
 
 use crate::callback::Callback;
@@ -161,6 +161,8 @@ struct Flow {
     over: Cell<Option<usize>>,
     has_come: Cell<bool>,
     is_in_panel: Cell<bool>,
+    /// Whether the last press began on the panel.
+    is_grasped: Cell<bool>,
     /// Whether the focus shows on a name, and in the panel.
     has_focus: [Cell<bool>; 2],
     by: Cell<By>,
@@ -220,6 +222,12 @@ impl Flow {
         let item = self.shown();
         self.mark(ui);
         self.aim_light(ui);
+        let last = self.pages.borrow().iter().find(|page| page.seen.get().aim > 0.).map(|page| page.item);
+        // What has the focus on the page of a name takes no more keys once that is gone.
+        let had_focus = item != last && ui.focused().is_some_and(|id| self.is_in_overlay(ui, id));
+        if let Some(name) = item.or(last).filter(|_| had_focus) {
+            self.go_to_name(ui, name);
+        }
         let Some(item) = item else {
             self.was_pressed.set(false);
             self.is_in_panel.set(false);
@@ -233,7 +241,7 @@ impl Flow {
         }
         self.panel.get().into_iter().for_each(|panel| ui.set_disabled(panel, false));
         let is_new = self.look.get().seen.now < 0.01;
-        let last = self.pages.borrow().iter().find(|page| page.seen.get().aim > 0.).map_or(item, |page| page.item);
+        let last = last.unwrap_or(item);
         let side = if is_new || item == last { 0. } else { (item as f32 - last as f32).signum() * SLIDE };
         if self.page(item).is_none() {
             let page = Rc::new(self.make_page(item));
@@ -390,6 +398,8 @@ impl Flow {
     /// Takes the panel away without a move.
     fn close_now(&self, ui: &mut Ui) {
         self.pages.borrow_mut().clear();
+        // Nobody hears that these end with a panel that is gone.
+        [&self.is_in_panel, &self.is_grasped, &self.has_focus[1]].into_iter().for_each(|is_so| is_so.set(false));
         self.change(|look| look.seen = Spring::at(0.));
         self.overlay.take().into_iter().for_each(|overlay| ui.close_overlay(overlay));
     }
@@ -436,9 +446,15 @@ impl Flow {
     }
 
     fn settle(&self, ui: &mut Ui) {
-        if let Some(item) = self.over.get() {
+        if self.is_grasped.get() && ui.is_button_down() {
+            // The hand holds something on the panel, such as the knob of a slider, wherever it is now. Nobody says when
+            // it lets go.
+            return self.wait(ui, CLOSE);
+        }
+        let over = self.over.get();
+        if let Some(item) = over.filter(|_| self.has_come.take()) {
             let item = Some(item).filter(|&item| self.has_panel(item));
-            if self.has_come.take() && item != self.shown() {
+            if item != self.shown() {
                 self.was_pressed.set(false);
                 self.turn_to(ui, item, By::Pointer);
             }
@@ -446,7 +462,7 @@ impl Flow {
         }
         let [on_names, on_panel] = [0, 1].map(|i| self.has_focus[i].get());
         let is_held = match self.by.get() {
-            By::Pointer => self.is_in_panel.get() || on_panel,
+            By::Pointer => over.is_some() || self.is_in_panel.get() || on_panel,
             By::Keyboard => self.is_in_panel.get() || on_panel || on_names,
             By::Other => true,
         };
@@ -504,13 +520,11 @@ impl Flow {
 
     /// Closes the panel, and gives the focus in it back to its name.
     fn escape(&self, ui: &mut Ui) -> bool {
-        let Some(item) = self.shown() else { return false };
-        let is_in_it = self.has_focus[1].get() || ui.focused().is_some_and(|id| self.is_in_overlay(ui, id));
-        self.turn_to(ui, None, By::Keyboard);
-        if is_in_it {
-            self.go_to_name(ui, item);
+        let is_open = self.shown().is_some();
+        if is_open {
+            self.turn_to(ui, None, By::Keyboard);
         }
-        true
+        is_open
     }
 
     fn is_in_overlay(&self, ui: &Ui, id: NodeId) -> bool {
@@ -591,9 +605,9 @@ impl Flow {
         match at.and_then(|p| self.names.iter().position(|name| is_on(ui, p, name))) {
             // The name hears of it by itself.
             Some(_) if self.by.get() == By::Pointer => {}
-            // A press on another name goes there.
-            Some(item) => self.press(ui, item),
-            None => self.turn_to(ui, None, By::Other),
+            // A press on another name goes there. One of another button is a press elsewhere.
+            Some(item) if ui.is_button_down() => self.press(ui, item),
+            _ => self.turn_to(ui, None, By::Other),
         }
     }
 
@@ -602,6 +616,7 @@ impl Flow {
         self.close_now(ui);
         let theme = self.theme.get();
         let (keys, hovered, focused, dismissed) = (me.clone(), me.clone(), me.clone(), me.clone());
+        let grasped = me;
         let panel = div()
             .slot(&self.panel)
             .role(Role::Group)
@@ -630,6 +645,7 @@ impl Flow {
                 focused.wait(ui, CLOSE);
             })
             .on_key(move |ui, _, key| keys.panel_key(ui, key))
+            .on_any_press(move |_, _, press| grasped.is_grasped.set(press.button == PointerButton::Primary))
             // A press on the panel is not one on the page.
             .on_click(|_, _| {});
         let (fill, edge) = (theme.surface, theme.border);
@@ -705,6 +721,9 @@ impl Flow {
         let clear = Color::TRANSPARENT;
         let link = |i: usize| {
             let (me, item, link) = (self.me.clone(), page.item, &links[i]);
+            // What it is known by after a redraw: its name, and which one of that name it is.
+            let nth = links[..i].iter().filter(|other| other.name == link.name).count();
+            let known = link.name.clone();
             let sign = link.icon.map(|id| {
                 let sign = icon(id).w(18.).h(18.).text_color(theme.text);
                 let edge =
@@ -728,8 +747,9 @@ impl Flow {
                 .on_click(move |ui, _| {
                     let Some(me) = me.upgrade() else { return };
                     me.escape(ui);
+                    // An open panel shows the links that there were. One that the app has taken away does nothing.
                     if let Some(FlowItem { opens: Opens::Links(links), .. }) = me.items.get().get(item)
-                        && let Some(link) = links.get(i)
+                        && let Some(link) = links.iter().filter(|link| link.name == known).nth(nth)
                     {
                         link.on_press.call(ui, ());
                     }
@@ -788,7 +808,7 @@ impl Lasting for Flow {
 
 impl Show<Option<usize>> for Flow {
     fn show(&self, ui: &mut Ui, _: Option<usize>) {
-        self.by.set(By::Other);
+        self.hold(ui, By::Other);
         self.show_open(ui);
     }
 }
@@ -803,7 +823,8 @@ impl Theme {
     ///
     /// The names are one stop of Tab. The left and right arrow keys go from one to another, Enter and the down arrow key
     /// open the panel and go into it, and Escape goes back. `open` says which name is open, `None` at first; give it a
-    /// [`Value`] to close the panel from what is in it, such as a button. Give the menu an `access_label`, such as "Main".
+    /// [`Value`] to close the panel from what is in it, such as a button: the focus goes back to the name then too. A
+    /// redraw changes nothing in an open panel. Give the menu an `access_label`, such as "Main".
     ///
     /// ```
     /// use organza::text;
@@ -846,6 +867,7 @@ impl Theme {
             over: Cell::new(None),
             has_come: Cell::new(false),
             is_in_panel: Cell::new(false),
+            is_grasped: Cell::new(false),
             has_focus: Default::default(),
             by: Cell::new(By::Other),
             was_pressed: Cell::new(false),
@@ -958,7 +980,16 @@ mod tests {
 
     /// A menu of other names on a page that is `wide`, in which all else is a button.
     fn film_of(top: f32, wide: f32, items: impl Fn(&Theme, &Log<String>) -> Vec<FlowItem>) -> Parts {
-        let (theme, open, log) = (Theme::light(), Value::new(None), Log::default());
+        film_with(Value::new(None), top, wide, items)
+    }
+
+    fn film_with(
+        open: Value<Option<usize>>,
+        top: f32,
+        wide: f32,
+        items: impl Fn(&Theme, &Log<String>) -> Vec<FlowItem>,
+    ) -> Parts {
+        let (theme, log) = (Theme::light(), Log::default());
         let menu = theme.flow_menu(items(&theme, &log), &open).access_label("Main");
         let pressed = log.clone();
         let page = div().w(wide).h(400.).p(20.).pt(top).flex_col().items_start().child(menu);
@@ -970,6 +1001,26 @@ mod tests {
 
     fn film() -> Parts {
         film_at(20.)
+    }
+
+    /// Two names whose panels have a button for the next panel and one that closes them, and one without a panel.
+    fn film_that_turns() -> Parts {
+        let open = Value::new(None);
+        let turned = open.clone();
+        film_with(open, 20., 700., move |theme, log| {
+            let panel = |name: &str| {
+                let (theme, open) = (theme.clone(), turned.clone());
+                FlowItem::new(name, move || {
+                    let button = |name: &str, to: Option<usize>| {
+                        let open = open.clone();
+                        theme.button(name).access_label(name).on_click(move |ui, _| open.set(ui, to))
+                    };
+                    div().w(160.).flex_col().children([button("Next", Some(1)), button("Close", None)])
+                })
+            };
+            let log = log.clone();
+            vec![panel("One"), panel("Two"), FlowItem::link("Go", move |_| log.borrow_mut().push("Go".into()))]
+        })
     }
 
     fn find(ui: &Ui, name: &str) -> Option<NodeId> {
@@ -1162,6 +1213,162 @@ mod tests {
         key(&mut film.ui, "escape");
         film.go(1.);
         assert_eq!((open.get(), film.ui.focused()), (None, find(&film.ui, "Products")));
+    }
+
+    #[test]
+    fn one_click_on_a_name_is_one_after_the_app_has_turned_the_panel() {
+        for (name, opens, says) in [("Go", None, 1), ("One", Some(0), 0)] {
+            let (mut film, open, log) = film_that_turns();
+            point_to(&mut film, "One");
+            film.go(0.5);
+            let next = on(&film, "Next");
+            move_to(&mut film.ui, next);
+            click(&mut film.ui, next);
+            film.go(0.5);
+            assert_eq!(open.get(), Some(1));
+            let at = on(&film, name);
+            click(&mut film.ui, at);
+            assert_eq!((open.get(), log.borrow().len()), (opens, says), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_press_of_another_button_on_a_name_closes_the_panel_and_presses_nothing() {
+        let (mut film, open, log) = film_that_turns();
+        for name in ["Go", "Two"] {
+            open.set(&mut film.ui, Some(0));
+            film.go(0.5);
+            let (pos, button) = (on(&film, name), PointerButton::Secondary);
+            film.ui.dispatch(organza::Event::ButtonDown { pos, button });
+            film.go(0.02);
+            assert_eq!((open.get(), log.borrow().len()), (None, 0), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_hand_that_holds_something_on_the_panel_keeps_it_open_wherever_it_goes() {
+        let level = Value::new(0.2);
+        let (mut film, open, _) = film_of(20., 700., |theme, _| {
+            let (theme, level) = (theme.clone(), level.clone());
+            let slider = move || div().w(200.).child(theme.slider(&level, |_, _| {}).access_label("Level"));
+            vec![FlowItem::new("One", slider), FlowItem::links("Two", [FlowLink::new("Six", |_| {})])]
+        });
+        point_to(&mut film, "One");
+        film.go(0.5);
+        let knob = on(&film, "Level");
+        move_to(&mut film.ui, knob);
+        press(&mut film.ui, knob);
+        move_to(&mut film.ui, point(knob.x + 20., knob.y + 200.));
+        film.go(2.);
+        let was = level.get();
+        move_to(&mut film.ui, point(knob.x + 50., knob.y + 200.));
+        assert!(open.get() == Some(0) && level.get() > was + 0.1, "it goes on: {was} {}", level.get());
+        point_to(&mut film, "Two");
+        film.go(1.);
+        assert_eq!(open.get(), Some(0), "nor does another panel open meanwhile");
+        move_to(&mut film.ui, AWAY);
+        film.go(1.);
+        release(&mut film.ui, AWAY);
+        film.go(1.);
+        assert_eq!((open.get(), film.ui.overlays().len()), (None, 0), "it closes once the hand lets go");
+        film.rest();
+        assert_eq!(film.ui.next_wake(), None);
+    }
+
+    #[test]
+    fn the_focus_goes_back_to_the_name_however_the_panel_closes() {
+        for how in ["button", "resize", "next"] {
+            let (mut film, open, _) = film_that_turns();
+            tab(&mut film.ui);
+            key(&mut film.ui, "enter");
+            film.go(0.5);
+            assert_eq!(film.ui.focused(), find(&film.ui, "Next"));
+            let (now, name) = match how {
+                "button" => {
+                    tab(&mut film.ui);
+                    key(&mut film.ui, "enter");
+                    (None, "One")
+                }
+                "resize" => {
+                    film.ui.set_viewport(organza::size(690., 400.), 1.);
+                    (None, "One")
+                }
+                _ => {
+                    key(&mut film.ui, "enter");
+                    (Some(1), "Two")
+                }
+            };
+            film.go(1.);
+            assert_eq!((open.get(), film.ui.focused()), (now, find(&film.ui, name)), "{how}");
+        }
+    }
+
+    #[test]
+    fn after_another_size_of_the_window_a_panel_closes_when_the_pointer_leaves() {
+        let (mut film, open, _) = film_that_turns();
+        tab(&mut film.ui);
+        key(&mut film.ui, "enter");
+        film.go(0.5);
+        film.ui.set_viewport(organza::size(690., 400.), 1.);
+        film.go(1.);
+        assert_eq!(open.get(), None);
+        point_to(&mut film, "Two");
+        film.go(0.5);
+        assert_eq!(open.get(), Some(1));
+        move_to(&mut film.ui, AWAY);
+        film.go(1.);
+        assert_eq!(open.get(), None, "the focus is no longer in a panel");
+    }
+
+    #[test]
+    fn it_closes_when_the_focus_goes_on_though_the_pointer_rests_on_a_name() {
+        for name in ["Go", "Two", "One"] {
+            let (mut film, open, _) = film_that_turns();
+            point_to(&mut film, name);
+            film.go(0.5);
+            key(&mut film.ui, "escape");
+            film.go(0.5);
+            tab(&mut film.ui);
+            key(&mut film.ui, "enter");
+            film.go(1.);
+            assert_eq!((open.get(), film.ui.focused()), (Some(0), find(&film.ui, "Next")), "{name}");
+            film.ui.blur();
+            film.go(1.);
+            assert_eq!(open.get(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_link_does_what_it_says_after_the_app_has_put_others_there() {
+        let log = Log::<String>::default();
+        let view = View::new(vec!["Report", "Plan"], {
+            let log = log.clone();
+            move |files: &Vec<&'static str>, _: &View<Vec<&'static str>>| {
+                let links = files.iter().map(|&name| {
+                    let log = log.clone();
+                    FlowLink::new(name, move |_| log.borrow_mut().push(name.into()))
+                });
+                div().p(20.).child(Theme::light().flow_menu([FlowItem::links("Files", links)], None))
+            }
+        });
+        let mut film = Film::of(view.el());
+        film.rest();
+        let choose = |film: &mut Film, files: &[&'static str], name: &str| {
+            view.update(&mut film.ui, |now| *now = vec!["Report", "Plan"]);
+            film.rest();
+            move_to(&mut film.ui, point(390., 290.));
+            point_to(film, "Files");
+            film.go(0.5);
+            view.update(&mut film.ui, |now| *now = files.to_vec());
+            film.go(0.1);
+            let at = on(film, name);
+            move_to(&mut film.ui, at);
+            click(&mut film.ui, at);
+            film.rest();
+            std::mem::take(&mut *log.borrow_mut())
+        };
+        assert_eq!(choose(&mut film, &["Letter", "Report", "Plan"], "Report"), ["Report"]);
+        assert_eq!(choose(&mut film, &["Letter"], "Report"), [""; 0], "it is gone");
     }
 
     #[test]
