@@ -1590,6 +1590,10 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.focus: Color` The ring of a widget that has the focus from the keyboard, and, at 30 %, the fill of selected text in a field.
 - `.radius: f32` The corner radius of boxes, in logical pixels.
 - `.text_size: f32` The text size of labels, in logical pixels.
+- `.voice_bead(&self, names: [&str; 4], voice: impl Into<Value<Voice>>, level: impl Into<Value<f32>>) -> El` A ball of glass in which colours flow, for an assistant that one speaks with.
+- `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
+- `.prompt_box_with(&self, options: PromptOptions, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` The same with other words, for an app in another language.
+- `.thinking_steps(&self, title: &str) -> ThinkingSteps` The steps in which an assistant thinks, under a `title` such as "Thinking" with the time that it has taken.
 - `.badge(&self, words: &str, tone: Tone) -> El` A few words on a small tinted pill, such as "New", "Paid" or a count.
 - `.key_cap(&self, key: &Key) -> El` A key or a shortcut drawn as the cap of a key, with the words of `Key::label`: `⇧⌘N` on macOS and `Ctrl+Shift+N` elsewhere.
 - `.avatar(&self, name: &str, picture: Option<ImageId>) -> El` A round picture of someone, or the first letters of `name` while there is no picture.
@@ -1726,6 +1730,67 @@ The value of a widget, such as a checkbox, a slider or a select, which the app r
 - `Value::new(initial: T) -> Value<T>` A value that starts at `initial`.
 - `.get(&self) -> T` The value now, also after the user changed it.
 - `.set(&self, ui: &mut Ui, value: T)` Changes the value and shows it in the widget.
+
+### Attachment
+
+A file, a picture or another thing that goes with the words of a `PromptBox`.
+
+- `.key: u64` The app's number for it.
+- `.name: String` Its name.
+- `.note: String` A few words under the name, such as its size.
+- `.picture: Option<ImageId>` A small picture of it.
+- `Attachment::new(key: u64, name: impl Into<String>) -> Attachment` An attachment with the app's number and its name, such as that of a file.
+- `.note(words: impl Into<String>) -> Attachment` A few words under the name, such as "1.2 MB".
+- `.picture(picture: ImageId) -> Attachment` A small picture of it, before the name.
+
+### Prompt
+
+What the user sent with a `PromptBox`. Has `Default`.
+
+- `.words: String` The words, without the space around them.
+- `.attachments: Vec<Attachment>` What was attached, in the order in which it came.
+
+### PromptBox
+
+The box to write to an assistant in.
+
+- `.on_stop(f: impl FnMut(&mut Ui, &PromptBox)) -> PromptBox` Calls `f` with the box when the user presses the button while the assistant works.
+- `.on_files(f: impl FnMut(&mut Ui, &PromptBox, Vec<PathBuf>)) -> PromptBox` Calls `f` with the box and the files that the user drops on it, for the app to `PromptBox::attach`.
+- `.tools(tools: impl Fn(&PromptBox) -> El) -> PromptBox` Puts what `tools` gives before the button in the lower row, such as a button that attaches a file and a choice of the model.
+- `.colors(colors: [Color; 3]) -> PromptBox` Other colours for the light that runs round the box while the assistant works.
+- `.el(&self) -> El` The box for the page, as wide as its parent.
+- `.set_busy(&self, ui: &mut Ui, is_busy: bool)` Shows whether the assistant works.
+- `.is_busy(&self) -> bool` Whether the assistant works, as the app said last.
+- `.attach(&self, ui: &mut Ui, attachment: Attachment)` Attaches something, or shows it anew when something with its key is there already.
+- `.detach(&self, ui: &mut Ui, key: u64)` Takes away what has this key.
+- `.attachments(&self) -> Vec<Attachment>` What is attached now.
+- `.words(&self) -> String` The words in the box now.
+- `.set_words(&self, ui: &mut Ui, words: &str)` Puts other words into the box, such as one of a few questions that the app proposes.
+- `.focus(&self, ui: &mut Ui)` Gives the box the focus.
+
+### PromptOptions
+
+The words of a `PromptBox`, for an app in another language. Has `Default`.
+
+- `.placeholder: String` What stands in the empty box, and what a screen reader calls it.
+- `.send: String` The name of the button that sends.
+- `.stop: String` The name of the same button while the assistant works.
+- `.remove: String` The name of the button that takes something away.
+
+### ThinkingSteps
+
+The steps that an assistant thinks in.
+
+- `.el(&self) -> El` The steps for the page, as wide as their parent.
+- `.push(&self, ui: &mut Ui, words: &str)` Begins the next step, and marks the one before as done.
+- `.note(&self, ui: &mut Ui, words: &str)` Writes `words` under the last step, in the place of those that were there: what the assistant says to itself.
+- `.finish(&self, ui: &mut Ui, title: &str)` Ends the last step, stops the time, and folds the steps under another title, such as "Thought it through".
+- `.is_open(&self) -> bool` Whether the steps show, and not the title alone.
+- `.set_open(&self, ui: &mut Ui, is_open: bool)` Opens or folds the steps, as a press on the title does.
+
+### Voice
+
+What the one behind a `Theme::voice_bead` does. One of `Idle`, `Listening`, `Thinking`, `Speaking`.
 
 ### CalendarOptions
 
@@ -2125,6 +2190,7 @@ Moving backgrounds for `El::bg_shader`.
 - `dune() -> ShaderFill` Hills of sand one behind the other, each lit along its ridge, with the grain of a film.
 - `lagoon() -> ShaderFill` Sunlight on the floor of shallow water, where the pointer makes rings.
 - `mosaic() -> ShaderFill` Small tiles that light up as clouds pass under them, and around the pointer.
+- `bead() -> ShaderFill` A ball of glass in which four colours flow, with its light around it, on a clear ground: for the face of something that listens and speaks, such as the `voice_bead` of `organza-widgets`.
 - `all() -> [(&str, ShaderFill); 12]` Each of the backgrounds, with its name.
 
 ## organza-desktop

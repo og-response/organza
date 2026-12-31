@@ -8,7 +8,7 @@ use naga::compact::{KeepUnused, compact};
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Module, ShaderStage};
 
-use super::all;
+use super::{all, bead};
 
 /// The source of the shader `name`: what all of them begin with, and its own.
 fn parsed(name: &str) -> (Module, ModuleInfo) {
@@ -68,7 +68,7 @@ fn hlsl(module: &Module, info: &ModuleInfo) -> String {
 
 #[test]
 fn the_code_for_each_system_is_made_from_the_wgsl_as_it_is() {
-    for (name, _) in all() {
+    for (name, _) in all().into_iter().chain([("bead", bead())]) {
         let (module, info) = parsed(name);
         keep(&path("spirv", name, "spv"), &spirv(&module, &info));
         keep(&path("metal", name, "metal"), metal(&module, &info).as_bytes());

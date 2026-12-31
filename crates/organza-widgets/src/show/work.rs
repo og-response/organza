@@ -92,7 +92,7 @@ fn words(share: f32) -> (f32, f32) {
 }
 
 /// The part `share` of the line through `points`, from its start.
-fn first_part(points: [Point; 3], share: f32) -> [Point; 3] {
+pub(crate) fn first_part(points: [Point; 3], share: f32) -> [Point; 3] {
     let [a, b, c] = points;
     let between = |a: Point, b: Point, t: f32| point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
     let long = |a: Point, b: Point| (b.x - a.x).hypot(b.y - a.y);

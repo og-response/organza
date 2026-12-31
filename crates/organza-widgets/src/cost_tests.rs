@@ -11,7 +11,7 @@ use crate::test_support::*;
 use crate::{
     CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout, DockOptions, DockPanel,
     DrawerSide, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme,
-    TimeOptions, Tone, TreeItem, Value, Work,
+    TimeOptions, Tone, TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -366,6 +366,9 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("endless row", cost(t.endless_row(cards().map(|(_, card)| card.w(40.).h(20.)), 0.), |_, _| {})),
         ("busy card", cost(t.busy_card(div().h(20.), false), |_, _| {})),
         ("confetti", cost(t.confetti(div().h(20.), 0), |_, _| {})),
+        ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
+        ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
+        ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -478,6 +481,9 @@ fn every_widget_costs_what_the_table_says() {
         ("endless row", budget(11, 0, 0, 0, 0)),
         ("busy card", budget(6, 2, 0, 0, 0)),
         ("confetti", budget(3, 0, 0, 0, 0)),
+        ("voice bead", budget(2, 2, 0, 0, 0)),
+        ("prompt box", budget(14, 10, 0, 0, 0)),
+        ("thinking steps", budget(11, 11, 138, 64, 16)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -584,6 +590,8 @@ fn a_page_of_every_widget_rests() {
         .child(t.endless_row(cards().map(|(_, card)| card.w(40.)), 0.))
         .child(t.busy_card(div(), false))
         .child(t.confetti(div(), 2))
+        .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
+        .child(t.prompt_box("One", |_, _, _| {}).el())
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

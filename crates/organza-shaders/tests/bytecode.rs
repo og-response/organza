@@ -77,7 +77,7 @@ fn the_bytecode_is_made_from_the_hlsl_as_it_is() {
     let (compile, strip) = compiler();
     let write = std::env::var("ORGANZA_WRITE_SHADERS").is_ok_and(|v| v == "1");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for (name, fill) in organza_shaders::all() {
+    for (name, fill) in organza_shaders::all().into_iter().chain([("bead", organza_shaders::bead())]) {
         let text = fs::read_to_string(source.join("hlsl").join(name).with_extension("hlsl")).unwrap();
         let text = text.replace("\r\n", "\n");
         let (mut code, mut errors, mut stripped) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());

@@ -2754,6 +2754,66 @@ in. The closure runs again when the chat comes back to the page. `picture` shows
 full, and only once until `add_older` puts some over it, without a jump. The text can be selected across
 messages, and a screen reader says each new one. Every message is a node, so load a long chat in parts.
 
+### An assistant
+
+Three widgets for an app that one talks to: a ball that moves with the voice, the box to ask in, and the steps in which the
+assistant thinks. They know no model and no microphone: the app has those, and tells the widgets what goes on.
+
+```rust
+use organza::{El, Ui, div};
+use organza_widgets::{PromptBox, Theme, ThinkingSteps, Value, Voice};
+
+/// All of it goes into the state of the app, and the element on its page.
+struct Assistant {
+    voice: Value<Voice>,
+    level: Value<f32>,
+    steps: ThinkingSteps,
+    ask: PromptBox,
+}
+
+fn assistant(theme: &Theme) -> (Assistant, El) {
+    let (voice, level) = (Value::new(Voice::Idle), Value::new(0.));
+    let ask = theme
+        .prompt_box("Ask anything", |ui, ask, prompt| {
+            println!("{} and {} files", prompt.words, prompt.attachments.len());
+            ask.set_busy(ui, true);
+        })
+        .on_stop(|ui, ask| ask.set_busy(ui, false));
+    let steps = theme.thinking_steps("Thinking");
+    let ball = theme.voice_bead(["Ready", "Listening", "Thinking", "Speaking"], &voice, &level);
+    let page = div().size_full().flex_col().gap(16.).p(24.).child(ball).child(steps.el()).child(ask.el());
+    (Assistant { voice, level, steps, ask }, page)
+}
+
+fn thinks(ui: &mut Ui, assistant: &Assistant) {
+    assistant.voice.set(ui, Voice::Thinking);
+    assistant.steps.push(ui, "Reading the report");
+}
+
+/// Call it as often as you measure the voice.
+fn hears(ui: &mut Ui, assistant: &Assistant, loud: f32) {
+    assistant.level.set(ui, loud);
+}
+```
+
+`voice_bead` is a ball of glass in which colours flow. While it listens and speaks its skin ripples with `level`, from 0 to 1, and
+while it thinks its colours wind up. The names are what a screen reader says for each state. Other colours are
+`.bg_shader(organza_shaders::bead().colors(…))` on it. It is a shader, so have one on a page, and it takes 220 px unless you set
+a `size`: the ball itself takes six tenths of that, and its light the rest.
+
+`prompt_box` grows with its lines. Enter sends, Shift-Enter starts a line, and Tab goes on to the buttons. `attach` puts an `Attachment` with a name, a
+note and a picture over the words, `on_files` hears of files that are dropped on it, and `tools` puts what you like before the
+button, such as a choice of the model. Each of these gets the box, to change it there. While `set_busy` says that the assistant works, light runs round the box and its button
+stops the work.
+
+`thinking_steps` counts the time. `push` begins the next step and gives the one before a check mark, `note` writes under it, and
+`finish` folds all of them under another title, which opens them again. For the answer there is
+[`stream_text`](#texts-that-move).
+
+An idle ball, a box that is not busy and steps that are finished ask for no frame. With reduced motion the ball stands still and
+only its light tells what it does, and the border of the box shines all round.
+`cargo run --release -p organza-desktop --example assistant` shows them at work.
+
 ### Texts that move
 
 These are texts that draw attention: a title that greets, a state that changes, an answer that is being written. Each has its
