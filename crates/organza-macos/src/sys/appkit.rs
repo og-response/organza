@@ -326,6 +326,9 @@ messages! {
         call windows() -> Retained<NSArray> = "windows";
         /// Handles events until the application ends.
         call run() = "run";
+        /// The window of the last press stays behind the others, where it would come to the front once the button is
+        /// up.
+        call leave_windows_in_order() = "preventWindowOrdering";
     }
 
     impl NSAppearance {

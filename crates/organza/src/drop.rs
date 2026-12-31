@@ -484,7 +484,7 @@ impl Ui {
 
     /// Has the dragged value go on outside of the window as `files`, whole
     /// paths, which the system then drags for other applications. They may
-    /// copy the files or link to them. None of them is asked to move one, and
+    /// copy the files or, except on macOS, link to them. None is asked to move one, and
     /// nothing is ever deleted here. An [`El::on_drag_out`](crate::El::on_drag_out)
     /// handler calls this, at once or some frames later. Returns whether the
     /// drag goes out: not without files, and not when the pointer came back or

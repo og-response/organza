@@ -116,7 +116,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | --- | --- | --- | --- |
 | Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `organza/src/drop.rs`, `organza/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
 | Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view. Tried with a real file manager on X11 and Wayland (Thunar) | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-windows/src/files.rs`, `organza-linux/src/x11/drag.rs`. G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
-| Files dragged out to other applications | yes: `on_drag_out` and `Ui::drag_files_out`, on macOS, Windows, X11 and Wayland; copied or linked, never moved. On Wayland not where another window covers the page | not looked for | W: `organza/src/drop.rs`, `organza-macos/src/files_out.rs`, `organza-windows/src/files_out.rs`, `organza-linux/src/x11/drag.rs`, `organza-linux/src/wayland/data.rs` |
+| Files dragged out to other applications | yes: `on_drag_out` and `Ui::drag_files_out`, on macOS, Windows, X11 and Wayland; copied or, except on macOS, linked, never moved. On Wayland not where another window covers the page | not looked for | W: `organza/src/drop.rs`, `organza-macos/src/files_out.rs`, `organza-windows/src/files_out.rs`, `organza-linux/src/x11/drag.rs`, `organza-linux/src/wayland/data.rs` |
 
 ## Clipboard and cursors
 

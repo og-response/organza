@@ -1620,7 +1620,8 @@ fn file(path: PathBuf) -> organza::El {
 }
 ```
 
-The other application may copy the files or link to them. It is never offered to
+The other application may copy the files or link to them. On macOS it may only
+copy them, as the Finder would else make aliases. It is never offered to
 move them, and Organza does nothing to them, whatever the other one says that it
 did. A file that is gone by then is left out. Back over the window the files are
 the value again, so the page's own `on_drop` for its type gets them, and not the

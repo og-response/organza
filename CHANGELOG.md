@@ -10,8 +10,8 @@ The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
 - Files can be dragged out of the window to other applications on macOS, Windows, X11 and Wayland: `El::on_drag_out` and
-  `Ui::drag_files_out`. The other application may copy them or link to them, and never move them. For a platform crate:
-  `Ui::set_drags_out`, `Ui::can_drag_out`, `Ui::take_files_out` and `Ui::files_out_ended`.
+  `Ui::drag_files_out`. The other application may copy them or, except on macOS, link to them, and never move them. For
+  a platform crate: `Ui::set_drags_out`, `Ui::can_drag_out`, `Ui::take_files_out` and `Ui::files_out_ended`.
 - A page that follows from its state: `View`, whose `draw` describes a part of the page, and `View::on`, `on_value`, `on_text`
   and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
   `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
