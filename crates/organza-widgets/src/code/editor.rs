@@ -133,6 +133,8 @@ struct State {
     gutter: Slot,
     numbers: Slot,
     drag: RefCell<Option<Drag>>,
+    /// Whether the nodes in the code get their new look when what is composed in them is over.
+    waits: Cell<bool>,
 }
 
 /// An editor for code. Make one with [`Theme::code_editor`], keep it in the state
@@ -478,6 +480,7 @@ impl State {
             gutter: Slot::default(),
             numbers: Slot::default(),
             drag: RefCell::new(None),
+            waits: Cell::new(false),
         }
     }
 
@@ -600,6 +603,11 @@ impl State {
 
     /// Makes the nodes in the code anew, in another look.
     fn renew(self: &Rc<Self>, ui: &mut Ui) {
+        // The input goes too, and an input method would lose the text that it composes there.
+        self.waits.set(self.is_composing());
+        if self.waits.get() {
+            return;
+        }
         let focused = self.input.get().is_some_and(|input| ui.focused() == Some(input));
         self.rows.replace(None);
         for body in [self.body.get(), self.numbers.get()].into_iter().flatten() {
@@ -626,7 +634,7 @@ impl State {
             *rows = self.furnish(ui);
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
-                self.place_input(ui, true);
+                self.place_input(ui);
                 if is_new {
                     self.scroll_back(ui, rows);
                 }
@@ -719,19 +727,22 @@ impl State {
 
     /// Shows the code, the selection and the caret as they are now, wherever the editor is. With `reveal` it scrolls to the
     /// caret here.
-    fn refresh(&self, ui: &mut Ui, reveal: bool) {
+    fn refresh(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
         self.show(ui, reveal);
         self.source.elsewhere(ui, self, |other, ui| other.show(ui, false));
     }
 
     /// The same in these nodes alone.
-    fn show(&self, ui: &mut Ui, reveal: bool) {
+    fn show(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
         // As in `update`.
         ui.layout();
+        if self.waits.get() {
+            self.renew(ui);
+        }
         if let Ok(mut rows) = self.rows.try_borrow_mut() {
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
-                self.place_input(ui, true);
+                self.place_input(ui);
                 if reveal {
                     self.reveal(ui, rows);
                 }
@@ -743,16 +754,30 @@ impl State {
         self.scroll_together(ui, true);
     }
 
-    /// Puts the input over the line of the caret, with the text of that line. With `fill` false its text stays.
-    fn place_input(&self, ui: &mut Ui, fill: bool) {
+    /// Puts the input over the line of the caret, with the text of that line. What is composed here is marked in it, so that
+    /// the system knows where it is.
+    fn place_input(&self, ui: &mut Ui) {
         let (Some(input), Some(current)) = (self.input.get(), self.current.get()) else { return };
-        let tab = self.options().tab;
-        let (line, words, at, alone, steps) = {
+        let (tab, is_composing) = (self.options().tab, self.is_composing());
+        let (line, words, at, marked, alone, steps) = {
             let buffer = self.buffer();
             let CodePlace { line, column } = buffer.selection.head;
             let text = buffer.line(line);
-            let steps = (buffer.can_undo(), buffer.can_redo());
-            (line, drawn(text, tab), to_drawn(text, column, tab), buffer.selection.is_empty(), steps)
+            let composed = buffer.composing.as_ref().filter(|at| is_composing && at.start.line == at.end.line);
+            let (words, at, marked) = if let Some(at) = composed {
+                // It is whole there, also behind the last letter that is drawn.
+                let (from, to) = (at.start.column, at.end.column);
+                let rest = [&text[..from], &text[to..]].concat();
+                let (mut words, start) = (drawn(&rest, tab), to_drawn(&rest, from, tab));
+                let start = (0..=start).rev().find(|&at| words.is_char_boundary(at)).unwrap_or(0);
+                words.insert_str(start, &text[from..to]);
+                let place = |column: usize| start + column.clamp(from, to) - from;
+                (words, place(buffer.selection.anchor.column)..place(column), start..start + to - from)
+            } else {
+                let at = to_drawn(text, column, tab);
+                (drawn(text, tab), at..at, 0..0)
+            };
+            (line, words, at, marked, buffer.selection.is_empty(), (buffer.can_undo(), buffer.can_redo()))
         };
         let top = LengthPercentageAuto::Length(EDGE + line as f32 * self.line());
         ui.set_style(input, |s| s.inset.top = top);
@@ -760,10 +785,9 @@ impl State {
         let hover = if alone { self.theme().hover } else { Color::TRANSPARENT };
         ui.set_bg(current, hover);
         ui.set_input_steps(input, steps.0, steps.1);
-        if fill {
-            ui.set_input_text(input, &words);
-            ui.set_input_selection(input, at..at);
-        }
+        ui.set_input_text(input, &words);
+        ui.set_input_selection(input, at);
+        ui.set_input_marked(input, marked);
     }
 
     /// Scrolls sideways until the caret is in view.
@@ -839,6 +863,11 @@ impl State {
         std::ptr::eq(self.source.composer.borrow().as_ptr(), self)
     }
 
+    /// Whether an input method composes text in these nodes.
+    fn is_composing(&self) -> bool {
+        self.is_composer() && self.buffer().composing.is_some()
+    }
+
     /// Makes an edit of the keyboard. Returns whether the input leaves it.
     fn edit(self: &Rc<Self>, ui: &mut Ui, edit: &EditCommand) -> bool {
         if !self.is_composer() {
@@ -867,11 +896,7 @@ impl State {
             _ => {}
         }
         match edit {
-            EditCommand::Mark { text, selected } => {
-                self.compose(ui, text, selected.clone());
-                // The input marks the text too, so that the system knows where it is.
-                return false;
-            }
+            EditCommand::Mark { text, selected } => self.compose(ui, text, selected.clone()),
             EditCommand::Unmark => self.with(ui, |_| ()),
             EditCommand::Insert(text) => self.change(ui, |buffer| {
                 if buffer.composing.is_some() {
@@ -950,23 +975,6 @@ impl State {
         self.source.composer.replace(Rc::downgrade(self));
         self.buffer().compose(text, selected);
         self.refresh(ui, true);
-        // The input gets the line without the composed text, which it puts there by itself.
-        let tab = self.options().tab;
-        let (line, from) = {
-            let buffer = self.buffer();
-            let start = buffer.composing.as_ref().map_or(buffer.selection.range().start, |c| c.start);
-            let mut line = buffer.line(start.line).to_string();
-            line.replace_range(
-                start.column..start.column + if buffer.composing.is_some() { text.len() } else { 0 },
-                "",
-            );
-            let from = to_drawn(&line, start.column, tab);
-            (drawn(&line, tab), from)
-        };
-        if let Some(input) = self.input.get() {
-            ui.set_input_text(input, &line);
-            ui.set_input_selection(input, from..from);
-        }
         self.tell(ui);
     }
 

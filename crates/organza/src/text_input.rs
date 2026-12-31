@@ -385,6 +385,17 @@ impl Ui {
         });
     }
 
+    /// Marks the bytes `range` of the input `id` as text that an input method composes, for a widget that makes the edits
+    /// of its input itself in [`El::on_edit`]. Does nothing for a node that is not an input.
+    #[doc(hidden)]
+    pub fn set_input_marked(&mut self, id: NodeId, range: Range<usize>) {
+        let Some(host) = self.input_host(id) else { return };
+        let edit = &mut self.input_mut(host).edit;
+        let range = edit::snap(&edit.text, range.start)..edit::snap(&edit.text, range.end);
+        edit.marked = (!range.is_empty()).then_some(range);
+        self.sync_field(host);
+    }
+
     /// The focused node if it is a text input, or NONE.
     pub(crate) fn focused_host(&self) -> u32 {
         if self.focused != NONE && self.nodes[self.focused as usize].rare.input.is_some() { self.focused } else { NONE }

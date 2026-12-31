@@ -957,6 +957,22 @@ fn set_input_selection_ends_a_composition_and_keeps_the_text() {
 }
 
 #[test]
+fn set_input_marked_marks_text_that_is_there_for_the_next_step_of_a_composition() {
+    let (mut ui, id) = input(text_input("h\u{e9}llo"));
+    ui.focus(id);
+    ui.prepare();
+    ui.set_input_marked(id, 2..4);
+    ui.prepare();
+    let is_line = |i: &Instance| i.kind == KIND_QUAD && (i.rect[3] - 1.).abs() < 0.01;
+    assert!(field_layer(&ui, id).iter().any(is_line), "the line under it is drawn");
+    assert_eq!((ui.input_marked(id), ui.input_selection(id)), (Some(1..4), Some(6..6)));
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    assert_eq!((text_of(&ui, id).as_str(), ui.input_marked(id)), ("hxylo", Some(1..3)));
+    ui.set_input_marked(id, 9..99);
+    assert_eq!((text_of(&ui, id).as_str(), ui.input_marked(id)), ("hxylo", None));
+}
+
+#[test]
 fn set_input_selection_does_not_call_on_change_and_works_without_focus() {
     let (count, on_change) = counter();
     let (mut ui, id) = input(text_input("ab").on_change(on_change));

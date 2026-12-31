@@ -945,3 +945,68 @@ fn what_is_composed_stays_as_it_is_when_its_place_goes() {
     settle(&mut ui);
     assert!(!is_composing(&editor));
 }
+
+/// What is marked in the input that has the focus.
+fn marked(ui: &Ui) -> Option<String> {
+    let input = ui.focused_input()?;
+    Some(ui.input_text(input)?[ui.input_marked(input)?].to_string())
+}
+
+#[test]
+fn what_is_composed_goes_on_while_a_view_here_or_in_another_window_draws_again() {
+    for at in [0, 1] {
+        let last: Last = Rc::default();
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let editor = theme.code_editor("rust", "ab");
+            held.replace(Some(editor.clone()));
+            div().child(editor.el().w(300.).h(200.))
+        });
+        let editor = || last.borrow().clone().expect("an editor");
+        let mut windows = [ui_with(view.el()), ui_with(div().child(editor().el().w(300.).h(200.)))];
+        editor().focus(&mut windows[at]);
+        hear(&mut windows);
+        mark(&mut windows[at], "n");
+        let input = windows[at].focused_input();
+        // As after `on_change`, with another look, and back in the first one.
+        for theme in [Theme::light(), Theme::dark(), Theme::light(), Theme::dark()] {
+            view.update(&mut windows[0], |now| *now = theme);
+            hear(&mut windows);
+            assert_eq!(marked(&windows[at]).as_deref(), Some("n"), "window {at}");
+            // A system drops what is composed when the focus goes to another node.
+            assert_eq!(windows[at].focused_input(), input);
+            let other = editor().page(&windows[1 - at]).input.get().expect("an input");
+            assert_eq!(windows[1 - at].input_marked(other), None, "it is composed in one window alone");
+        }
+        mark(&mut windows[at], "ni");
+        assert_eq!((editor().text().as_str(), marked(&windows[at]).as_deref()), ("niab", Some("ni")));
+        // The new look comes as soon as it is over, as when the window loses the focus.
+        windows[at].edit(EditCommand::Unmark);
+        hear(&mut windows);
+        let caret_is = |theme: Theme| focus_drawn(&windows[at], theme.text);
+        assert!(caret_is(Theme::dark()) && !caret_is(Theme::light()));
+        assert!(windows[at].focused_input().is_some(), "the editor has the keyboard still");
+        mark(&mut windows[at], "x");
+        assert_eq!((editor().text().as_str(), marked(&windows[at]).as_deref()), ("nixab", Some("x")));
+    }
+}
+
+#[test]
+fn what_is_composed_is_marked_whole_behind_a_tab_and_past_the_last_letter_that_is_drawn() {
+    let long = "\u{e9}".repeat(SHOWN);
+    let odd = format!("a{long}");
+    for (code, column, place) in [("\tab", 2, 5), (&long, long.len(), SHOWN), (&odd, odd.len(), SHOWN - 1)] {
+        let (mut ui, editor) = editor(code);
+        editor.select(&mut ui, CodePlace::new(0, column)..CodePlace::new(0, column));
+        ui.edit(EditCommand::Mark { text: "\u{4f60}\u{597d}".into(), selected: 0..3 });
+        assert_eq!(marked(&ui).as_deref(), Some("\u{4f60}\u{597d}"));
+        // The part that the input method works on is selected.
+        let input = ui.focused_input().unwrap();
+        assert_eq!(
+            (ui.input_marked(input), ui.input_selection(input)),
+            (Some(place..place + 6), Some(place..place + 3))
+        );
+        mark(&mut ui, "");
+        assert_eq!((editor.text().as_str(), marked(&ui)), (code, None));
+    }
+}
