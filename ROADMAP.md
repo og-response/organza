@@ -106,12 +106,6 @@ app. Speed claims are measured.
   a software adapter the few rectangles that did. On Windows it moves the pixels of a scrolled page. See
   `docs/DESIGN.md`
 
-## Next: 0.1
-
-1. Final benchmarks, hand checks (with VoiceOver too), and what the new-user
-   trial and the code review found.
-2. Publishing.
-
 ## Where Organza is not ahead
 
 Every cell of [BENCHMARKS.md](BENCHMARKS.md) and of [the comparison with Blood](docs/COMPARISON-BLOOD.md)
@@ -137,13 +131,14 @@ measurement of all sides shows it, not when the code changes.
 
 Start time against GPUI Fast and GPUI is measured on Windows alone, where Organza is ahead.
 
-## After 0.1
+## Next
 
-1. Text shadow.
-2. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
-3. Gallery v2 with every feature.
-4. Exit animations, and animating layout by itself.
-5. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
-6. Wrapping right-to-left paragraphs in reading order.
-7. Reaching the links of a rich text with the keyboard and VoiceOver.
-8. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).
+1. By hand: screen readers, a Linux desktop with a real GPU, and real phones. And what the first users find.
+2. Text shadow.
+3. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
+4. Gallery v2 with every feature.
+5. Exit animations, and animating layout by itself.
+6. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
+7. Wrapping right-to-left paragraphs in reading order.
+8. Reaching the links of a rich text with the keyboard and VoiceOver.
+9. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).

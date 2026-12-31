@@ -188,7 +188,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | iOS | yes: one page, new. Used in the simulator | yes: a crate exists | W: `organza-macos/src/ios.rs`. G: `gpui_platform/src/gpui_platform.rs:64` |
 | Android | yes: one page, new. Used in the emulator | not found in the sources | W: `organza-linux/src/android.rs` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
-| Crate published | no (README says so; version is `0.1.0`) | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `README.md:97`, `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
+| Crate published | yes, `organza` 0.1.0 | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
 
 ## Where Organza is ahead
 
