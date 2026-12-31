@@ -49,10 +49,6 @@ impl Film {
     fn ball(&self) -> Vec<String> {
         self.drawn(|i| i.kind >= KIND_SHADER).iter().map(|i| format!("{i:?}")).collect()
     }
-
-    fn sleeps(&self) -> bool {
-        !self.ui.wants_frame() && self.ui.next_wake().is_none()
-    }
 }
 
 // The ball.

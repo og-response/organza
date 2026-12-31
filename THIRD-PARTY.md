@@ -9,6 +9,9 @@ What they need of the system they call through their own declarations, in
 
 Dev-dependencies and the benchmark app are not counted here.
 
+The map on the globe of `organza-widgets` (`src/live/land.bin`) was made from the land of
+[Natural Earth](https://www.naturalearthdata.com) at 1:50,000,000, which is in the public domain.
+
 ## How to check this
 
 Run this from the repository root. It prints nothing:

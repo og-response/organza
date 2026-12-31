@@ -148,6 +148,10 @@ To plan on, with all carried by the pointer or the keys: `node_graph(nodes, layo
 with links, and `day_plan(first, days, tasks, spans, &CalendarOptions::default(), on_change)` is a plan by days. Each gives the new
 places to the app, which stores them, and needs a size.
 
+For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, and
+`flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. Both are handles with an `.el()`, and `set` gives new data. For
+the days of a year there is `activity_grid`.
+
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 

@@ -10,10 +10,10 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date,
-    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphLink,
-    GraphNode, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting, SettingsOptions,
-    SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep,
-    TreeItem, Value, Voice, Work,
+    DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, Globe, GlobePlace,
+    GraphLayout, GraphLink, GraphNode, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series,
+    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, TimeOptions, TimelineItem, Tone,
+    TourOptions, TourStep, TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -46,15 +46,33 @@ fn work(ui: &mut Ui, start: Instant) -> (u32, u32, u32) {
     (laid_out, written, frames)
 }
 
+/// A globe that does not turn.
+fn a_globe(theme: &Theme) -> Globe {
+    theme.globe([GlobePlace::new("One", 0., 0.)]).spin(0.)
+}
+
 /// The cost of `el`, and of what `act` does with it.
 fn cost(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
-    let start = Instant::now();
+    cost_with(el, false, act)
+}
+
+/// The same for one that comes in with a movement, once it is there.
+fn cost_after(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    cost_with(el, true, act)
+}
+
+fn cost_with(el: El, comes: bool, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    let mut start = Instant::now();
     let empty = ui_with(div()).node_count();
     let mut ui = ui_with(div().w(300.).flex_col().items_start().child(el));
     ui.start_frame(start);
     let (nodes, instances) = (ui.node_count() - empty, ui.stats().instances_encoded);
     // One that fills its rows in its first frame asks for one more.
     ui.prepare();
+    if comes {
+        let (_, _, frames) = work(&mut ui, start);
+        start += Duration::from_micros(16_667) * frames;
+    }
     assert!(!ui.wants_frame(), "it rests from its second frame on");
     let id = child(&ui, widget(&ui), 0);
     act(&mut ui, id);
@@ -448,7 +466,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("range calendar", cost(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
         ("range picker", cost(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
         ("range slider", cost(range(&t), key_right)),
-        ("activity grid", cost(activity(&t), key_right)),
+        ("activity grid", cost_after(activity(&t), key_right)),
         ("timeline", cost_of_timeline(&t)),
         ("file drop", cost(t.file_drop(&FileDropOptions::default(), |_, _| {}).w(300.), |_, _| {})),
         ("file row", cost_of_file_row(&t)),
@@ -463,6 +481,8 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
         ("node graph", cost(node_graph(&t), move_first)),
         ("day plan", cost(day_plan(&t), move_first)),
+        ("globe", cost(a_globe(&t).el().size(100.), point_at)),
+        ("flow ribbons", cost_after(t.flow_ribbons([("One", "Two", 1.), ("One", "Six", 2.)]).still().el(), key_right)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -578,7 +598,7 @@ fn every_widget_costs_what_the_table_says() {
         ("range calendar", budget(58, 184, 0, 42, 1)),
         ("range picker", budget(3, 26, 66, 194, 9)),
         ("range slider", budget(12, 9, 5, 48, 9)),
-        ("activity grid", budget(37, 426, 8, 369, 1)),
+        ("activity grid", budget(46, 427, 8, 32, 28)),
         ("timeline", budget(22, 25, 0, 85, 28)),
         ("file drop", budget(5, 254, 0, 0, 0)),
         ("file row", budget(13, 18, 0, 48, 47)),
@@ -593,6 +613,8 @@ fn every_widget_costs_what_the_table_says() {
         ("thinking steps", budget(11, 11, 138, 64, 16)),
         ("node graph", budget(29, 273, 0, 76, 20)),
         ("day plan", budget(66, 69, 557, 738, 24)),
+        ("globe", budget(7, 546, 0, 42, 42)),
+        ("flow ribbons", budget(22, 170, 12, 59, 29)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -610,8 +632,15 @@ fn every_widget_costs_what_the_table_says() {
 #[test]
 fn a_page_of_every_widget_rests() {
     let t = Theme::light();
+    // These come in once they are in view.
+    let live = div()
+        .flex_row()
+        .child(a_globe(&t).el().size(60.))
+        .child(activity(&t).w(100.))
+        .child(t.flow_ribbons([("One", "Two", 1.)]).still().el().size(100.));
     let page = div()
         .flex_col()
+        .child(live)
         .child(t.tabs(WORDS.map(|word| (word, div())), 0, |_, _| {}))
         .child(t.segmented(&WORDS, 0, |_, _| {}))
         .child(t.radio_group(&WORDS, 0, |_, _| {}))
@@ -702,7 +731,6 @@ fn a_page_of_every_widget_rests() {
         .child(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}))
         .child(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}))
         .child(range(&t))
-        .child(activity(&t))
         .child(t.timeline(WORDS.map(TimelineItem::new), 1))
         .child(t.file_drop(&FileDropOptions::default(), |_, _| {}))
         .child(t.file_row("One", 1, FileState::Sending(0.5), &FileRowOptions::default(), |_, _| {}))
@@ -718,5 +746,6 @@ fn a_page_of_every_widget_rests() {
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
     settle(&mut ui);
+    run_on(&mut ui, &mut (Instant::now() + Duration::from_secs(1)));
     assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
 }
