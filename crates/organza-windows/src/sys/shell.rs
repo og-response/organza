@@ -73,6 +73,14 @@ unsafe extern "system" {
         lists: *const *mut c_void,
         out: *mut *mut IShellItemArray,
     ) -> HResult;
+    fn SHBindToObject(
+        from: *mut c_void,
+        list: *const c_void,
+        context: *mut c_void,
+        id: *const Guid,
+        out: *mut *mut c_void,
+    ) -> HResult;
+    fn ILCombine(folder: *const c_void, inside: *const c_void) -> *mut c_void;
     fn ILFree(list: *mut c_void);
 }
 
@@ -101,6 +109,16 @@ impl Drop for Apartment {
 pub struct FilterSpec {
     pub name: *const u16,
     pub patterns: *const u16,
+}
+
+interface! {
+    /// A folder of the shell, with the one method of its first that is called here.
+    IShellFolder, IShellFolderVtable: IUnknown, 0x000214e6_0000_0000_c000_000000000046 {
+        fn ParseDisplayName(
+            owner: Hwnd, context: *mut c_void, name: *mut u16, read: *mut u32, list: *mut *mut c_void,
+            attributes: *mut u32,
+        ) -> HResult;
+    }
 }
 
 interface! {
@@ -243,37 +261,92 @@ pub fn path(item: &IShellItem) -> Result<Vec<u16>, Failed> {
     }
 }
 
-/// Where files are in the shell. Each list is freed once.
-struct Lists(Vec<*mut c_void>);
+/// Where something is in the shell.
+struct List(*mut c_void);
 
-impl Drop for Lists {
+impl List {
+    /// Where the path is, which is UTF-16 with a zero at the end. `None` when nothing is there.
+    fn of(path: &[u16]) -> Option<List> {
+        assert_eq!(path.last(), Some(&0));
+        let mut list = ptr::null_mut();
+        // SAFETY: the path ends with a zero, and a call that succeeds writes a list that is ours.
+        let found = unsafe { SHParseDisplayName(path.as_ptr(), ptr::null_mut(), &mut list, 0, ptr::null_mut()) };
+        List::made(found, list)
+    }
+
+    fn made(answer: HResult, list: *mut c_void) -> Option<List> {
+        (!list.is_null()).then_some(List(list)).filter(|_| answer.0 >= 0)
+    }
+}
+
+impl Drop for List {
     fn drop(&mut self) {
-        // SAFETY: the shell made the lists, and nobody else has them.
-        self.0.iter().for_each(|&list| unsafe { ILFree(list) });
+        // SAFETY: the shell made the list, and nobody else has it.
+        unsafe { ILFree(self.0) };
+    }
+}
+
+/// A folder that finds what is in it by the name alone. The shell reads every folder of a whole path again for each
+/// file, which takes seconds for thousands of them.
+struct Folder {
+    /// Its path, up to and with the last separator.
+    path: Vec<u16>,
+    list: List,
+    folder: Com<IShellFolder>,
+}
+
+impl Folder {
+    fn of(path: &[u16]) -> Option<Folder> {
+        let list = List::of(&[path, &[0]].concat())?;
+        // SAFETY: the list lives through the call, which writes an owned folder when it succeeds.
+        let folder = unsafe {
+            Com::made("SHBindToObject", |out: *mut *mut IShellFolder| {
+                SHBindToObject(ptr::null_mut(), list.0, ptr::null_mut(), &IShellFolder::IID, out.cast())
+            })
+        };
+        Some(Folder { path: path.to_vec(), list, folder: folder.ok()? })
+    }
+
+    /// Where the file of `name` is, which ends with a zero.
+    fn find(&self, name: &[u16]) -> Option<List> {
+        assert!(name.len() > 1 && name.last() == Some(&0));
+        let (mut name, mut list) = (name.to_vec(), ptr::null_mut());
+        // SAFETY: the name ends with a zero and is ours to write to. A call that succeeds writes a list that is ours,
+        // and both lists live through the call that makes one of them.
+        unsafe {
+            let (none, name) = (ptr::null_mut(), name.as_mut_ptr());
+            let found =
+                self.folder.ParseDisplayName(Hwnd::default(), none, name, ptr::null_mut(), &mut list, ptr::null_mut());
+            let inside = List::made(found, list)?;
+            List::made(HResult(0), ILCombine(self.list.0, inside.0))
+        }
     }
 }
 
 /// What a drag of the files at `paths` gives to other programs. Each path is UTF-16 with a zero at
 /// the end. A file that is not there is left out, and `None` is said when none is there.
 pub fn data_of(paths: impl Iterator<Item = Vec<u16>>) -> Result<Option<Com<IDataObject>>, Failed> {
-    let mut lists = Lists(Vec::new());
+    let mut lists = Vec::new();
+    let mut folder: Option<Folder> = None;
     for path in paths {
-        assert_eq!(path.last(), Some(&0));
-        let mut list = ptr::null_mut();
-        // SAFETY: the path ends with a zero, and a call that succeeds writes a list that is ours.
-        let found = unsafe { SHParseDisplayName(path.as_ptr(), ptr::null_mut(), &mut list, 0, ptr::null_mut()) };
-        if found.0 >= 0 && !list.is_null() {
-            lists.0.push(list);
+        let at = path.iter().rposition(|&unit| unit == u16::from(b'\\')).map_or(0, |at| at + 1);
+        let (parent, name) = path.split_at(at);
+        if folder.as_ref().is_none_or(|folder| folder.path != parent) {
+            folder = Folder::of(parent);
         }
+        // A drive has no name in a folder, and some folders of the system know their files by other names.
+        let found = folder.as_ref().filter(|_| name.len() > 1).and_then(|folder| folder.find(name));
+        lists.extend(found.or_else(|| List::of(&path)));
     }
-    if lists.0.is_empty() {
+    let places: Vec<*mut c_void> = lists.iter().map(|list| list.0).collect();
+    if places.is_empty() {
         return Ok(None);
     }
     // SAFETY: the lists live through the first call, which copies them, and each
     // call that succeeds writes an owned object of the interface asked for.
     unsafe {
         let items = Com::made("SHCreateShellItemArrayFromIDLists", |out| {
-            SHCreateShellItemArrayFromIDLists(lists.0.len() as u32, lists.0.as_ptr(), out)
+            SHCreateShellItemArrayFromIDLists(places.len() as u32, places.as_ptr(), out)
         })?;
         let data = Com::made("BindToHandler", |out: *mut *mut IDataObject| {
             items.BindToHandler(ptr::null_mut(), &AS_DATA, &IDataObject::IID, out.cast())

@@ -72,8 +72,9 @@ mod tests {
             };
             let (folder, file) = (r"C:\Windows\System32", r"C:\Windows\explorer.exe");
             let other = r"C:\Windows\System32\drivers\etc\hosts";
-            let all = [folder, r"C:\Windows\it is gone", file, other];
-            assert_eq!(given(&all), Some([folder, file, other].map(PathBuf::from).into()));
+            let (drive, windows) = (r"C:\", r"C:\Windows");
+            let all = [folder, r"C:\Windows\it is gone", file, other, drive, windows, r"C:\gone\too"];
+            assert_eq!(given(&all), Some([folder, file, other, drive, windows].map(PathBuf::from).into()));
             assert_eq!(given(&all[1..2]), None);
             assert_eq!(given(&[]), None);
         });
