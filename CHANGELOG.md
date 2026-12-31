@@ -38,6 +38,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
 - `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one
   out field by field names them.
+- Thousands of files are taken from a drag or from the clipboard at once on Windows, where 10,000 took two seconds.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.
