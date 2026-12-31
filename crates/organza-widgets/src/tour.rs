@@ -165,7 +165,8 @@ impl Tour {
         set(ui, goes_on, true);
         let focused = ui.focused();
         let is_going = |slot: &Slot, stays: bool| !stays && focused.is_some() && slot.get() == focused;
-        if is_going(&self.back, at > 0) || is_going(&self.next, next) || is_going(&self.done, done) || focused.is_none() {
+        if is_going(&self.back, at > 0) || is_going(&self.next, next) || is_going(&self.done, done) || focused.is_none()
+        {
             goes_on.get().into_iter().for_each(|id| move_focus(ui, id));
         }
         for (slot, on) in [
@@ -528,7 +529,10 @@ mod tests {
         let ((mut film, slots), log) = (page(), Log::default());
         open(&mut film, &slots, &log);
         assert!(film.rest() > 5);
-        assert_eq!((label(&film.ui).as_str(), buttons(&film.ui)), ("Welcome, 1 of 4", vec!["Skip".into(), "Next".into()]));
+        assert_eq!(
+            (label(&film.ui).as_str(), buttons(&film.ui)),
+            ("Welcome, 1 of 4", vec!["Skip".into(), "Next".into()])
+        );
         assert!(same(lit(&film), Rect::new(250., 200., 0., 0.)), "nothing is lit");
         press_on(&mut film, "Next");
         assert_eq!(label(&film.ui), "First, 2 of 4");

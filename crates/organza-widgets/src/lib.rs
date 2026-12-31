@@ -108,6 +108,7 @@ mod tooltip;
 mod tour;
 mod tree;
 mod value;
+mod wave;
 
 #[cfg(test)]
 mod access_tests;
@@ -150,6 +151,7 @@ pub use toast::{Toast, ToastTask, Toasts};
 pub use tour::{TourOptions, TourStep};
 pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
+pub use wave::theme_wave;
 
 #[cfg(test)]
 mod keyboard_tests {
