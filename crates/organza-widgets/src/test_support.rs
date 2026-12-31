@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use organza::scene::Instance;
 use organza::text::FakeText;
-use organza::{El, Event, Icon, IconId, Image, ImageId, Key, NodeId, Point, Ui, div, icons, point, size};
+use organza::{
+    AccessNode, El, Event, Icon, IconId, Image, ImageId, Key, NodeId, Point, Rect, Ui, div, icons, point, size,
+};
 
 /// A window of 400 by 300 with `root` as its page, laid out once. It has the icon that [`an_icon`]
 /// names, and the image of [`an_image`].
@@ -275,5 +277,60 @@ impl Film {
             self.ui.layer_instances(l).0.iter().filter(|i| i.rect[2] > 0. && wanted(i)).copied().collect::<Vec<_>>()
         };
         layers.flat_map(of).collect()
+    }
+
+    /// What a screen reader finds under this name.
+    pub fn heard(&self, label: &str) -> Option<AccessNode> {
+        self.ui.access_tree().into_iter().find(|node| node.label == label)
+    }
+
+    /// Where that is drawn.
+    pub fn place(&self, label: &str) -> Rect {
+        self.heard(label).unwrap_or_else(|| panic!("no {label}")).bounds
+    }
+
+    /// A press on it.
+    pub fn click_the(&mut self, label: &str) {
+        self.click_at(self.place(label).center());
+    }
+
+    /// A press and a release at `pos`, and a frame.
+    pub fn click_at(&mut self, pos: Point) {
+        self.ui.dispatch(Event::MouseMove { pos });
+        self.ui.dispatch(Event::MouseDown { pos });
+        self.ui.dispatch(Event::MouseUp { pos });
+        self.go(0.);
+    }
+
+    /// A drag from a point to another one in so many seconds, that ends in motion, and a frame.
+    pub fn drag(&mut self, from: Point, to: Point, secs: f32) {
+        self.ui.dispatch(Event::MouseMove { pos: from });
+        self.ui.dispatch(Event::MouseDown { pos: from });
+        let frames = (secs * 60.).max(1.) as usize;
+        for frame in 1..=frames {
+            let t = frame as f32 / frames as f32;
+            self.ui
+                .dispatch(Event::MouseMove { pos: point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t) });
+            self.go(0.);
+        }
+        self.ui.dispatch(Event::MouseUp { pos: to });
+        self.go(0.);
+    }
+
+    /// A press of a key, and a frame. Returns whether something used it.
+    pub fn press_key(&mut self, name: &str) -> bool {
+        let used = self.ui.key(&Key { name: name.into(), ..Default::default() });
+        self.go(0.);
+        used
+    }
+
+    /// The name of what has the focus.
+    pub fn focused(&self) -> String {
+        self.ui.access_tree().into_iter().find(|node| node.focused).map(|node| node.label).unwrap_or_default()
+    }
+
+    /// Whether it asks for no frame and for no timer.
+    pub fn sleeps(&self) -> bool {
+        !self.ui.wants_frame() && self.ui.next_wake().is_none()
     }
 }

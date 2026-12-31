@@ -144,6 +144,9 @@ of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, sh
 For an app that one talks to: `voice_bead(names, &voice, &level)` is a ball that moves with a voice, and `prompt_box("Ask", on_send)` and
 `thinking_steps("Thinking")` are handles with an `.el()`. `set_busy` the box while the answer comes, and `push` each step and `finish` them.
 
+`picture_grid(pictures, &PictureOptions { wall: true, ..Default::default() })` is a wall of photos that open large, and without `wall` they
+are squares. `notice_pile(on_press)` is a handle with an `.el()` to `push` a `Notice` on, for news that stay until the user takes them away.
+
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 

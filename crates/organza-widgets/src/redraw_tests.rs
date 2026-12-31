@@ -301,7 +301,7 @@ fn draw_show(state: &State, view: &View<State>) -> El {
 }
 
 /// Those for days, files, cards and pictures. A calendar on the page is not here, as the month that it shows is in no
-/// state, and the boards have one card, as Tab stops at the one that had the focus last.
+/// state, and the boards and the grid have one card and one picture, as Tab stops at the one that had the focus last.
 fn draw_everyday(state: &State, view: &View<State>) -> El {
     let theme = if state.dark { Theme::dark() } else { Theme::light() };
     let names = &NAMES[..state.options];
@@ -335,7 +335,7 @@ fn draw_everyday(state: &State, view: &View<State>) -> El {
             .h(160.),
         theme.sortable([card()], vec![0], &BoardOptions::default(), |_, _| {}),
         theme.dark_switch("Dark", state.on, turn),
-        theme.picture_grid(names.iter().map(|&name| Picture::new(image, name)), &PictureOptions::default()),
+        theme.picture_grid([Picture::new(image, names[state.chosen % names.len()])], &PictureOptions::default()),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }

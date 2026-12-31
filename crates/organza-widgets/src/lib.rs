@@ -20,6 +20,7 @@
 //! cards, drawers, tours, viewers of pictures and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
 //! the steps of its thoughts ([`ThinkingSteps`]).
+//! A [`NoticePile`] holds the notifications of an app.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -78,6 +79,7 @@ mod kept;
 mod menu;
 mod meter;
 mod multi;
+mod notices;
 mod number;
 mod outline;
 mod pagination;
@@ -146,6 +148,7 @@ pub use effects::Reveal;
 pub use field::Field;
 pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
 pub use glance::{Eyes, PulseLine, RoutePlan};
+pub use notices::{Notice, NoticeOptions, NoticePile};
 pub use pictures::{Picture, PictureOptions};
 pub use range::RangeOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
@@ -169,8 +172,8 @@ mod keyboard_tests {
     use crate::test_support::*;
     use crate::{
         ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout,
-        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, RangeOptions, Series, SettingsOptions,
-        SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
+        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, Picture, PictureOptions, RangeOptions,
+        Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
     };
 
     #[test]
@@ -274,11 +277,14 @@ mod keyboard_tests {
             .child(theme.dark_switch("Dark", false, |_, _| {}))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
+            .child(
+                theme.picture_grid(["A", "B"].map(|name| Picture::new(an_image(), name)), &PictureOptions::default()),
+            )
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..76 {
+                for _ in 0..77 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

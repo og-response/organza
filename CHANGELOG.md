@@ -347,3 +347,11 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
   `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
   `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.
+- `Theme::notice_pile` with `NoticePile`, `Notice` and `NoticeOptions`: notifications that lie on each other, spread to a list under
+  the pointer, and are thrown away to a side.
+- `PictureOptions::wall` makes a `Theme::picture_grid` a wall of photos: columns in which each is as high as its shape makes it. The
+  photos come one after the other, and glide to their places when the columns or the photos change. An open photo is not on the page
+  too, the page shows blurred behind it, a fast drag turns or closes it, and the arrow keys go over the small ones. A
+  `PictureOptions` written out field by field needs `wall: false`.
+- The light of `Theme::open_tour` takes the corners of the part, sends out two waves when it is there, and the panel points at it. It
+  stands beside a high part, and a press on the part goes on. The example `album` shows the wall, the pile and the tour on a page.
