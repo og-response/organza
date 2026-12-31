@@ -1329,7 +1329,8 @@ impl OrganzaView {
         st.ui.prepare();
         let panels = zoomed_panels(&st.ui);
         if let Some(mtm) = MainThreadMarker::new() {
-            st.panes.sync(mtm, self, &panels, st.dark_glass);
+            let dark = st.ui.dark_glass().unwrap_or(st.dark_glass);
+            st.panes.sync(mtm, self, &panels, dark);
         }
         st.layer.set_opaque(panels.is_empty());
         st.renderer.set_see_through(!panels.is_empty());

@@ -25,6 +25,11 @@ pub fn dark_appearance() -> bool {
     }
 }
 
+/// Whether a window of this colour is a dark one.
+pub(crate) fn is_dark(colour: organza::Color) -> bool {
+    0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b < 0.5
+}
+
 /// Asks the system again. Returns whether the answer is another one.
 fn ask() -> bool {
     let look = if apps_are_dark() && !high_contrast() { DARK } else { LIGHT };
@@ -32,10 +37,16 @@ fn ask() -> bool {
 }
 
 /// Asks the system again, and gives `window` the title bar that goes with the
-/// answer. Returns whether that changed.
-pub(crate) fn follow(window: Hwnd) -> bool {
+/// answer, unless the `material` behind it is dark or light by itself. Returns whether the answer changed.
+pub(crate) fn follow(window: Hwnd, material: Option<bool>) -> bool {
     let changed = ask();
-    let dark = i32::from(dark_appearance());
+    look(window, material.unwrap_or_else(dark_appearance));
+    changed
+}
+
+/// Makes the title bar of `window`, and the material behind it, dark or light.
+pub(crate) fn look(window: Hwnd, dark: bool) {
+    let dark = i32::from(dark);
     let set = |attribute| {
         // SAFETY: the attribute is a BOOL, and the size is its own.
         unsafe { DwmSetWindowAttribute(window, attribute, ptr::from_ref(&dark).cast::<c_void>(), 4) }
@@ -43,7 +54,6 @@ pub(crate) fn follow(window: Hwnd) -> bool {
     if set(DWMWA_USE_IMMERSIVE_DARK_MODE).0 < 0 {
         let _ = set(DWMWA_USE_IMMERSIVE_DARK_MODE_OLD);
     }
-    changed
 }
 
 /// Whether the user chose dark for apps, in the system's settings.

@@ -110,7 +110,7 @@ fn doomed_renderer(_: &Turn) -> (Renderer, Doomed) {
 /// The same for a window.
 pub(crate) fn doomed_renderer_of(hwnd: Hwnd, turn: &Turn) -> (Renderer, Doomed) {
     let (mut renderer, doomed) = doomed_renderer(turn);
-    renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None, last: None });
+    renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None, way: None, last: None });
     (renderer, doomed)
 }
 

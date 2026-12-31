@@ -119,12 +119,16 @@ pub const QUERY_EVENT: u32 = 0;
 
 /// The buffers of the swap chain are drawn into.
 pub const USAGE_RENDER_TARGET_OUTPUT: u32 = 0x20;
+/// The picture grows with what shows it.
+pub const SCALING_STRETCH: u32 = 0;
 /// The picture keeps its size when the window has another.
 pub const SCALING_NONE: u32 = 1;
 /// The buffers are shown as they are, and a shown one keeps its pixels.
 pub const SWAP_EFFECT_FLIP_SEQUENTIAL: u32 = 3;
 /// The buffers are shown as they are, and a shown one loses its pixels.
 pub const SWAP_EFFECT_FLIP_DISCARD: u32 = 4;
+/// What is behind the window shows through, and the colours are multiplied by their alpha.
+pub const ALPHA_MODE_PREMULTIPLIED: u32 = 1;
 /// The window has no transparency.
 pub const ALPHA_MODE_IGNORE: u32 = 3;
 /// The swap chain signals when it takes another frame.

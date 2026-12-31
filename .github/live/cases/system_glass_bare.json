@@ -1,0 +1,16 @@
+{
+  "package": "organza-desktop",
+  "example": "system_glass",
+  "args": ["--bare"],
+  "steps": [
+    { "click": [100, 43], "on": "win32" },
+    { "picture": "dark", "on": "win32" },
+    { "picture": "dark-on-the-desktop", "screen": true, "on": "win32" },
+    { "click": [100, 85], "on": "win32" },
+    { "picture": "light", "differs": "dark", "on": "win32" },
+    { "click": [100, 170], "on": "win32" },
+    { "picture": "without", "differs": "light", "on": "win32" },
+    { "click": [100, 128], "on": "win32" },
+    { "picture": "light-again", "differs": "without", "on": "win32" }
+  ]
+}

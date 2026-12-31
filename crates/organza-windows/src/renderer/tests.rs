@@ -8,7 +8,7 @@ pub(crate) mod window;
 use std::cell::Cell;
 
 use organza::text::FakeText;
-use organza::{El, Icon, Image, Slot, div, icon, img, point, rgb, size, text};
+use organza::{El, Glass, Icon, Image, Slot, div, icon, img, point, rgb, size, text};
 use organza_shell::partial::How;
 
 use super::layers::INSTANCE_SIZE;
