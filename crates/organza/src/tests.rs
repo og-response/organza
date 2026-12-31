@@ -2675,6 +2675,36 @@ fn an_image_is_drawn_over_the_background_and_under_the_border() {
 }
 
 #[test]
+fn an_image_with_a_hole_is_cut_to_its_edge_wherever_a_transform_draws_it() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    let slot = Slot::default();
+    // The box around it cuts it at 200.
+    let around = div().w(200.).h(200.).overflow_hidden();
+    ui.append(ui.root(), around.child(img(id).slot(&slot).absolute().left(50.).top(50.).size(80.)));
+    let node = slot.get().unwrap();
+    let hole = Hole { centre: point(20., 40.), radius: 10. };
+    ui.set_paint(node, |p| p.image.as_mut().unwrap().hole = Some(hole));
+    ui.prepare();
+    let still = the_image(&ui);
+    assert_eq!((still.rect, still.clip), ([10., 50., 120., 80.], [50., 50., 130., 130.]));
+    for (scale, x, clip) in [
+        (1., 40., [90., 50., 170., 130.]),
+        (1., 100., [150., 50., 200., 130.]),
+        (1.5, 0., [30., 30., 150., 150.]),
+        (0.5, -10., [60., 70., 100., 110.]),
+        (1., 0., still.clip),
+    ] {
+        ui.set_paint(node, |p| p.transform = Transform { scale, translate: point(x, 0.), ..Default::default() });
+        ui.prepare();
+        assert_eq!(the_image(&ui).clip, clip, "patched at {scale}, {x}");
+        ui.set_style(node, |s| s.flex_grow = 1. - s.flex_grow);
+        ui.prepare();
+        assert_eq!(the_image(&ui).clip, clip, "encoded at {scale}, {x}");
+    }
+}
+
+#[test]
 fn an_image_gets_a_draw_call_of_its_own_with_its_id() {
     let mut ui = ui(div().size_full());
     let id = ui.add_image(picture(4, 4));

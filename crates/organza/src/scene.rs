@@ -564,9 +564,9 @@ impl Ui {
         }
         let origin = self.origin_in_layer(n);
         let opacity = self.inherited_opacity(n);
-        // The clip comes from ancestors, so the node's instances keep theirs.
+        // The clip comes from ancestors, so it is the one that the node was encoded with.
         let node = &self.nodes[n as usize];
-        let clip = if node.inst_len > 0 { layer.instances[node.inst_start as usize].clip } else { NO_CLIP };
+        let clip = if node.turns { NO_CLIP } else { node.drawn_clip };
         let mut scratch = std::mem::take(&mut self.scratch);
         scratch.clear();
         self.emit_own(n, origin, opacity, clip, &mut scratch);
@@ -1155,7 +1155,7 @@ impl Ui {
             return Apart::default();
         }
         let start = out.len();
-        let apart = self.emit_drawing(n, origin, opacity, clip, out);
+        let mut apart = self.emit_drawing(n, origin, opacity, clip, out);
         let shown = self.shown_paint(n);
         // The plan does all of the transform of a node that stands in depth.
         if !shown.transform.is_identity() && shown.pose.is_flat() {
@@ -1165,6 +1165,14 @@ impl Ui {
             for inst in out[start..].iter_mut().filter(|i| !is_spare(i)) {
                 transform_instance(inst, centre, shown.transform, self.scale);
             }
+            if let Some((_, edge)) = &mut apart.edge {
+                let (at, scale) =
+                    (shown.transform.moved(centre, Point { x: edge.x, y: edge.y }), shown.transform.scale);
+                *edge = Rect::new(at.x, at.y, edge.w * scale, edge.h * scale);
+            }
+        }
+        if let Some((at, edge)) = apart.edge {
+            out[at].clip = intersect(out[at].clip, clip_of(edge));
         }
         apart
     }
@@ -1177,8 +1185,7 @@ impl Ui {
     }
 
     fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Apart {
-        // A field's instances all carry its box as their clip. A patch takes
-        // the clip from the node's first instance, so they must agree.
+        // A field's instances all carry its box as their clip.
         let is_field = self.host_of_field(n).is_some();
         let clip = if is_field { self.box_clip(n, origin, clip) } else { clip };
         let shown = self.shown_paint(n);
@@ -1199,9 +1206,7 @@ impl Ui {
             if is_field {
                 self.emit_field(n, origin, alpha, clip, out);
             } else {
-                // Cutting a clip by the same box twice changes nothing, so the
-                // glyphs of a clipping text node are cut here, and a patch that
-                // starts from the first instance's clip still agrees with a rebuild.
+                // The glyphs of a clipping text node are cut to its box.
                 let text_clip = if self.nodes[n as usize].clips() { self.box_clip(n, origin, clip) } else { clip };
                 let from = out.len();
                 self.emit_text(n, origin, alpha, text_clip, out);
@@ -1318,8 +1323,10 @@ impl Ui {
             if let Some((fill, size)) = image {
                 let inside = inside_border(rect, b);
                 let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
-                out.push(image_instance(fill, size, radius, inside, alpha, clip));
+                let (instance, edge) = image_instance(fill, size, radius, inside, alpha, clip);
+                out.push(instance);
                 apart.image = Some((out.len() - 1, fill.id));
+                apart.edge = edge.map(|edge| (out.len() - 1, edge));
             }
             if let Some(fill) = node.paint.shader.as_deref() {
                 // Its colours and numbers ease, and its shader does not.
@@ -2323,8 +2330,16 @@ fn largest_corner(r: Corners) -> f32 {
 }
 
 /// The instance of an image in the box `rect`: `fill`'s fit of an image of
-/// `size`, with corner radius `radius`, clamped to the drawn rectangle.
-fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, alpha: f32, clip: [f32; 4]) -> Instance {
+/// `size`, with corner radius `radius`, clamped to the drawn rectangle. One with
+/// a hole is larger than the image, and comes with the edge that it is to be cut to.
+fn image_instance(
+    fill: ImageFill,
+    size: (u32, u32),
+    radius: f32,
+    rect: Rect,
+    alpha: f32,
+    clip: [f32; 4],
+) -> (Instance, Option<Rect>) {
     let (shown, uv) = fit(rect, (size.0 as f32, size.1 as f32), fill.fit);
     if let Some(hole) = fill.hole.filter(|hole| hole.radius > 0. && !shown.is_empty()) {
         // The hole is in the middle of what the shader draws, so that is larger than the image and cut to it.
@@ -2333,18 +2348,18 @@ fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, al
         let h = (y - shown.y).abs().max((shown.bottom() - y).abs());
         let across = |to: f32| uv[0] + (to - shown.x) / shown.w * (uv[2] - uv[0]);
         let down = |to: f32| uv[1] + (to - shown.y) / shown.h * (uv[3] - uv[1]);
-        let [x0, y0, x1, y1] = clip;
-        return Instance {
+        let instance = Instance {
             rect: [x - w, y - h, 2. * w, 2. * h],
             data: [across(x - w), down(y - h), across(x + w), down(y + h)],
-            clip: [x0.max(shown.x), y0.max(shown.y), x1.min(shown.right()), y1.min(shown.bottom())],
+            clip,
             color: Color::WHITE.opacity(alpha).pack_premul(),
             border_color: 0,
             border: -hole.radius,
             kind: KIND_IMAGE,
         };
+        return (instance, Some(shown));
     }
-    Instance {
+    let instance = Instance {
         rect: [shown.x, shown.y, shown.w, shown.h],
         data: uv,
         clip,
@@ -2352,7 +2367,8 @@ fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, al
         border_color: 0,
         border: radius.min(shown.w.min(shown.h) * 0.5),
         kind: KIND_IMAGE,
-    }
+    };
+    (instance, None)
 }
 
 /// A focus ring around the box `rect` with corner radii `radii`: a clear quad
@@ -2463,6 +2479,8 @@ struct Apart {
     blur: Option<usize>,
     /// The index of the image, and its id.
     image: Option<(usize, ImageId)>,
+    /// The index of an image that is drawn past its edge, and that edge, which it is cut to.
+    edge: Option<(usize, Rect)>,
     /// The index of the first of the two instances of a shader, and the shader.
     shader: Option<(usize, &'static Shader)>,
 }
