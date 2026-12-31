@@ -367,7 +367,7 @@ pub fn page(ui: &mut Ui) {
 }
 
 fn main() {
-    let options = WindowOptions { title: "Studio".into(), width: 1180., height: 780., ..Default::default() };
+    let options = WindowOptions { title: "Studio".into(), width: 1000., height: 780., ..Default::default() };
     run(options, |ui| {
         page(ui);
         Box::new(())
