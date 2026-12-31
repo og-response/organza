@@ -127,6 +127,13 @@ pub trait App: 'static {
         false
     }
 
+    /// Asks whether the window may close: its close button, a key or a menu item for it, [`Ui::close_window`], or Quit.
+    /// An app with something that is not saved returns false and asks the user. It closes the window itself after that,
+    /// when this returns true. The system ends an app without asking on Windows and Linux when the user logs out.
+    fn may_close(&mut self, _ui: &mut Ui) -> bool {
+        true
+    }
+
     /// Runs once before the process ends: on Quit, or when the window closes.
     fn closing(&mut self, _ui: &mut Ui) {}
 }

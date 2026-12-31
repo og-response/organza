@@ -3183,6 +3183,9 @@ answers with the `WindowId` for it, and `Ui::window_id` names the window that a 
 window that has closed does not run.
 
 Each window has its own `App`, and `App::closing` runs when it closes. The program ends with the last window.
+
+Before that, `App::may_close` is asked: an app with something that is not saved returns false there and shows its question.
+Once the user answered, it calls `Ui::close_window`, and then returns true.
 From another thread, `organza_desktop::on_window` runs a closure on the page of one window, and `on_main` on
 that of the oldest one that is open. On macOS the menu bar has the `menus` of the window with the keyboard.
 

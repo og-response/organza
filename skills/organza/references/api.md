@@ -840,6 +840,7 @@ The application: state and callbacks around the `Ui`.
 
 - `fn frame(&mut self, _ui: &mut Ui, _info: &FrameInfo) { … }` Runs at the start of every display refresh while frames are wanted.
 - `fn key(&mut self, _ui: &mut Ui, _key: &Key) -> bool { … }` Runs for a key press that `Ui::key` did not use.
+- `fn may_close(&mut self, _ui: &mut Ui) -> bool { … }` Asks whether the window may close: its close button, a key or a menu item for it, `Ui::close_window`, or Quit.
 - `fn closing(&mut self, _ui: &mut Ui) { … }` Runs once before the process ends: on Quit, or when the window closes.
 
 ### FrameInfo

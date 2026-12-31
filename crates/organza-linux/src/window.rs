@@ -521,7 +521,7 @@ impl Live {
                 self.ready = true;
                 return;
             }
-            Event::Close => return self.close(),
+            Event::Close => return self.close_if_allowed(),
             Event::Visible(visible) => {
                 self.visible = visible;
                 return;
@@ -582,6 +582,12 @@ impl Live {
         }
     }
 
+    fn close_if_allowed(&mut self) {
+        if self.shell.may_close() {
+            self.close();
+        }
+    }
+
     /// Runs the app's closing callback and ends the loop.
     fn close(&mut self) {
         self.shell.close();
@@ -595,7 +601,7 @@ impl Live {
             match command {
                 WindowCommand::Minimize => self.host.minimize(),
                 WindowCommand::ToggleMaximize => self.host.toggle_maximize(),
-                WindowCommand::Close => self.close(),
+                WindowCommand::Close => self.close_if_allowed(),
                 WindowCommand::Move => self.host.move_by_pointer(),
                 WindowCommand::ToFront => self.host.to_front(self.notices.token()),
             }

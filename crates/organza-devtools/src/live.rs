@@ -150,6 +150,10 @@ impl App for Tools {
         }
     }
 
+    fn may_close(&mut self, ui: &mut Ui) -> bool {
+        self.app.may_close(ui)
+    }
+
     fn closing(&mut self, ui: &mut Ui) {
         self.app.closing(ui);
         if let Some(driver) = &mut self.driver {
@@ -177,6 +181,21 @@ mod tests {
         fn key(&mut self, _: &mut Ui, key: &Key) -> bool {
             self.0.borrow_mut().push(key.to_string());
             self.1
+        }
+    }
+
+    #[test]
+    fn the_app_decides_whether_its_window_closes() {
+        struct Unsaved(bool);
+        impl App for Unsaved {
+            fn may_close(&mut self, _: &mut Ui) -> bool {
+                !self.0
+            }
+        }
+        for unsaved in [true, false] {
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., div());
+            let mut tools = Tools { app: Box::new(Unsaved(unsaved)), menus: vec![], driver: None, inspector: None };
+            assert_eq!(tools.may_close(&mut ui), !unsaved);
         }
     }
 
