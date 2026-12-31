@@ -12,7 +12,7 @@ use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date,
     DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState, Picture,
     PictureOptions, RangeOptions, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions,
-    SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Work,
+    SidebarItem, Theme, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -435,6 +435,9 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("picture grid", cost(t.picture_grid(two_pictures(), &PictureOptions::default()), |_, _| {})),
         ("pictures", cost_over(|ui, _| _ = t.open_pictures(ui, two_pictures(), 0, &PictureOptions::default()))),
         ("tour", cost_over(|ui, _| _ = t.open_tour(ui, WORDS.map(TourStep::new), &TourOptions::default(), |_, _| {}))),
+        ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
+        ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
+        ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -560,6 +563,9 @@ fn every_widget_costs_what_the_table_says() {
         ("picture grid", budget(4, 4, 0, 0, 0)),
         ("pictures", budget(28, 37, 29, 555, 35)),
         ("tour", budget(18, 21, 21, 319, 49)),
+        ("voice bead", budget(2, 2, 0, 0, 0)),
+        ("prompt box", budget(14, 10, 0, 0, 0)),
+        ("thinking steps", budget(11, 11, 138, 64, 16)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -677,6 +683,8 @@ fn a_page_of_every_widget_rests() {
         .child(sortable(&t))
         .child(t.dark_switch("One", true, |_, _| {}))
         .child(t.picture_grid(two_pictures(), &PictureOptions::default()))
+        .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
+        .child(t.prompt_box("One", |_, _, _| {}).el())
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

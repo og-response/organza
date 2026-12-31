@@ -14,7 +14,9 @@ mod tests;
 mod wheel;
 mod work;
 
+pub(crate) use busy::Lamps;
 pub use work::Work;
+pub(crate) use work::first_part;
 
 use std::cell::Cell;
 use std::rc::Rc;

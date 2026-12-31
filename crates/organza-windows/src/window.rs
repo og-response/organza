@@ -502,6 +502,7 @@ impl Live {
                 }
                 return self.shell.request_frame();
             }
+            Event::AskToClose => return self.close_if_allowed(window),
             Event::Close => return self.close(window),
             Event::Notice(number, what) => {
                 match self.notices.hear(window.handle(), number, what) {
@@ -568,6 +569,12 @@ impl Live {
         }
     }
 
+    fn close_if_allowed(&mut self, window: &Window) {
+        if self.shell.may_close() {
+            self.close(window);
+        }
+    }
+
     /// Runs the app's closing callback and ends the loop.
     fn close(&mut self, window: &Window) {
         self.shell.close();
@@ -587,7 +594,7 @@ impl Live {
                 WindowCommand::ToggleMaximize => {
                     ShowWindow(handle, if IsZoomed(handle) != 0 { SW_RESTORE } else { SW_SHOWMAXIMIZED });
                 }
-                WindowCommand::Close => self.close(window),
+                WindowCommand::Close => self.close_if_allowed(window),
                 WindowCommand::Move => window.hand_over(HTCAPTION),
                 WindowCommand::ToFront => {
                     if IsIconic(handle) != 0 {

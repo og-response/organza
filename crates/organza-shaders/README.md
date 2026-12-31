@@ -32,7 +32,8 @@ fn card(accent: Color) -> El {
 | `lagoon` | sunlight on the floor of shallow water | it makes rings |
 | `mosaic` | tiles that light up | those around it do |
 
-`cargo run -p organza-desktop --example backgrounds` shows all of them. An app carries the code of those that it names, and
+`cargo run -p organza-desktop --example backgrounds` shows all of them. `bead` is no background but a ball of glass on a clear
+ground, which `Theme::voice_bead` of `organza-widgets` moves with a voice. An app carries the code of those that it names, and
 only for the system it is built for: 5 to 25 KB each.
 
 ## Another one

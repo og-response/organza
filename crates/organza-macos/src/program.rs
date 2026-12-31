@@ -3,7 +3,7 @@
 //! The system's event loop calls the view of each window by itself. Here is what they have in common: the closures that
 //! other threads queue, what a page asks about another window, the menu bar, and what happens when a window closes.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::{mem, process};
 
@@ -15,9 +15,12 @@ use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{NSApplication, NSMenu, NSWindow};
 use crate::sys::dispatch::on_main_queue;
+use crate::sys::foundation::NSObject;
 use crate::sys::geometry::CGPoint;
+use crate::sys::runtime::ObjectType;
 use crate::sys::{MainThreadMarker, Retained};
 use crate::view::OrganzaView;
+use crate::{messages, subclass};
 
 /// What the windows have in common.
 struct Program {
@@ -29,6 +32,31 @@ struct Program {
     quit: Option<Rc<dyn Fn()>>,
 }
 
+subclass! {
+    /// What the application asks before it ends.
+    pub(crate) struct OrganzaProgram: NSObject, state: (), protocols: ["NSApplicationDelegate"];
+    const PROGRAM_METHODS;
+
+    /// Quit in the menu and in the Dock, and the end of the session, ask each window first.
+    override "applicationShouldTerminate:" fn application_should_terminate(&self, _app: &NSApplication) -> usize {
+        usize::from(may_end())
+    }
+}
+
+messages! {
+    /// What the tests ask the runtime about.
+    const PROGRAM_SENT;
+
+    impl OrganzaProgram {
+        super_init with_state() -> Retained<OrganzaProgram> = "init";
+    }
+}
+
+/// Whether all windows may close. The first that may not has the rest left alone, so that one question is asked at a time.
+fn may_end() -> bool {
+    VIEWS.with_borrow(Vec::clone).iter().all(|view| view.may_close())
+}
+
 /// What the pages asked about other windows.
 #[derive(Default)]
 struct Asked {
@@ -37,6 +65,7 @@ struct Asked {
 }
 
 thread_local! {
+    static HEARS: OnceCell<Retained<OrganzaProgram>> = const { OnceCell::new() };
     static PROGRAM: RefCell<Program> =
         const { RefCell::new(Program { title: String::new(), has_bar: false, quit: None }) };
     /// The views of the windows, the oldest first. Only the main thread has any.
@@ -77,6 +106,11 @@ pub(crate) fn open(
     });
     if last.is_none() && is_ours() {
         app.set_main_menu(bar.as_deref());
+        HEARS.with(|hears| {
+            let hears = hears.get_or_init(|| OrganzaProgram::with_state(()));
+            // SAFETY: the class has a method of the protocol, and the thread keeps the object for good.
+            unsafe { app.set_delegate(Some(hears.as_object())) };
+        });
     }
     let activate = options.activate;
     let (window, view) = make_window(mtm, options, renderer, build);

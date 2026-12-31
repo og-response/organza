@@ -18,6 +18,8 @@
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
 //! cards, drawers, tours, viewers of pictures and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
+//! the steps of its thoughts ([`ThinkingSteps`]).
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -40,6 +42,7 @@
 #![forbid(unsafe_code)]
 
 mod activity;
+mod assistant;
 mod badge;
 mod bar;
 mod board;
@@ -126,6 +129,7 @@ mod redraw_tests;
 mod test_support;
 
 pub use activity::ActivityOptions;
+pub use assistant::{Attachment, Prompt, PromptBox, PromptOptions, ThinkingSteps, Voice};
 pub use board::{BoardCard, BoardColumn, BoardOptions};
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
@@ -268,11 +272,13 @@ mod keyboard_tests {
             )
             .child(theme.sortable([BoardCard::new("A", div())], vec![0], &BoardOptions::default(), |_, _| {}))
             .child(theme.dark_switch("Dark", false, |_, _| {}))
+            .child(theme.prompt_box("Ask", |_, _, _| {}).el())
+            .child(theme.thinking_steps("Thinking").el())
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..74 {
+                for _ in 0..76 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

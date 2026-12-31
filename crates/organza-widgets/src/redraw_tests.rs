@@ -11,7 +11,7 @@ use crate::{
     ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, Date, DiffOptions,
     DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, Picture, PictureOptions,
     RangeOptions, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time,
-    TimeOptions, TimelineItem, TreeItem, Value, Work,
+    TimeOptions, TimelineItem, TreeItem, Value, Voice, Work,
 };
 
 /// A generator of numbers for the random test.
@@ -278,6 +278,7 @@ fn draw_show(state: &State, view: &View<State>) -> El {
     let names = &NAMES[..state.options];
     let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
     let work = [Work::Idle, Work::Busy, Work::Done, Work::Failed][state.chosen % 4];
+    let voice = [Voice::Idle, Voice::Listening, Voice::Thinking, Voice::Speaking][state.chosen % 4];
     let next = view.on(|s: &mut State| s.chosen += 1);
     let turn = view.on_value(|s: &mut State, on| s.on = on);
     let cover = |name: &str| div().h(60.).child(text(name));
@@ -294,6 +295,7 @@ fn draw_show(state: &State, view: &View<State>) -> El {
         // All of its items are in view. Where the user has moved one that is longer is not in the state.
         theme.endless_row(names.iter().map(|&name| theme.button(name)), if state.cents { 0. } else { 30. }).w(420.),
         theme.busy_card(text("Three"), state.on).w(200.),
+        theme.voice_bead(["Rest", "Hear", "Think", "Speak"], voice, state.share).size(60.),
     ]);
     div().bg(theme.background).child(theme.confetti(page, state.chosen))
 }
@@ -653,6 +655,7 @@ fn unheard_show(dark: &bool, _: &View<bool>) -> El {
         theme.work_button(["Save", "Saving", "Saved", "Try again"], Work::Done, |_, _| {}),
         theme.endless_row(NAMES.map(|name| theme.button(name).w(90.)), 30.).w(200.),
         theme.busy_card(text("Three"), true).w(200.),
+        theme.voice_bead(["Rest", "Hear", "Think", "Speak"], Voice::Speaking, 0.5).size(60.),
         theme.opening_card("Four", || text("Five"), story, false, |_, _| {}).w(90.).h(60.),
     ]);
     div().bg(theme.background).child(theme.confetti(page, 0))

@@ -9,6 +9,8 @@ All notable changes to Organza are listed here. The format follows
 The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
+- An app can keep its window open and ask the user about what is not saved: `App::may_close`, before the close button, Quit
+  or `Ui::close_window` closes it. For a platform crate: `Shell::may_close`.
 - Files can be dragged out of the window to other applications on macOS, Windows, X11 and Wayland: `El::on_drag_out` and
   `Ui::drag_files_out`. The other application may copy them or, except on macOS, link to them, and never move them. For
   a platform crate: `Ui::set_drags_out`, `Ui::can_drag_out`, `Ui::take_files_out` and `Ui::files_out_ended`.
@@ -342,3 +344,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Toasts::set_theme` gives the next ones another look. They have the surface and the border of the theme.
 - An image can have a round hole that shows what is behind it: `ImageFill::hole` with `Hole`. An `ImageFill` written out field by
   field needs `hole: None`.
+- Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
+  `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
+  `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.

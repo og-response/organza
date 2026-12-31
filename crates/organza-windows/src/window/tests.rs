@@ -73,6 +73,8 @@ struct Log {
     came_back: u32,
     went_out: u32,
     closings: u32,
+    /// How often the page still wants to stay open.
+    stays: u32,
     /// How many frames the canvas still refuses.
     refuses: u32,
     /// How often the canvas was told that it lost what it drew.
@@ -99,6 +101,13 @@ impl App for Page {
     fn key(&mut self, _: &mut Ui, key: &Key) -> bool {
         self.log.borrow_mut().keys.push(key.clone());
         true
+    }
+
+    fn may_close(&mut self, _: &mut Ui) -> bool {
+        let mut log = self.log.borrow_mut();
+        let stays = log.stays > 0;
+        log.stays = log.stays.saturating_sub(1);
+        !stays
     }
 
     fn closing(&mut self, _: &mut Ui) {
@@ -846,6 +855,24 @@ fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
         let page = stage.page();
         stage.click((page.width() as f32 / stage.scale() - 20., BUTTON.1));
         assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again, in {page:?}");
+    });
+}
+
+#[test]
+fn a_page_may_keep_its_window_open() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.log.borrow_mut().stays = 2;
+        stage.post(WM_CLOSE, 0, 0);
+        stage.settle();
+        stage.ask(Ui::close_window);
+        stage.settle();
+        assert!(!stage.window().closed.get());
+        assert_eq!((stage.log.borrow().stays, stage.log.borrow().closings), (0, 0));
+        stage.post(WM_CLOSE, 0, 0);
+        stage.settle();
+        assert!(stage.window().closed.get());
+        assert_eq!(stage.log.borrow().closings, 1);
     });
 }
 

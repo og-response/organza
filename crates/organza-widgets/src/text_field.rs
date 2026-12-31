@@ -53,8 +53,12 @@ impl Theme {
 
     /// The height of a field with room for `lines`.
     fn room_for(&self, lines: f32) -> f32 {
-        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
-        lines * line + 2. * PADDING + 2. * BORDER
+        lines * self.line() + 2. * PADDING + 2. * BORDER
+    }
+
+    /// The height of a line.
+    pub(crate) fn line(&self) -> f32 {
+        TextStyle { size: self.text_size, ..Default::default() }.line_height_px()
     }
 }
 

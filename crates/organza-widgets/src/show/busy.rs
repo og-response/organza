@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{Canvas, Corners, El, Lasting, Local, Point, Rect, Slot, Ui, canvas, div, point};
+use organza::{Canvas, Color, Corners, El, Lasting, Local, Point, Rect, Slot, Ui, canvas, div, point};
 
 use super::roll;
 use crate::effects::follow::{Moves, Spring};
@@ -19,8 +19,19 @@ const REACH: f32 = 110.;
 const LIGHTS: [(f32, f32); 3] = [(0., 1.), (0.035, 0.6), (0.075, 0.35)];
 /// How strong it is on the card beside its border.
 const ON_CARD: f32 = 0.13;
+/// How far a light shines out of the card, for one that does.
+const OUT: f32 = 90.;
 /// How strong the whole border shines with reduced motion, when no light runs.
 const STILL: f32 = 0.85;
+
+/// The light of a card.
+pub(crate) struct Lamps {
+    /// The lights that run after each other: how far each is behind the first one, as a share of a round, and its colour.
+    pub lights: Vec<(f32, Color)>,
+    /// How strong they are on the card beside its border, and around the card.
+    pub on_card: f32,
+    pub around: f32,
+}
 
 struct Light {
     busy: Value<bool>,
@@ -29,7 +40,7 @@ struct Light {
     power: Cell<Spring>,
     /// Whether it stands still, as motion is reduced.
     still: Cell<bool>,
-    drawn: [Slot; 2],
+    drawn: [Slot; 3],
     moves: Moves,
 }
 
@@ -113,7 +124,12 @@ impl Theme {
     /// # let _ = answer;
     /// ```
     pub fn busy_card(&self, content: impl Into<El>, busy: impl Into<Value<bool>>) -> El {
-        let busy = busy.into();
+        let lights = LIGHTS.map(|(behind, share)| (behind, self.focus.opacity(share))).to_vec();
+        self.busy_card_lit(content.into(), busy.into(), Lamps { lights, on_card: ON_CARD, around: 0. })
+    }
+
+    /// [`Theme::busy_card`] with other lights.
+    pub(crate) fn busy_card_lit(&self, content: El, busy: Value<bool>, lamps: Lamps) -> El {
         let light = Rc::new(Light {
             busy: busy.clone(),
             at: Cell::new(0.),
@@ -127,9 +143,11 @@ impl Theme {
         busy.shown_by(&card);
         let card = Local::of(&card);
         let radius = self.radius + 4.;
+        let Lamps { lights, on_card, around } = lamps;
+        let lights: Rc<[(f32, Color)]> = lights.into();
         // The one on the border goes 1 px out over the card, so that the light is wider than the border at rest.
         let shine = |inset: f32, strong: f32| {
-            let (card, color) = (card.clone(), self.focus);
+            let (card, lights) = (card.clone(), lights.clone());
             canvas(move |c: &mut Canvas| {
                 let light = &card.get().0;
                 let power = light.power.get().now.clamp(0., 1.) * strong;
@@ -138,11 +156,14 @@ impl Theme {
                 }
                 let (within, radii) = (Rect::new(0., 0., c.size.w, c.size.h), Corners::all(radius - inset));
                 if light.still.get() {
+                    let color = lights.first().map_or(Color::TRANSPARENT, |light| light.1);
                     return c.outline(within, radii, 2., color.opacity(power * STILL));
                 }
-                for (behind, share) in LIGHTS {
-                    let at = on_edge(c.size.w, c.size.h, light.at.get() - behind);
-                    c.glow(at, REACH, color.opacity(power * share), within, radii);
+                // Around the card they shine from its edge, which is that far in.
+                let (out, reach) = if inset < -1. { (-inset, OUT) } else { (0., REACH) };
+                for (behind, color) in &*lights {
+                    let at = on_edge(c.size.w - 2. * out, c.size.h - 2. * out, light.at.get() - behind);
+                    c.glow(point(at.x + out, at.y + out), reach, color.opacity(power), within, radii);
                 }
             })
             .absolute()
@@ -169,7 +190,7 @@ impl Theme {
             .p(16.)
             .rounded(radius - 1.)
             .bg(self.surface)
-            .child(shine(0., ON_CARD).slot(&drawn[1]))
+            .child(shine(0., on_card).slot(&drawn[1]))
             .child(div().relative().flex_1().flex_col().min_w_0().gap(12.).child(content));
         div()
             .local(&card)
@@ -179,6 +200,7 @@ impl Theme {
             .p(1.)
             .rounded(radius)
             .bg(self.border)
+            .children((around > 0.).then(|| shine(-OUT, around).slot(&drawn[2])))
             .child(border)
             .child(surface)
     }

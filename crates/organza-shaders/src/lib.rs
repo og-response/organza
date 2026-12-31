@@ -50,6 +50,7 @@ shader!(STRINGS, "strings");
 shader!(DUNE, "dune");
 shader!(LAGOON, "lagoon");
 shader!(MOSAIC, "mosaic");
+shader!(BEAD, "bead");
 
 /// Satin in slow folds, with light that runs over it. Its detail is how well the threads are seen.
 pub const fn satin() -> ShaderFill {
@@ -132,6 +133,14 @@ pub const fn lagoon() -> ShaderFill {
 pub const fn mosaic() -> ShaderFill {
     const COLORS: [Color; 4] = [rgb(0x0b0b12), rgb(0x1c1f33), rgb(0x5b5bf0), rgb(0xffa9d6)];
     ShaderFill::new(&MOSAIC, COLORS, [1., 1., 0., 1.]).follow_pointer(true)
+}
+
+/// A ball of glass in which four colours flow, with its light around it, on a clear ground: for the face of something that
+/// listens and speaks, such as the `voice_bead` of `organza-widgets`. It is as large as the box allows. Its strength is how
+/// loud it is, from 0 to 1: its skin ripples, and it grows and shines. Its detail is how much the colours are wound up.
+pub const fn bead() -> ShaderFill {
+    const COLORS: [Color; 4] = [rgb(0x3a0ca3), rgb(0xe0349a), rgb(0xff7a3d), rgb(0xffe3b8)];
+    ShaderFill::new(&BEAD, COLORS, [1., 0., 0., 0.])
 }
 
 /// Each of the backgrounds, with its name.
