@@ -1573,7 +1573,8 @@ a value. A press on it, or on a node under it that has no value of its own,
 carries the value once the pointer moves more than 4 logical pixels. `on_drop`
 on another node, for the value's type, takes it on release, and `on_drop_over`
 says when the value comes over the node and when it leaves. Escape ends the
-drag without a drop, and so does the pointer leaving the window.
+drag without a drop, and so does the pointer leaving the window, unless the
+value can go on outside of it.
 
 ```rust
 use organza::{DropEvent, Slot, div, rgb};
@@ -1600,6 +1601,36 @@ fn column(lane: Slot) -> organza::El {
 Files from the system take the same route: `on_drop::<Files>` takes the
 paths that are dropped on the node, in the order the system gives them, and
 `on_drop_over` reports them held over it. Drag preview pictures are not drawn yet.
+
+A value can stand for files, and go on outside of the window as a drag of the
+system. `on_drag_out` runs each time the drag leaves the window, or comes over
+another window that covers it. There `drag_files_out` says which files these
+are: at once, or some frames later when they have to be looked up first.
+
+```rust
+use std::path::PathBuf;
+
+use organza::{div, rgb};
+
+fn file(path: PathBuf) -> organza::El {
+    let out = path.clone();
+    div().size(80.).bg(rgb(0xe2e8f0)).drag_value(path).on_drag_out(move |ui, _| {
+        ui.drag_files_out(vec![out.clone()]);
+    })
+}
+```
+
+The other application may copy the files or link to them. On macOS it may only
+copy them, as the Finder would else make aliases. It is never offered to
+move them, and Organza does nothing to them, whatever the other one says that it
+did. A file that is gone by then is left out. Back over the window the files are
+the value again, so the page's own `on_drop` for its type gets them, and not the
+one for `Files`. Escape ends the drag anywhere.
+
+This works on macOS, Windows, X11 and Wayland. On Wayland a program is not told
+that another window covers its own, so there the drag goes out only past the edge
+of the window. On a phone and in a browser `on_drag_out` never runs, and the drag
+ends as it leaves.
 
 ## Overlays and dialogs
 

@@ -9,6 +9,9 @@ All notable changes to Organza are listed here. The format follows
 The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
+- Files can be dragged out of the window to other applications on macOS, Windows, X11 and Wayland: `El::on_drag_out` and
+  `Ui::drag_files_out`. The other application may copy them or, except on macOS, link to them, and never move them. For
+  a platform crate: `Ui::set_drags_out`, `Ui::can_drag_out`, `Ui::take_files_out` and `Ui::files_out_ended`.
 - A page that follows from its state: `View`, whose `draw` describes a part of the page, and `View::on`, `on_value`, `on_text`
   and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
   `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
@@ -34,6 +37,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
 - `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one
   out field by field names them.
+- Thousands of files are taken from a drag or from the clipboard at once on Windows, where 10,000 took two seconds.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.

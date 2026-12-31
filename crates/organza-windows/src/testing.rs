@@ -115,8 +115,10 @@ fn on_a_thread(first: fn(), test: impl FnOnce() + Send + 'static) {
 pub(crate) fn plain_window(place: RECT) -> Hwnd {
     const WS_POPUP: u32 = 0x8000_0000;
     const WS_VISIBLE: u32 = 0x1000_0000;
+    /// Without it the window lets the pointer through, as a label does.
+    const SS_NOTIFY: u32 = 0x0100;
     let (class, none) = (wide("Static"), ptr::null_mut());
-    let style = if place.width() > 0 { WS_POPUP | WS_VISIBLE } else { WS_POPUP };
+    let style = WS_POPUP | SS_NOTIFY | if place.width() > 0 { WS_VISIBLE } else { 0 };
     let RECT { left, top, .. } = place;
     // SAFETY: the class is the system's, and its name ends with a zero.
     let window = unsafe {

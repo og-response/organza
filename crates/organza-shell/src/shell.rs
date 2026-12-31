@@ -224,6 +224,12 @@ impl Shell {
         commands
     }
 
+    /// The drag of [`Ui::take_files_out`] is over. The system had the release of the button.
+    pub fn files_out_ended(&mut self) {
+        self.held = false;
+        self.ui.files_out_ended();
+    }
+
     /// The next dialog of the system to show for the page. Its answer goes to [`Ui::answer_file_dialog`].
     pub fn take_file_dialog(&mut self) -> Option<(FileDialogId, FileDialog)> {
         self.ui.take_file_dialog()

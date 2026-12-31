@@ -291,6 +291,8 @@ impl State {
         let is_here = over == Some(main);
         match said.code {
             pointer::ON_ENTER => {
+                // The oldest compositors do not say that a drag is over. Nobody has the pointer until it is.
+                self.data.end_out(&mut self.events);
                 pointer.over = said.object(1).map(|surface| (surface, said.uint(0)));
                 if said.object(1) == Some(main) {
                     self.events.push_back(Event::Moved(place(2)));

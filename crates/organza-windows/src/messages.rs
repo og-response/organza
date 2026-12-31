@@ -39,6 +39,8 @@ pub(crate) const WM_NOTICE: u32 = WM_APP + 2;
 
 /// The page left a press of the secondary button on its title bar to the system, at this point of the screen.
 pub(crate) const WM_TITLE_MENU: u32 = WM_APP + 4;
+/// The page wants files dragged out of the window.
+pub(crate) const WM_DRAG: u32 = WM_APP + 3;
 
 /// The timer that asks for a step inside the system's loop.
 const STEP_TIMER: usize = 1;
@@ -86,6 +88,8 @@ pub(crate) enum Event {
     Focus(bool),
     /// The icon of a notification with this number says so.
     Notice(u32, u32),
+    /// The files that were dragged out of the window were let go, wherever that was.
+    DragEnded,
     /// The window closes.
     Close,
 }
@@ -302,6 +306,7 @@ impl Window {
             }
             WM_WAKE if MENU.get().is_null() => self.ask_step_when_nested(),
             WM_TITLE_MENU => return Some(self.systems_loop(WM_POPUPSYSTEMMENU, 0, l)),
+            WM_DRAG => self.drag_files_out(),
             WM_NOTICE => self.tell(Event::Notice(w as u32, l as u32)),
             WM_LOOK => {
                 program::stir();
@@ -346,7 +351,7 @@ impl Window {
     }
 
     /// Tells the page which modifier keys are held, when that changed.
-    fn ask_modifiers(&self) {
+    pub(crate) fn ask_modifiers(&self) {
         let held = self.keyboard.held();
         if self.modifiers.replace(held) != held {
             self.tell(Event::Held(held));
@@ -383,7 +388,10 @@ impl Window {
         let window = self.handle();
         let mut page = RECT::default();
         GetClientRect(window, &mut page);
-        let inside = (0..page.right).contains(&at.x) && (0..page.bottom).contains(&at.y);
+        let is_in_page = (0..page.right).contains(&at.x) && (0..page.bottom).contains(&at.y);
+        let is_over_another = is_in_page && self.is_over_another(at);
+        self.is_over_another.set(is_over_another);
+        let inside = is_in_page && !is_over_another;
         let was_inside = self.inside.replace(inside);
         if inside && (self.part.replace(part) != part || !was_inside) {
             let size = size_of::<TRACKMOUSEEVENT>() as u32;
@@ -395,10 +403,20 @@ impl Window {
             self.tell(Event::Left);
         }
         // The system repeats the last place when a window near it changes.
-        if self.pointer.replace(Some(at)) != Some(at) {
+        if self.pointer.replace(Some(at)) != Some(at) && !is_over_another {
             self.ask_modifiers();
             self.tell(Event::Moved(border::point_in_points(at, border::scale(GetDpiForWindow(window)))));
         }
+    }
+
+    /// Whether another window covers this one at `at`, which matters to a drag that can go on there.
+    fn is_over_another(&self, at: POINT) -> bool {
+        if !self.pressed.get() || !(self.can_drag_out.get() || self.is_over_another.get()) {
+            return false;
+        }
+        let mut place = at;
+        ClientToScreen(self.handle(), &mut place);
+        GetAncestor(WindowFromPoint(place), GA_ROOT) != self.handle()
     }
 
     /// Whether the system runs a loop of its own around this message.
@@ -407,7 +425,7 @@ impl Window {
     }
 
     /// Asks for a paint, which does a step of our loop inside the system's.
-    fn ask_step(&self) {
+    pub(crate) fn ask_step(&self) {
         RedrawWindow(self.handle(), None, ptr::null_mut(), RDW_INTERNALPAINT);
     }
 

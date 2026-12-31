@@ -6,6 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use organza::text::{FakeText, TextBackend};
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
+mod drags;
 mod drawn;
 mod services;
 
@@ -68,6 +69,9 @@ struct Log {
     keys: Vec<Key>,
     clicks: u32,
     dropped: Vec<PathBuf>,
+    /// How often the page's own files were let go over the place that takes files, and how often they went out.
+    came_back: u32,
+    went_out: u32,
     closings: u32,
     /// How many frames the canvas still refuses.
     refuses: u32,
@@ -151,7 +155,8 @@ impl Canvas for Stand {
 
 /// A window with its page: a bar of 30 points that moves the window, with a
 /// button of 40 points at its right end, then a text input, 40 high and 200
-/// wide, and then a place of 50 that takes files.
+/// wide, and then a place of 50 that takes files. In the last corner is a place
+/// of 60 by 40 that files are dragged from.
 struct Stage {
     opened: Opened,
     log: SharedLog,
@@ -164,7 +169,14 @@ const BUTTON: (f32, f32) = (380., 15.);
 const BAR: (f32, f32) = (100., 15.);
 const INPUT: (f32, f32) = (100., 50.);
 const TAKES_FILES: (f32, f32) = (100., 95.);
+const HAS_FILES: (f32, f32) = (370., 280.);
 const EMPTY: (f32, f32) = (300., 200.);
+
+/// The files that are dragged out of the page.
+const FILES_OUT: [&str; 2] = [r"C:\Windows\explorer.exe", r"C:\Windows\System32\drivers\etc\hosts"];
+
+/// What is dragged within the page.
+struct Own;
 
 fn options() -> WindowOptions {
     WindowOptions { width: 400., height: 300., activate: false, ..Default::default() }
@@ -202,9 +214,16 @@ impl Stage {
             let takes = div().w(200.).h(50.).on_drop(move |_, _, files: &Files, _| {
                 dropped.borrow_mut().dropped.extend_from_slice(&files.0);
             });
+            let (back, out) = (log.clone(), log.clone());
+            let takes = takes.on_drop(move |_, _, _: &Own, _| back.borrow_mut().came_back += 1);
+            let source = div().absolute().right(0.).bottom(0.).w(60.).h(40.).drag_value(Own);
+            let source = source.on_drag_out(move |ui, _| {
+                out.borrow_mut().went_out += 1;
+                assert!(ui.drag_files_out(FILES_OUT.map(PathBuf::from).into()));
+            });
             let bar = div().w_full().h(30.).window_drag().child(button);
             let input = text_input("").w(200.).h(40.).slot(&slot);
-            ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input).child(takes));
+            ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input).child(takes).child(source));
             Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
         });
         let input = slot.get().expect("the page has an input");

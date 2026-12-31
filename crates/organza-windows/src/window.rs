@@ -4,7 +4,7 @@
 //!
 //! - `program`: the loop, which all windows share.
 //! - `messages`: the window procedure. It turns messages into events.
-//! - `keys`, `ime`, `pointer` and `files`: what the user does.
+//! - `keys`, `ime`, `pointer`, `files` and `files_out`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
@@ -201,6 +201,14 @@ pub(crate) struct Window {
     pub(crate) pressed: Cell<bool>,
     /// Whether that press was given to the system, to move or resize the window.
     pub(crate) handed: Cell<bool>,
+    /// Whether the page drags something that can go on outside of the window, as of the last step.
+    pub(crate) can_drag_out: Cell<bool>,
+    /// Whether the pointer is over a window that covers this one, while such a drag runs.
+    pub(crate) is_over_another: Cell<bool>,
+    /// The files that the page wants dragged out, until the message for that comes.
+    pub(crate) files_out: RefCell<Vec<PathBuf>>,
+    /// Whether the system drags them now.
+    pub(crate) is_dragging_out: Cell<bool>,
     /// Whether windows changed their places since the last look.
     pub(crate) stirred: Cell<bool>,
     /// Whether the window is taken for covered.
@@ -232,6 +240,10 @@ impl Window {
             shape: Cell::new(IDC_ARROW),
             pressed: Cell::new(false),
             handed: Cell::new(false),
+            can_drag_out: Cell::new(false),
+            is_over_another: Cell::new(false),
+            files_out: RefCell::default(),
+            is_dragging_out: Cell::new(false),
             stirred: Cell::new(false),
             covered: Cell::new(false),
             ready: Cell::new(true),
@@ -367,6 +379,10 @@ impl Window {
 
     /// Files are held over the window. Returns whether a node there takes them.
     pub(crate) fn files_over(&self, at: POINTL, files: &[PathBuf]) -> bool {
+        if self.is_dragging_out.get() {
+            // The keys say what the page does with files of its own.
+            self.ask_modifiers();
+        }
         self.with_page(|ui| ui.files_over(ui.window_to_page(self.point_of_screen(at)), files))
     }
 
@@ -530,6 +546,7 @@ impl Live {
                 self.shell.key(&press);
             }
             Event::Focus(focused) => self.shell.focus_changed(focused),
+            Event::DragEnded => self.shell.files_out_ended(),
         }
         self.follow_composition(window);
     }
@@ -580,6 +597,14 @@ impl Live {
                 }
             }
         }
+        if let Some(files) = self.shell.ui().take_files_out() {
+            window.files_out.replace(files);
+            // SAFETY: the message has no arguments.
+            if unsafe { PostMessageW(handle, messages::WM_DRAG, 0, 0) } == 0 {
+                self.shell.files_out_ended();
+            }
+        }
+        window.can_drag_out.set(self.shell.ui().can_drag_out());
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
             file_dialog::show(handle, self.shell.page().window_id(), id, dialog);
         }
@@ -777,6 +802,7 @@ impl Opened {
         let mut ui = Ui::new(text, size, scale as f32, div().size_full());
         ui.set_clipboard(Box::new(SystemClipboard::of(handle)));
         ui.set_window_maximized(IsZoomed(handle) != 0);
+        ui.set_drags_out(true);
         let app = build(&mut ui);
         let id = ui.window_id();
         window.id.set(Some(id));

@@ -9,7 +9,8 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr;
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
+use std::slice;
 
 use crate::sys::com::Object;
 use crate::sys::win32::*;
@@ -19,7 +20,7 @@ use crate::window::Window;
 /// The window that files are dragged onto.
 pub(crate) struct Target {
     window: Weak<Window>,
-    /// The files that are held over the window now.
+    /// The files that are held over the window now. Those of its own page are not read, as the page has them.
     files: RefCell<Vec<PathBuf>>,
 }
 
@@ -40,10 +41,14 @@ impl Target {
         unsafe { TargetObject::make(&TABLE, Target { window, files: RefCell::default() }) }
     }
 
+    /// The window, while something is held over it that it can take.
+    fn held(&self) -> Option<Rc<Window>> {
+        self.window.upgrade().filter(|window| window.is_dragging_out.get() || !self.files.borrow().is_empty())
+    }
+
     /// The files are held at `at`. Returns what a drop there does, of what the source allows.
     fn hold(&self, at: POINTL, allowed: u32) -> u32 {
-        let files = self.files.borrow();
-        let taken = !files.is_empty() && self.window.upgrade().is_some_and(|window| window.files_over(at, &files));
+        let taken = self.held().is_some_and(|window| window.files_over(at, &self.files.borrow()));
         if taken { effect(allowed) } else { DROPEFFECT_NONE }
     }
 }
@@ -65,7 +70,8 @@ unsafe extern "system" fn enter(
     // call, and the effect has what is allowed and takes the answer.
     unsafe {
         let target = TargetObject::state(this);
-        target.files.replace(data.as_ref().map(files_in).unwrap_or_default());
+        let is_own = target.window.upgrade().is_some_and(|window| window.is_dragging_out.get());
+        target.files.replace(data.as_ref().filter(|_| !is_own).map(files_in).unwrap_or_default());
         *effect = target.hold(at, *effect);
     }
     HResult::OK
@@ -80,9 +86,9 @@ unsafe extern "system" fn over(this: *const IDropTarget, _: u32, at: POINTL, eff
 unsafe extern "system" fn leave(this: *const IDropTarget) -> HResult {
     // SAFETY: as in `enter`.
     let target = unsafe { TargetObject::state(this) };
-    if !target.files.take().is_empty()
-        && let Some(window) = target.window.upgrade()
-    {
+    let held = target.held();
+    target.files.take();
+    if let Some(window) = held {
         window.files_left();
     }
     HResult::OK
@@ -98,15 +104,16 @@ unsafe extern "system" fn drop_files(
     // SAFETY: as in `enter`. The files are those that came in with the drag.
     unsafe {
         let target = TargetObject::state(this);
+        let held = target.held();
         let files = target.files.take();
-        let taken = !files.is_empty() && target.window.upgrade().is_some_and(|window| window.files_dropped(at, files));
+        let taken = held.is_some_and(|window| window.files_dropped(at, files));
         *allowed = if taken { effect(*allowed) } else { DROPEFFECT_NONE };
     }
     HResult::OK
 }
 
 /// The files that `data` holds, in the order it gives them.
-fn files_in(data: &IDataObject) -> Vec<PathBuf> {
+pub(crate) fn files_in(data: &IDataObject) -> Vec<PathBuf> {
     let format = FORMATETC {
         format: CF_HDROP,
         device: ptr::null_mut(),
@@ -133,6 +140,38 @@ fn files_in(data: &IDataObject) -> Vec<PathBuf> {
 ///
 /// `list` is one, and nobody frees it meanwhile.
 pub(crate) unsafe fn listed(list: Handle) -> Vec<PathBuf> {
+    // SAFETY: the list is memory of the system, as the caller says. No more is read than it has, and it is
+    // unlocked after that.
+    let paths = unsafe {
+        let start = GlobalLock(list).cast::<u8>();
+        if start.is_null() {
+            return Vec::new();
+        }
+        let paths = paths_of(slice::from_raw_parts(start, GlobalSize(list)));
+        GlobalUnlock(list);
+        paths
+    };
+    // SAFETY: the caller says so.
+    paths.unwrap_or_else(|| unsafe { asked(list) })
+}
+
+/// The paths in the bytes of a list: a `DROPFILES`, then each path with a zero at its end, and one more zero. `None`
+/// when they are not in UTF-16.
+fn paths_of(list: &[u8]) -> Option<Vec<PathBuf>> {
+    let number = |at: usize| Some(u32::from_ne_bytes(list.get(at..at + 4)?.try_into().ok()?));
+    let (start, is_wide) = (number(0)?, number(16)? != 0);
+    let units: Vec<u16> =
+        list.get(start as usize..)?.as_chunks().0.iter().map(|unit| u16::from_ne_bytes(*unit)).collect();
+    let paths = units.split(|&unit| unit == 0).take_while(|path| !path.is_empty());
+    is_wide.then(|| paths.map(|path| PathBuf::from(OsString::from_wide(path))).collect())
+}
+
+/// The files of a list as the system tells them, which goes through all those before for each.
+///
+/// # Safety
+///
+/// As for [`listed`].
+unsafe fn asked(list: Handle) -> Vec<PathBuf> {
     // SAFETY: the caller says so, and each path has the room that the call asked for.
     let query = |index, path, length| unsafe { DragQueryFileW(list, index, path, length) };
     let count = query(u32::MAX, ptr::null_mut(), 0);
@@ -187,5 +226,46 @@ pub(crate) fn shell_data(folder: &str, names: &[&str]) -> Com<IDataObject> {
         });
         files.into_iter().chain([parent]).for_each(|list| ILFree(list));
         data.expect("the files are there")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list with its paths at 20, as bytes of `paths`.
+    fn list(is_wide: bool, paths: &[u8]) -> Vec<u8> {
+        let head = [20, 0, 0, 0, u32::from(is_wide)];
+        head.iter().flat_map(|number| number.to_ne_bytes()).chain(paths.iter().copied()).collect()
+    }
+
+    #[test]
+    fn a_list_is_read_up_to_its_end_whatever_it_says() {
+        let units = |text: &str| text.encode_utf16().flat_map(u16::to_ne_bytes).collect::<Vec<u8>>();
+        let files = |paths: &[&str]| Some(paths.iter().map(PathBuf::from).collect::<Vec<_>>());
+        let both = units("C:\\a b\0C:\\\u{401}\0\0C:\\after\0");
+        assert_eq!(paths_of(&list(true, &both)), files(&["C:\\a b", "C:\\\u{401}"]));
+        assert_eq!(paths_of(&list(true, &units("C:\\no end"))), files(&["C:\\no end"]));
+        assert_eq!(paths_of(&list(true, &[])), files(&[]));
+        assert_eq!(paths_of(&list(false, b"C:\\a\0\0")), None);
+        assert_eq!(paths_of(&[20, 0, 0]), None);
+        let mut far = list(true, &both);
+        far[..4].copy_from_slice(&u32::MAX.to_ne_bytes());
+        assert_eq!(paths_of(&far), None);
+    }
+
+    #[test]
+    fn a_list_that_is_not_in_utf16_is_read_by_the_system() {
+        let bytes = list(false, b"C:\\a\0C:\\b c\0\0");
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        // SAFETY: the memory has room for the bytes, and is freed once after it was read.
+        let files = unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), GlobalLock(memory).cast(), bytes.len());
+            GlobalUnlock(memory);
+            let files = listed(memory);
+            GlobalFree(memory);
+            files
+        };
+        assert_eq!(files, ["C:\\a", "C:\\b c"].map(PathBuf::from));
     }
 }

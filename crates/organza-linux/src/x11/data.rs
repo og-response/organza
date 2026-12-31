@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use organza::{Clipboard, Point};
 
+use super::drag::{Out, Thrown};
 use super::wire::{Request, u8_at, u32_at, u32s};
 use super::{Atoms, State, Wire, change_property, get_property};
 use crate::copied::{self, Copied, FILES};
@@ -47,7 +48,7 @@ struct Drag {
     has_files: bool,
     /// Whether they were asked for, and came.
     is_asked: bool,
-    files: Option<Vec<PathBuf>>,
+    files: Option<Rc<[PathBuf]>>,
     at: Point,
     /// The user let them go before they came.
     is_dropped: bool,
@@ -60,10 +61,14 @@ pub struct Data {
     pub copied: Option<Rc<Copied>>,
     pub outgoing: Vec<Outgoing>,
     drag: Option<Drag>,
+    /// Files of the page that are dragged out of the window, and those that are for another program to take.
+    pub out: Option<Out>,
+    pub thrown: Option<Thrown>,
+    pub dragged: Option<Rc<Copied>>,
 }
 
 /// Has the server send `event` to `window`.
-fn send(wire: &mut Wire, window: u32, mask: u32, event: &[u8; 32]) {
+pub fn send(wire: &mut Wire, window: u32, mask: u32, event: &[u8; 32]) {
     wire.send(Request::new(SEND_EVENT, 0).u32(window).u32(mask).bytes(event));
 }
 
@@ -192,6 +197,8 @@ impl State {
     pub fn lose_clipboard(&mut self, event: &[u8]) {
         if u32_at(event, 12) == self.atoms.clipboard {
             self.data.copied = None;
+        } else if u32_at(event, 12) == self.atoms.xdnd_selection {
+            self.data.dragged = None;
         }
     }
 
@@ -201,7 +208,11 @@ impl State {
         let [time, window, selection, target, property] = [4, 12, 16, 20, 24].map(|at| u32_at(event, at));
         // The oldest programs name no property.
         let property = if property == 0 { target } else { property };
-        let copied = self.data.copied.clone().filter(|_| selection == self.atoms.clipboard);
+        let copied = match selection {
+            _ if selection == self.atoms.clipboard => self.data.copied.clone(),
+            _ if selection == self.atoms.xdnd_selection => self.data.dragged.clone(),
+            _ => None,
+        };
         let is_given = copied.is_some_and(|copied| self.give_form(window, property, target, &copied));
         let mut answer = [0; 32];
         answer[0] = SELECTION_NOTIFY;
@@ -263,6 +274,10 @@ impl State {
     /// A message of the protocol of dragging, XDND.
     pub fn hear_drag(&mut self, kind: u32, numbers: [u32; 5]) -> io::Result<()> {
         let atoms = self.atoms;
+        if kind == atoms.xdnd_status {
+            self.hear_status(numbers);
+            return Ok(());
+        }
         let from = numbers[0];
         if kind == atoms.xdnd_enter {
             let has_more = numbers[1] & 1 != 0;
@@ -314,7 +329,7 @@ impl State {
         let took = if property == 0 { None } else { self.take_property(property)? };
         let files = took.map_or(Vec::new(), |(_, list)| uris::files(&String::from_utf8_lossy(&list)));
         if let Some(drag) = &mut self.data.drag {
-            drag.files = Some(files);
+            drag.files = Some(files.into());
             if drag.is_dropped { self.drop_files() } else { self.show_drag() }
         }
         Ok(())
@@ -329,7 +344,7 @@ impl State {
     fn drop_files(&mut self) {
         let Some(Drag { from, version, files, at, .. }) = self.data.drag.take() else { return };
         let is_taken = files.is_some();
-        self.events.extend(files.map(|files| Event::FilesDropped(at, files)));
+        self.events.extend(files.map(|files| Event::FilesDropped(at, files.to_vec())));
         if version >= 2 {
             let action = if is_taken { self.atoms.xdnd_copy } else { 0 };
             let end = message(from, self.atoms.xdnd_finished, [self.window, is_taken.into(), action, 0, 0]);

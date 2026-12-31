@@ -3,6 +3,11 @@
 //! over a node that takes the value's type hands it to that node's `on_drop`
 //! handlers. Files from the system are held over the window and dropped the
 //! same way, as [`Files`].
+//!
+//! A value whose node has an [`El::on_drag_out`](crate::El::on_drag_out) can go on outside of the
+//! window, as files that the system drags. The page then says which files,
+//! and the platform takes them with [`Ui::take_files_out`]. When they come
+//! back over the window they are the value again.
 
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
@@ -40,19 +45,36 @@ pub(crate) struct DropEntry {
     pub(crate) call: Option<DropHandler>,
 }
 
+/// What an `on_drag_out` handler is called with.
+pub(crate) type OutHandler = Box<dyn FnMut(&mut Ui, NodeId)>;
+
 /// The drag and drop of a node: the value it carries, its `on_drop`
-/// handlers in the order added, and its `on_drop_over` handler.
+/// handlers in the order added, its `on_drop_over` handler and its
+/// `on_drag_out` handler.
 #[derive(Default)]
 pub(crate) struct Drops {
     pub(crate) value: Option<Rc<dyn Any>>,
     pub(crate) entries: Vec<DropEntry>,
     pub(crate) over: Option<HoverHandler>,
+    pub(crate) out: Option<OutHandler>,
 }
 
 impl Drops {
     fn accepts(&self, ty: TypeId) -> bool {
         self.entries.iter().any(|e| e.ty == ty)
     }
+}
+
+/// Where a dragged value is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Whereabouts {
+    /// Over the window.
+    #[default]
+    Inside,
+    /// Outside of it. The page was asked which files it goes on as.
+    Left,
+    /// The system drags files in its place, over the window or outside of it.
+    WithSystem,
 }
 
 /// What the pointer holds: nothing, a value pressed on a node, or files over the window.
@@ -66,6 +88,7 @@ pub(crate) enum Held {
         value: Rc<dyn Any>,
         press: Point,
         started: bool,
+        whereabouts: Whereabouts,
     },
     Files,
 }
@@ -90,9 +113,12 @@ pub(crate) struct Carry {
     held: Held,
     target: Option<NodeId>,
     at: Point,
-    dragged: bool,
+    pub(crate) dragged: bool,
     over: VecDeque<(NodeId, bool)>,
     calling: bool,
+    /// Whether the platform drags files out of the window, and those that it is to drag now.
+    drags_out: bool,
+    files_out: Option<Vec<PathBuf>>,
 }
 
 /// The drop handlers of a node, if it has any.
@@ -116,7 +142,13 @@ impl Ui {
             return false;
         }
         let Some(value) = drops_of(&self.nodes[source as usize]).and_then(|d| d.value.clone()) else { return false };
-        self.carry.held = Held::Value { source: self.id(source), value, press: pos, started: false };
+        self.carry.held = Held::Value {
+            source: self.id(source),
+            value,
+            press: pos,
+            started: false,
+            whereabouts: Whereabouts::Inside,
+        };
         true
     }
 
@@ -140,10 +172,68 @@ impl Ui {
     /// is far enough from the press. Returns whether a value is being dragged.
     pub(crate) fn move_value(&mut self, pos: Point) -> bool {
         let dragged = self.start_drag(pos);
+        if dragged && !self.is_in_viewport(pos) && self.go_out() {
+            return true;
+        }
         if dragged {
+            self.set_whereabouts(Whereabouts::Inside);
             self.retarget(pos);
         }
         dragged
+    }
+
+    fn is_in_viewport(&self, pos: Point) -> bool {
+        let size = self.viewport();
+        (0. ..size.w).contains(&pos.x) && (0. ..size.h).contains(&pos.y)
+    }
+
+    /// Where the dragged value is. None when none is dragged.
+    pub(crate) fn whereabouts(&self) -> Option<Whereabouts> {
+        match self.carry.held {
+            Held::Value { started: true, whereabouts, .. } => Some(whereabouts),
+            _ => None,
+        }
+    }
+
+    /// Whether a value is held: it is dragged, or a move would start that.
+    pub(crate) fn holds_value(&self) -> bool {
+        matches!(self.carry.held, Held::Value { .. })
+    }
+
+    /// Whether the system drags files in the place of the value.
+    pub(crate) fn is_with_system(&self) -> bool {
+        self.whereabouts() == Some(Whereabouts::WithSystem)
+    }
+
+    /// Files that no platform has taken yet stay here when the value is somewhere else by then.
+    fn set_whereabouts(&mut self, new: Whereabouts) {
+        if let Held::Value { whereabouts, .. } = &mut self.carry.held {
+            *whereabouts = new;
+            self.carry.files_out = None;
+        }
+    }
+
+    /// The dragged value leaves the window: its node is asked, once each time,
+    /// which files it goes on as. Returns whether the value stays held.
+    fn go_out(&mut self) -> bool {
+        if matches!(self.whereabouts(), Some(Whereabouts::Left | Whereabouts::WithSystem)) {
+            return true;
+        }
+        if !self.can_drag_out() {
+            return false;
+        }
+        let Held::Value { source, .. } = self.carry.held else { return false };
+        self.set_whereabouts(Whereabouts::Left);
+        self.set_target(None);
+        let Some(n) = self.resolve(source) else { return true };
+        let Some(mut call) = self.drops_mut(n).and_then(|d| d.out.take()) else { return true };
+        call(self, source);
+        if self.is_live(source)
+            && let Some(drops) = self.drops_mut(n)
+        {
+            drops.out.get_or_insert(call);
+        }
+        true
     }
 
     /// Ends the press at `pos`. A drag drops its value on the node under
@@ -151,7 +241,9 @@ impl Ui {
     /// forgotten. Returns whether the press was a drag, which means the
     /// release clicks nothing.
     pub(crate) fn release_value(&mut self, pos: Point) -> bool {
-        if self.start_drag(pos) {
+        if matches!(self.whereabouts(), Some(Whereabouts::Left | Whereabouts::WithSystem)) {
+            self.clear_carry();
+        } else if self.start_drag(pos) {
             self.retarget(pos);
             if let Held::Value { value, .. } = std::mem::take(&mut self.carry.held) {
                 self.deliver(pos, value);
@@ -169,8 +261,9 @@ impl Ui {
 
     /// Cancels the drag of a value, as Escape does: nothing is dropped and the
     /// target gets `on_drop_over` false. Returns whether a drag was running.
+    /// One that the system has ends when the system says so.
     pub(crate) fn cancel_drag(&mut self) -> bool {
-        if !self.value_dragged() {
+        if !self.value_dragged() || self.is_with_system() {
             return false;
         }
         self.clear_carry();
@@ -178,11 +271,15 @@ impl Ui {
     }
 
     /// The pointer left the window. A drag ends as [`Ui::cancel_drag`] ends
-    /// it, and a press that has not moved far enough is forgotten. Returns
-    /// whether a drag was running.
+    /// it, unless it can go on outside. A press that has not moved far enough is
+    /// forgotten, unless its value could go out: a fast pointer is outside
+    /// before it is seen to move. Returns whether a drag was running.
     pub(crate) fn leave_value(&mut self) -> bool {
         let dragged = self.value_dragged();
-        if matches!(self.carry.held, Held::Value { .. }) {
+        if dragged && self.go_out() {
+            return true;
+        }
+        if matches!(self.carry.held, Held::Value { source, .. } if dragged || !self.goes_out(source)) {
             self.clear_carry();
         }
         dragged
@@ -190,9 +287,12 @@ impl Ui {
 
     /// Ends the carry when its source node is gone. Every path that frees a
     /// subtree calls this once the subtree is freed and the tree is whole
-    /// again. A removed target is no target any more, and needs no call.
+    /// again. A removed target is no target any more, and needs no call. What
+    /// the system drags goes on: it cannot be taken back, and must not come
+    /// over the window as the files of another application.
     pub(crate) fn drop_source_gone(&mut self) {
-        let gone = matches!(self.carry.held, Held::Value { source, .. } if !self.is_live(source));
+        let gone =
+            !self.is_with_system() && matches!(self.carry.held, Held::Value { source, .. } if !self.is_live(source));
         if gone {
             self.clear_carry();
         }
@@ -202,13 +302,14 @@ impl Ui {
     /// press that was a drag stays one, so its release still clicks nothing.
     fn clear_carry(&mut self) {
         self.carry.held = Held::Nothing;
+        self.carry.files_out = None;
         if let Some(id) = self.carry.target.take() {
             self.call_over(id, false);
         }
     }
 
     /// Moves the target to the node under `pos` that takes the held type.
-    fn retarget(&mut self, pos: Point) {
+    pub(crate) fn retarget(&mut self, pos: Point) {
         let Some(kind) = self.carry.held.kind() else { return };
         self.carry.at = pos;
         let target = self.drop_target(pos, kind);
@@ -241,7 +342,14 @@ impl Ui {
     /// Moves the target to what is under the place of the drag, when a drag
     /// runs. Runs wherever hover is refreshed after the page moved.
     pub(crate) fn refresh_target(&mut self) {
-        if matches!(self.carry.held, Held::Files | Held::Value { started: true, .. }) {
+        let is_over = match self.whereabouts() {
+            Some(Whereabouts::Inside) => true,
+            // Its target is there for as long as it is over the window.
+            Some(Whereabouts::WithSystem) => self.carry.target.is_some(),
+            Some(Whereabouts::Left) => false,
+            None => matches!(self.carry.held, Held::Files),
+        };
+        if is_over {
             self.retarget(self.carry.at);
         }
     }
@@ -313,8 +421,14 @@ impl Ui {
 
     /// Files are held over the window at `pos`. True when a node under `pos`
     /// takes files. A value that is being carried is cancelled first. An
-    /// empty list is no files: it returns false and changes nothing.
+    /// empty list is no files: it returns false and changes nothing. While the
+    /// system drags the files of this page, see [`Ui::take_files_out`], they
+    /// are the value that they stand for, and the pointer moves with them.
     pub fn files_over(&mut self, pos: Point, files: &[PathBuf]) -> bool {
+        if self.is_with_system() {
+            self.carry_pointer(pos);
+            return self.carry.target.is_some_and(|id| self.is_live(id));
+        }
         if files.is_empty() {
             return false;
         }
@@ -328,6 +442,11 @@ impl Ui {
 
     /// The files left the window, or the system ended the drag.
     pub fn files_exit(&mut self) {
+        if self.is_with_system() {
+            self.set_target(None);
+            self.drop_pointer();
+            return;
+        }
         if !matches!(self.carry.held, Held::Files) {
             return;
         }
@@ -338,8 +457,18 @@ impl Ui {
     /// The paths keep the order given. A value that is being carried is
     /// cancelled first. The target moves to `pos` as [`Ui::files_over`]
     /// would move it, then the drop follows. An empty list ends the hold as
-    /// [`Ui::files_exit`] does, and returns false.
+    /// [`Ui::files_exit`] does, and returns false. Files of this page are its
+    /// value here too, and the drag is over then.
     pub fn files_drop(&mut self, pos: Point, files: Vec<PathBuf>) -> bool {
+        if self.is_with_system() {
+            self.carry_pointer(pos);
+            let took = match std::mem::take(&mut self.carry.held) {
+                Held::Value { value, .. } => self.deliver(pos, value),
+                _ => false,
+            };
+            self.end_press(pos);
+            return took;
+        }
         if files.is_empty() {
             self.files_exit();
             return false;
@@ -351,6 +480,64 @@ impl Ui {
         let target = self.drop_target(pos, TypeId::of::<Files>());
         self.set_target(target);
         self.deliver(pos, Rc::new(Files(files)))
+    }
+
+    /// Has the dragged value go on outside of the window as `files`, whole
+    /// paths, which the system then drags for other applications. They may
+    /// copy the files or, except on macOS, link to them. None is asked to move one, and
+    /// nothing is ever deleted here. An [`El::on_drag_out`](crate::El::on_drag_out)
+    /// handler calls this, at once or some frames later. Returns whether the
+    /// drag goes out: not without files, and not when the pointer came back or
+    /// let go meanwhile.
+    pub fn drag_files_out(&mut self, files: Vec<PathBuf>) -> bool {
+        if files.is_empty() || self.whereabouts() != Some(Whereabouts::Left) {
+            return false;
+        }
+        self.carry.files_out = Some(files);
+        true
+    }
+
+    /// For a platform crate: whether it drags files out of its window. Without
+    /// that no `on_drag_out` handler runs, and a drag ends as it leaves.
+    pub fn set_drags_out(&mut self, drags_out: bool) {
+        self.carry.drags_out = drags_out;
+    }
+
+    /// For a platform crate: whether a value is dragged over the window that
+    /// can go on outside of it. The platform then also tells the page with
+    /// [`crate::Event::MouseExit`] that the pointer is over another window,
+    /// though that one lies above this one.
+    pub fn can_drag_out(&self) -> bool {
+        let Held::Value { source, started: true, whereabouts: Whereabouts::Inside, .. } = self.carry.held else {
+            return false;
+        };
+        self.goes_out(source)
+    }
+
+    /// Whether what is dragged from `source` can go on outside of the window.
+    fn goes_out(&self, source: NodeId) -> bool {
+        let source = self.resolve(source).map(|n| &self.nodes[n as usize]);
+        self.carry.drags_out && source.and_then(drops_of).is_some_and(|d| d.out.is_some())
+    }
+
+    /// For a platform crate: the files that the system is to drag from now on,
+    /// with the button that is down. The platform goes on to call
+    /// [`Ui::files_over`], [`Ui::files_exit`] and [`Ui::files_drop`] when they
+    /// are over this window, as for all files, and [`Ui::files_out_ended`] when
+    /// the drag is over or could not start.
+    pub fn take_files_out(&mut self) -> Option<Vec<PathBuf>> {
+        let files = self.carry.files_out.take()?;
+        self.set_whereabouts(Whereabouts::WithSystem);
+        Some(files)
+    }
+
+    /// For a platform crate: the drag of [`Ui::take_files_out`] is over,
+    /// wherever it ended. The system had the release of the button.
+    pub fn files_out_ended(&mut self) {
+        if self.is_with_system() {
+            self.clear_carry();
+            self.end_press(self.carry.at);
+        }
     }
 
     /// The node whose value is being carried now, or None when no value is,

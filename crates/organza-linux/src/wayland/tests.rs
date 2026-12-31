@@ -392,3 +392,63 @@ fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
 fn two_windows_share_the_program() {
     testing::two_windows_share_the_program();
 }
+
+#[test]
+#[ignore = "needs Sway"]
+fn files_are_dragged_out_and_back() {
+    let short = Duration::from_millis(5);
+    let mut user = User::new();
+    let (mut from, _window) = stage(options());
+    let (mut to, _other) = stage(options());
+    sway("move position 500 0");
+    let place = |(x, y): (f32, f32)| (x + 500., y);
+    to.run_until("both windows", |_| pixel(place(testing::EMPTY)) == testing::PAGE);
+    enum End {
+        There,
+        Nowhere,
+        Back,
+    }
+    for (time, end) in [(1, End::There), (2, End::Nowhere), (3, End::Back), (4, End::Back)] {
+        user.move_to(testing::ON_THE_FILES);
+        from.run_for(short * 10);
+        user.button(true);
+        user.move_to((360., 280.));
+        from.run_until("a drag", Stage::is_dragging);
+        user.move_to((450., 280.));
+        from.run_until("files outside", |from| from.log.borrow().went_out == time);
+        from.run_for(short * 10);
+        let mut over = |target: &mut Stage, other: &mut Stage, (x, y): (f32, f32)| {
+            for step in 0..=5 {
+                user.move_to((x + step as f32, y));
+                target.run_for(short);
+                other.run_for(short);
+            }
+            target.run_until("files over a page", |target| {
+                other.run_for(short);
+                target.is_waited_for()
+            });
+        };
+        over(&mut to, &mut from, place(testing::ON_THE_TARGET));
+        assert!(from.is_dragging());
+        match end {
+            End::There => {}
+            End::Nowhere => user.move_to((450., 700.)),
+            End::Back => over(&mut from, &mut to, testing::ON_THE_TARGET),
+        }
+        user.button(false);
+        from.run_until("the end of the drag", |from| {
+            to.run_for(short);
+            !from.is_dragging()
+        });
+        to.run_until("no files over the other page", |to| {
+            from.run_for(short);
+            !to.is_waited_for()
+        });
+        assert!(!from.is_waited_for());
+        assert_eq!(from.log.borrow().came_back, time.max(2) - 2);
+        assert_eq!(to.log.borrow().dropped, testing::FILES_OUT.map(PathBuf::from));
+    }
+    assert!(from.log.borrow().dropped.is_empty(), "they are no files of another program");
+    user.click(testing::ON_THE_BUTTON);
+    from.run_until("a click", |from| from.clicks() == 1);
+}

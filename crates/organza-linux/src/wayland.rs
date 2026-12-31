@@ -19,6 +19,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::RawFd;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -380,6 +381,7 @@ impl State {
             Kind::Keyboard => self.hear_keyboard(said),
             Kind::TextInput => self.hear_input_method(said),
             Kind::DataDevice => self.hear_data_device(said),
+            Kind::DataSource if self.data.is_out(said.from) => self.hear_drag_out(said),
             Kind::DataOffer | Kind::DataSource => self.data.hear(said),
             _ => {}
         }
@@ -667,6 +669,11 @@ impl Host for Window {
             state.hear_all();
         }
         if state.handle.is_empty() { String::new() } else { format!("wayland:{}", state.handle) }
+    }
+
+    fn drag_out(&self, files: Vec<PathBuf>) {
+        self.state.borrow_mut().drag_out(files);
+        self.connection.flush();
     }
 
     fn clipboard(&self) -> Box<dyn Clipboard> {

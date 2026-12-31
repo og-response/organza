@@ -24,6 +24,10 @@ name = "todo"
 test = true
 
 [[test]]
+name = "drag_out"
+harness = false
+
+[[test]]
 name = "menu_bar"
 harness = false
 

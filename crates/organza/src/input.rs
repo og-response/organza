@@ -374,6 +374,10 @@ impl Ui {
                 if self.move_window(pos) {
                     return true;
                 }
+                if self.is_with_system() {
+                    // An event from before the system had the pointer.
+                    return false;
+                }
                 self.pointer = Some(pos);
                 self.wake_shaders();
                 let dragged = self.drag_to(pos) | self.drag_selection(pos);
@@ -386,8 +390,9 @@ impl Ui {
             Event::MouseExit => {
                 self.pointer = None;
                 self.wake_shaders();
-                let ended = self.end_node_drag(self.node_drag_at);
                 let cancelled = self.leave_value();
+                // A value that goes on outside may come back.
+                let ended = !self.holds_value() && self.end_node_drag(self.node_drag_at);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hovered = self.update_hover();
@@ -433,6 +438,33 @@ impl Ui {
                 took
             }
         }
+    }
+
+    /// The pointer is at `pos` with the value that the system drags as files.
+    pub(crate) fn carry_pointer(&mut self, pos: Point) {
+        self.catch_up();
+        self.pointer = Some(pos);
+        self.move_node_drag(pos);
+        self.retarget(pos);
+        self.update_hover();
+    }
+
+    /// The pointer left the window with that value.
+    pub(crate) fn drop_pointer(&mut self) {
+        self.pointer = None;
+        self.update_hover();
+    }
+
+    /// The system had the release of the button, at `pos`: the press ends, and clicks nothing.
+    pub(crate) fn end_press(&mut self, pos: Point) {
+        self.end_node_drag(pos);
+        self.release_drag();
+        self.release_selection();
+        self.set_active_node(NONE);
+        self.pressed = NONE;
+        self.pressed_link = None;
+        self.carry.dragged = false;
+        self.request_frame();
     }
 
     /// A press of `button` at `pos`. The overlays see it first. Then the primary

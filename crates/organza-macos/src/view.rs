@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::iter;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::press;
@@ -17,6 +18,7 @@ use organza_shell::queue;
 use crate::access_element::Bridge;
 use crate::clipboard::files_on;
 use crate::file_dialog;
+use crate::files_out;
 use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::menu;
@@ -24,8 +26,9 @@ use crate::notifications;
 use crate::program::{self, Kept};
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
-    self, NSApplication, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSImage, NSMenuItem,
-    NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    self, NSApplication, NSCursor, NSDragOperation, NSDraggingContext, NSDraggingInfo, NSDraggingSession, NSEvent,
+    NSEventModifierFlags, NSImage, NSMenuItem, NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask,
+    NSWorkspace,
 };
 use crate::sys::dispatch::on_main_queue;
 use crate::sys::foundation::{
@@ -189,9 +192,15 @@ pub(crate) struct ViewState {
     /// What the system is told about the access tree.
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
-    files: RefCell<Vec<PathBuf>>,
+    files: RefCell<Rc<[PathBuf]>>,
     /// The press of the button that is down, from which the page can move the window.
     pressed: RefCell<Option<Retained<NSEvent>>>,
+    /// Whether the pointer is over a window that covers this one, while a drag runs that can go on there.
+    is_over_another: Cell<bool>,
+    /// Whether the system drags files of the page.
+    is_dragging_out: Cell<bool>,
+    /// The number of the window that covers this one where the system drags files of the page.
+    covered_by: Cell<Option<isize>>,
     /// The window and its menu bar, while it is open.
     kept: RefCell<Option<Kept>>,
     /// Where the system's window buttons go over the page.
@@ -205,6 +214,7 @@ subclass! {
         protocols: [
             "NSTextInputClient",
             "NSDraggingDestination",
+            "NSDraggingSource",
             "NSWindowDelegate",
             "NSApplicationDelegate",
             "CAMetalDisplayLinkDelegate",
@@ -306,6 +316,9 @@ subclass! {
     }
 
     override "mouseDragged:" fn mouse_dragged(&self, event: &NSEvent) {
+        if self.is_over_another(event) {
+            return self.dispatch(event, Event::MouseExit);
+        }
         let pos = self.position(event);
         self.dispatch(event, Event::MouseMove { pos });
     }
@@ -336,6 +349,7 @@ subclass! {
         let pos = self.position(event);
         self.dispatch(event, Event::MouseUp { pos });
         self.state().pressed.take();
+        self.state().is_over_another.set(false);
     }
 
     override "scrollWheel:" fn scroll_wheel(&self, event: &NSEvent) {
@@ -518,7 +532,9 @@ subclass! {
     // the files; a drop hands their paths to the page in the order given.
 
     override "draggingEntered:" fn dragging_entered(&self, sender: &NSDraggingInfo) -> NSDragOperation {
-        self.state().files.replace(files_on(&sender.pasteboard()));
+        // The page knows its own files.
+        let files = if self.state().is_dragging_out.get() { Vec::new() } else { files_on(&sender.pasteboard()) };
+        self.state().files.replace(files.into());
         self.files_at(sender)
     }
 
@@ -535,8 +551,29 @@ subclass! {
         let pos = self.drag_position(sender);
         let files = self.state().files.take();
         let mut took = false;
-        self.act(|ui| took = ui.files_drop(pos, files));
+        self.act(|ui| took = ui.files_drop(pos, files.to_vec()));
         took
+    }
+
+    override "draggingSession:sourceOperationMaskForDraggingContext:" fn drag_offers(
+        &self,
+        _session: &NSDraggingSession,
+        context: NSDraggingContext,
+    ) -> NSDragOperation {
+        files_out::offered(context == NSDraggingContext::WithinApplication)
+    }
+
+    override "draggingSession:movedToPoint:" fn drag_moved(&self, _session: &NSDraggingSession, at: CGPoint) {
+        self.give_way(at);
+    }
+
+    override "draggingSession:endedAtPoint:operation:" fn drag_ended(
+        &self,
+        _session: &NSDraggingSession,
+        _at: CGPoint,
+        _done: NSDragOperation,
+    ) {
+        self.end_drag_out();
     }
 
     /// The window was covered, minimized or hidden, or it can be seen again.
@@ -680,9 +717,85 @@ impl OrganzaView {
     fn files_at(&self, sender: &NSDraggingInfo) -> NSDragOperation {
         let pos = self.drag_position(sender);
         let files = self.state().files.borrow().clone();
+        let is_own = self.state().is_dragging_out.get();
         let mut accepted = false;
-        self.act(|ui| accepted = ui.files_over(pos, &files));
-        if accepted { NSDragOperation::Copy } else { NSDragOperation::None }
+        self.act(|ui| {
+            if is_own {
+                // No event says so while the system has the pointer.
+                ui.set_modifiers(keys::held(NSEvent::modifiers_now()));
+            }
+            accepted = ui.files_over(pos, &files);
+        });
+        match accepted {
+            true if is_own => files_out::own_drop(sender.offered()),
+            true => NSDragOperation::Copy,
+            false => NSDragOperation::None,
+        }
+    }
+
+    /// Whether the pointer is over another window that covers this one, while something is dragged that can go on
+    /// there. The system tells this one of the pointer for as long as the button is down.
+    fn is_over_another(&self, event: &NSEvent) -> bool {
+        let state = self.state();
+        let can_go_out = state.is_over_another.get() || self.read_ui(Ui::can_drag_out) == Some(true);
+        let (true, Some(mtm), Some(window)) = (can_go_out, MainThreadMarker::new(), self.window()) else {
+            return false;
+        };
+        let at = event.location();
+        let place = self.point_from(at, None);
+        let size = self.bounds().size;
+        let is_in_page = (0. ..size.width).contains(&place.x) && (0. ..size.height).contains(&place.y);
+        let is_over = is_in_page && NSWindow::number_at(mtm, window.point_to_screen(at), 0) != window.number();
+        state.is_over_another.set(is_over);
+        is_over
+    }
+
+    /// Has the system drag the files that the page wants dragged out of the window, if it does. The system calls the
+    /// view back from here, so no borrow of the state may be held.
+    fn drag_files_out(&self) {
+        let mut files = None;
+        self.with_state(|st| files = st.ui.take_files_out());
+        let Some(files) = files else { return };
+        let press = self.state().pressed.take();
+        self.state().is_dragging_out.set(true);
+        if !press.is_some_and(|press| files_out::drag(self, &press, &files)) {
+            self.end_drag_out();
+        }
+    }
+
+    /// The files are dragged at `at` of the screen. While that is on a window that covers this one, this one takes
+    /// nothing of the pointer: the system brings it to the front as the button goes up, and would give it the files.
+    fn give_way(&self, at: CGPoint) {
+        let (Some(mtm), Some(window)) = (MainThreadMarker::new(), self.window()) else { return };
+        let before = self.state().covered_by.get();
+        let top = NSWindow::number_at(mtm, at, 0);
+        let is_covered = || {
+            let (place, size) = (self.point_from(window.point_from_screen(at), None), self.bounds().size);
+            let is_in_page = (0. ..size.width).contains(&place.x) && (0. ..size.height).contains(&place.y);
+            is_in_page && top != window.number()
+        };
+        // A window that gives way is not found, so only the one that covered it says that it still does.
+        let is_covered = before.map_or_else(is_covered, |before| before == top);
+        self.cover(is_covered.then_some(top));
+    }
+
+    fn cover(&self, by: Option<isize>) {
+        if self.state().covered_by.replace(by).is_some() != by.is_some()
+            && let Some(window) = self.window()
+        {
+            window.set_gives_way(by.is_some());
+        }
+    }
+
+    /// The drag of files out of the window is over, and the system had the release of the button.
+    fn end_drag_out(&self) {
+        self.cover(None);
+        self.state().is_dragging_out.set(false);
+        self.state().is_over_another.set(false);
+        self.act(|ui| {
+            ui.set_modifiers(keys::held(NSEvent::modifiers_now()));
+            ui.files_out_ended();
+        });
     }
 
     /// Where a drag is on the page.
@@ -941,6 +1054,7 @@ impl OrganzaView {
                 }
             }
         }
+        self.drag_files_out();
     }
 
     /// Shows the next dialog that the page asked for. The system draws the window while it

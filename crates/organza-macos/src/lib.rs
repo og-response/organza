@@ -25,6 +25,8 @@ mod decode;
 #[cfg(target_os = "macos")]
 mod file_dialog;
 #[cfg(target_os = "macos")]
+mod files_out;
+#[cfg(target_os = "macos")]
 mod glass;
 #[cfg(target_os = "macos")]
 mod headless;

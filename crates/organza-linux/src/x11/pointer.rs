@@ -28,6 +28,8 @@ const CHANGED: u16 = 1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Did {
     Moved(f64, f64),
+    /// It came over the window, or back over it.
+    Entered,
     Left,
     Pressed,
     Released,
@@ -137,11 +139,15 @@ impl Pointer {
         wire.send(Request::new(self.extension.major, UNGRAB).u32(self.place.time).u16(self.place.device).u16(0));
     }
 
-    /// What an event of the extension says that the pointer did.
-    pub fn hear(&mut self, wire: &mut Wire, event: &[u8]) -> io::Result<Vec<Did>> {
+    /// What an event of the extension says that the pointer did to `window`.
+    pub fn hear(&mut self, wire: &mut Wire, window: u32, event: &[u8]) -> io::Result<Vec<Did>> {
         /// The server made the event from another one, for programs that do not know that.
         const MADE: u32 = 1 << 16;
         let (kind, device) = (u16_at(event, 8), u16_at(event, 10));
+        // While a button is down, the server also tells that the pointer enters the windows of others.
+        if (PRESS..=LEAVE).contains(&kind) && u32_at(event, 24) != window {
+            return Ok(Vec::new());
+        }
         let place = |at| (short_fixed(event, at), short_fixed(event, at + 4));
         let (x, y) = place(40);
         if matches!(kind, PRESS | RELEASE | MOTION | ENTER) {
@@ -151,7 +157,7 @@ impl Pointer {
         Ok(match kind {
             ENTER => {
                 self.find_wheels(wire, device)?;
-                vec![Did::Moved(x, y)]
+                vec![Did::Entered, Did::Moved(x, y)]
             }
             // A grab of the pointer, as a press starts one, does not take it off the window.
             LEAVE if u8_at(event, 18) == 0 => vec![Did::Left],
@@ -243,7 +249,8 @@ pub fn hear_core(event: &[u8], place: &mut Place) -> Vec<Did> {
         (RELEASE, MAIN) => vec![moved, Did::Released],
         (PRESS, button) if WHEEL.contains(&button) => vec![Did::Wheel(step_of(button))],
         (PRESS, button) => other(button).map(|button| [moved, button]).into_iter().flatten().collect(),
-        (MOTION | ENTER, _) => vec![moved],
+        (MOTION, _) => vec![moved],
+        (ENTER, _) => vec![Did::Entered, moved],
         (LEAVE, _) if u8_at(event, 30) == 0 => vec![Did::Left],
         _ => Vec::new(),
     }

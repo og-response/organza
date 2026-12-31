@@ -167,8 +167,12 @@ impl Other {
 
     /// Asks for the clipboard as a text, and gives what comes.
     fn paste(&mut self, stage: &mut Stage, form: u32) -> String {
+        self.paste_from(stage, self.atoms.clipboard, form)
+    }
+
+    fn paste_from(&mut self, stage: &mut Stage, selection: u32, form: u32) -> String {
         let (window, name) = (self.window, self.atoms.organza);
-        let ask = Request::new(CONVERT_SELECTION, 0).u32(window).u32(self.atoms.clipboard).u32(form);
+        let ask = Request::new(CONVERT_SELECTION, 0).u32(window).u32(selection).u32(form);
         self.wire.send(ask.u32(name).u32(0));
         let answer = self.event(stage, SELECTION_NOTIFY);
         assert_eq!(u32_at(&answer, 20), name, "the window gives its text");
@@ -478,18 +482,174 @@ fn files_are_dropped_on_the_page() {
     assert_eq!(stage.log.borrow().dropped, ["/tmp/a file", "/tmp/other"].map(std::path::PathBuf::from));
 }
 
+/// Two pages: one at the corner of the desktop, and one at this place, before the other.
+fn two_stages((x, y): (i32, i32), other: &mut Other) -> [Stage; 2] {
+    const PLACE: u16 = 1 | 1 << 1;
+    let ((first, _, number), (second, _, moved)) = (stage(options()), stage(options()));
+    other.wire.send(Request::new(CONFIGURE_WINDOW, 0).u32(moved).u16(PLACE).u16(0).u32(x as u32).u32(y as u32));
+    other.focus(number);
+    [first, second]
+}
+
+/// Takes hold of the files of the page at the corner.
+fn take_hold(from: &mut Stage, other: &mut Other) {
+    let (x, y) = testing::ON_THE_FILES;
+    other.move_to((x, y));
+    other.fake(PRESS, 1, (0, 0));
+    other.move_to((x - 10., y));
+    from.run_until("a drag", Stage::is_dragging);
+}
+
+const ESCAPE: u8 = 9;
+
+#[test]
+#[ignore = "needs an X server"]
+fn files_are_dragged_to_another_window() {
+    let short = Duration::from_millis(5);
+    let mut other = Other::new();
+    // Beside the page, and over a part of it.
+    for corner in [(500., 0.), (-20., -60.)] {
+        let [mut from, mut to] = two_stages((corner.0 as i32, corner.1 as i32), &mut other);
+        let there = |(x, y): (f32, f32)| (x + corner.0, y + corner.1);
+        for (time, lets_go) in [(1, true), (2, false)] {
+            take_hold(&mut from, &mut other);
+            for step in 0..=5 {
+                other.move_to(there((testing::ON_THE_TARGET.0 + step as f32, testing::ON_THE_TARGET.1)));
+                from.run_for(short);
+                to.run_for(short);
+            }
+            to.run_until("files over the page", |to| {
+                from.run_for(short);
+                to.is_waited_for()
+            });
+            assert!(from.is_dragging());
+            if lets_go {
+                other.fake(PRESS + 1, 1, (0, 0));
+            } else {
+                other.press(&[], ESCAPE);
+            }
+            from.run_until("the end of the drag", |from| {
+                to.run_for(short);
+                !from.is_dragging()
+            });
+            to.run_until("no files over the page", |to| {
+                from.run_for(short);
+                !to.is_waited_for()
+            });
+            assert_eq!(from.log.borrow().went_out, time);
+            assert_eq!(to.log.borrow().dropped, testing::FILES_OUT.map(PathBuf::from));
+            if !lets_go {
+                other.fake(PRESS + 1, 1, (0, 0));
+            }
+        }
+        let log = from.log.borrow();
+        assert_eq!((log.dropped.len(), log.came_back, log.clicks), (0, 0, 0));
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn files_that_come_back_are_dropped_on_their_own_page() {
+    let (mut from, _window, _) = stage(options());
+    let mut other = Other::new();
+    for time in 1..=2 {
+        take_hold(&mut from, &mut other);
+        other.move_to((700., 500.));
+        from.run_until("files outside", |from| from.log.borrow().went_out == time);
+        other.move_to(testing::ON_THE_TARGET);
+        from.run_until("files over the page", |from| from.is_waited_for());
+        other.move_to((700., 500.));
+        from.run_until("files outside again", |from| !from.is_waited_for());
+        other.move_to(testing::ON_THE_TARGET);
+        other.fake(PRESS + 1, 1, (0, 0));
+        from.run_until("the drop", |from| from.log.borrow().came_back == time);
+        assert!(!from.is_dragging());
+    }
+    assert!(from.log.borrow().dropped.is_empty(), "they are no files of another program");
+    other.click(testing::ON_THE_BUTTON);
+    from.run_until("a click", |from| from.clicks() == 1);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn a_slow_program_is_told_the_last_place_alone_and_gets_the_files_once_it_takes_them() {
+    let (mut from, _window, number) = stage(options());
+    let mut other = Other::new();
+    let atoms = other.atoms;
+    let taker = other.wire.new_id();
+    create(&mut other.wire, taker, (200, 200), 0);
+    // A window that stands for another one gets its messages.
+    set_numbers(&mut other.wire, taker, atoms.xdnd_proxy, 33, &[other.window]);
+    set_numbers(&mut other.wire, other.window, atoms.xdnd_proxy, 33, &[other.window]);
+    set_numbers(&mut other.wire, other.window, atoms.xdnd_aware, ATOM, &[4]);
+    const PLACE: u16 = 1 | 1 << 1;
+    other.wire.send(Request::new(CONFIGURE_WINDOW, 0).u32(taker).u16(PLACE).u16(0).u32(600).u32(300));
+    other.wire.send(Request::new(MAP_WINDOW, 0).u32(taker));
+    for takes in [true, false] {
+        take_hold(&mut from, &mut other);
+        other.move_to((610., 310.));
+        assert_eq!(other.message(&mut from, atoms.xdnd_enter), [number, 4 << 24, atoms.uri_list, 0, 0]);
+        let told = other.message(&mut from, atoms.xdnd_position);
+        assert_eq!((told[0], told[2], told[4]), (number, 610 << 16 | 310, atoms.xdnd_copy));
+        for x in [620., 630., 640.] {
+            other.move_to((x, 310.));
+            from.run_for(Duration::from_millis(10));
+        }
+        other.send(number, message(number, atoms.xdnd_status, [taker, 1, 0, 0, atoms.xdnd_copy]));
+        assert_eq!(other.message(&mut from, atoms.xdnd_position)[2], 640 << 16 | 310);
+        other.fake(PRESS + 1, 1, (0, 0));
+        from.run_until("the end of the drag", |from| !from.is_dragging());
+        let answer = [taker, takes.into(), 0, 0, if takes { atoms.xdnd_copy } else { 0 }];
+        other.send(number, message(number, atoms.xdnd_status, answer));
+        let end = if takes { atoms.xdnd_drop } else { atoms.xdnd_leave };
+        assert_eq!(other.message(&mut from, end)[0], number);
+        let list = other.paste_from(&mut from, atoms.xdnd_selection, atoms.uri_list);
+        assert_eq!(list, "file:///tmp/a%20file\r\nfile:///tmp/other\r\n");
+    }
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn the_pointer_shows_whether_files_can_be_dropped() {
+    let mut other = Other::new();
+    let [mut from, mut to] = two_stages((500, 0), &mut other);
+    let shape = shapes(&mut other);
+    take_hold(&mut from, &mut other);
+    from.run_for(Duration::from_millis(50));
+    let held = shape(&mut other);
+    other.move_to((700., 600.));
+    from.run_until("the shape over the desktop", |_| shape(&mut other) != held);
+    let refused = shape(&mut other);
+    other.move_to((600., 95.));
+    from.run_until("the shape over another window", |_| {
+        to.run_for(Duration::from_millis(5));
+        shape(&mut other) != refused
+    });
+    assert!(shape(&mut other) != held);
+    other.move_to(testing::ON_THE_FILES);
+    from.run_until("the shape over the page", |_| shape(&mut other) == held);
+    other.fake(PRESS + 1, 1, (0, 0));
+    from.run_until("the end of the drag", |from| !from.is_dragging());
+}
+
+/// What gives the picture of the pointer.
+fn shapes(other: &mut Other) -> impl Fn(&mut Other) -> Vec<u8> + use<> {
+    const GET_CURSOR: u8 = 4;
+    let fixes = other.wire.extension("XFIXES").unwrap().expect("a server that shows its pointer");
+    other.wire.ask(Request::new(fixes.major, 0).u32(4).u32(0)).unwrap();
+    move |other: &mut Other| {
+        let shown = other.wire.ask(Request::new(fixes.major, GET_CURSOR)).unwrap().expect("a pointer");
+        // Its size and what follows, without its place.
+        shown[12..].to_vec()
+    }
+}
+
 #[test]
 #[ignore = "needs an X server"]
 fn the_pointer_has_the_shape_that_the_page_asks_for() {
-    const GET_CURSOR: u8 = 4;
     let (mut stage, _window, _) = stage(options());
     let mut other = Other::new();
-    let fixes = other.wire.extension("XFIXES").unwrap().expect("a server that shows its pointer");
-    other.wire.ask(Request::new(fixes.major, 0).u32(4).u32(0)).unwrap();
-    let shape = |other: &mut Other| {
-        let shown = other.wire.ask(Request::new(fixes.major, GET_CURSOR)).unwrap().expect("a pointer");
-        shown[12..].to_vec()
-    };
+    let shape = shapes(&mut other);
     other.move_to(testing::EMPTY);
     stage.run_for(Duration::from_millis(100));
     let plain = shape(&mut other);

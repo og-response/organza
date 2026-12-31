@@ -21,7 +21,14 @@ pub const ON_THE_BUTTON: (f32, f32) = (380., 15.);
 pub const ON_THE_INPUT: (f32, f32) = (100., 50.);
 pub const ON_THE_TARGET: (f32, f32) = (100., 95.);
 pub const ON_THE_LIST: (f32, f32) = (100., 160.);
+pub const ON_THE_FILES: (f32, f32) = (370., 280.);
 pub const EMPTY: (f32, f32) = (300., 200.);
+
+/// The files that are dragged out of the page, which gives one more that is gone.
+pub const FILES_OUT: [&str; 2] = ["/tmp/a file", "/tmp/other"];
+
+/// What is dragged within the page.
+struct Own;
 
 /// What the page was told.
 #[derive(Default)]
@@ -29,6 +36,9 @@ pub struct Log {
     pub frames: u32,
     pub clicks: u32,
     pub dropped: Vec<PathBuf>,
+    /// How often the page's own files were let go over the place that takes files, and how often they went out.
+    pub came_back: u32,
+    pub went_out: u32,
     /// Whether files are held over the place that takes them.
     pub is_waited_for: bool,
     pub closings: u32,
@@ -55,7 +65,8 @@ impl App for Page {
 }
 
 /// A window with its page: a bar of 30 points that moves the window, with a button of 40 points at its right end,
-/// then a text input, 40 high and 200 wide, a place of 50 that takes files, and a list of 100 that scrolls.
+/// then a text input, 40 high and 200 wide, a place of 50 that takes files, and a list of 100 that scrolls. In the last
+/// corner is a place of 60 by 40 that files are dragged from.
 pub struct Stage {
     live: Live,
     pub log: SharedLog,
@@ -79,10 +90,19 @@ impl Stage {
             let target = target.on_drop(move |_, _, files: &Files, _| {
                 dropped.borrow_mut().dropped.extend_from_slice(&files.0);
             });
+            let (back, out) = (log.clone(), log.clone());
+            let target = target.on_drop(move |_, _, _: &Own, _| back.borrow_mut().came_back += 1);
+            let source = div().absolute().right(0.).bottom(0.).w(60.).h(40.).drag_value(Own);
+            let source = source.on_drag_out(move |ui, _| {
+                out.borrow_mut().went_out += 1;
+                FILES_OUT.iter().for_each(|file| std::fs::write(file, "").expect("a file"));
+                let files = FILES_OUT.into_iter().chain(["/tmp/a file that is gone"]);
+                assert!(ui.drag_files_out(files.map(PathBuf::from).collect()));
+            });
             let bar = div().w_full().h(30.).bg(rgb(BAR)).window_drag().child(button);
             let rows = div().w(200.).h(100.).overflow_y_scroll().slot(&list).child(div().w(200.).h(5000.));
             let page = div().size_full().flex_col().bg(rgb(PAGE)).child(bar);
-            let page = page.child(text_input("").w(200.).h(40.).slot(&input)).child(target).child(rows);
+            let page = page.child(text_input("").w(200.).h(40.).slot(&input)).child(target).child(rows).child(source);
             ui.append(ui.root(), page);
             Box::new(Page(log.clone())) as Box<dyn App>
         };
@@ -161,6 +181,16 @@ impl Stage {
     pub fn size(&mut self) -> (f32, f32) {
         let size = self.ui().viewport();
         (size.w, size.h)
+    }
+
+    /// Whether a value of the page is dragged, over it or outside of it.
+    pub fn is_dragging(&mut self) -> bool {
+        self.ui().dragged().is_some()
+    }
+
+    /// Whether files are held over the place that takes them.
+    pub fn is_waited_for(&self) -> bool {
+        self.log.borrow().is_waited_for
     }
 
     pub fn is_closed(&self) -> bool {
