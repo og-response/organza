@@ -17,6 +17,8 @@
 //! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
 //! the steps of its thoughts ([`ThinkingSteps`]).
+//! For data that lives there are a [`Globe`] on which light flies between places, a [`DayHeatmap`] for the days of a year,
+//! and [`FlowRibbons`] that show how much goes from where to where.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -69,6 +71,7 @@ mod find;
 mod glance;
 mod hover_card;
 mod kept;
+mod live;
 mod menu;
 mod meter;
 mod multi;
@@ -132,6 +135,7 @@ pub use drawer::DrawerSide;
 pub use effects::Reveal;
 pub use field::Field;
 pub use glance::{Eyes, PulseLine, RoutePlan};
+pub use live::{DayHeatmap, FlowRibbons, Globe, GlobePlace};
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use show::Work;
@@ -241,11 +245,14 @@ mod keyboard_tests {
             .child(theme.confetti(theme.button("Three"), 0))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
+            .child(theme.globe([]).el().size(40.))
+            .child(theme.day_heatmap(Date::MIN, [1.]).el())
+            .child(theme.flow_ribbons([("A", "B", 1.)]).el().h(40.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..64 {
+                for _ in 0..67 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

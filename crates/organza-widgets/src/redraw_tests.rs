@@ -8,9 +8,9 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, RoutePlan, Series,
-    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
-    Voice, Work,
+    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, GlobePlace,
+    RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions,
+    TreeItem, Value, Voice, Work,
 };
 
 /// A generator of numbers for the random test.
@@ -296,6 +296,39 @@ fn draw_show(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).child(theme.confetti(page, state.chosen))
 }
 
+/// Those for data that lives.
+fn draw_live(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = view.on_value(|s: &mut State, i| s.chosen = i);
+    let places = names.iter().enumerate().map(|(i, &name)| {
+        let place = GlobePlace::new(name, 20. * i as f64, 30. * i as f64);
+        if state.tip { place.note("Here") } else { place }
+    });
+    let first = Date::new(2026, 12, 1).unwrap().plus_days(state.chosen as i64);
+    let days = (0..60 + state.options).map(|day| (day as f64 * f64::from(state.share)) % 7.);
+    let options = CalendarOptions { sunday_first: state.on, ..Default::default() };
+    let days = theme.day_heatmap(first, days).options(&options).legend("Less", if state.tip { "More" } else { "Most" });
+    let flows = names.iter().enumerate().map(|(i, &name)| ("All", name, i as f64 + f64::from(state.share)));
+    let cents = state.cents;
+    let ribbons =
+        theme.flow_ribbons(flows).format(move |v| if cents { format!("{v:.2} c") } else { format!("${v:.0}") });
+    let globe = theme.globe(places).ways([(0, 1), (state.chosen, 0)]).facing(0., 0.).on_pick(chosen);
+    let rows = [globe.el(), days.el(), if state.on { ribbons.color("All", state.color).el() } else { ribbons.el() }];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// The same with a state that does not follow them.
+fn unheard_live(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let rows = [
+        theme.globe([GlobePlace::new("Ant", 0., 0.), GlobePlace::new("Bee", 30., 40.)]).ways([(0, 1)]).el(),
+        theme.day_heatmap(Date::new(2026, 12, 1).unwrap(), (0..90).map(|day| f64::from(day % 5))).el(),
+        theme.flow_ribbons([("Ant", "Bee", 2.), ("Ant", "Cat", 3.), ("Cat", "Dog", 1.)]).el(),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 fn seeds() -> u64 {
     std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
 }
@@ -412,6 +445,16 @@ fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_large);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_live);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_live);
 }
 
 #[test]

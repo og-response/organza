@@ -336,3 +336,6 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
   `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
   `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.
+- Three widgets for data that lives: `Theme::globe` with `Globe` and `GlobePlace`, a globe on which light flies between places,
+  `Theme::day_heatmap` with `DayHeatmap`, the days of a year by how much there was on each, and `Theme::flow_ribbons` with
+  `FlowRibbons`, how much goes from where to where. The example `live_data` shows them on a page.

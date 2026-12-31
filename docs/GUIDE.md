@@ -2814,6 +2814,74 @@ An idle ball, a box that is not busy and steps that are finished ask for no fram
 only its light tells what it does, and the border of the box shines all round.
 `cargo run --release -p organza-desktop --example assistant` shows them at work.
 
+### Data that lives
+
+Three widgets for numbers that change while one looks at them: a globe on which light flies between places, the days of a year by
+how much there was on each, and ribbons that show how much goes from where to where. Each is a handle: keep it in the state of
+the app, put its `el` on the page, and tell it when there is something new.
+
+```rust
+use organza::{El, Ui, div};
+use organza_widgets::{Date, DayHeatmap, FlowRibbons, Globe, GlobePlace, Theme};
+
+struct Today {
+    globe: Globe,
+    year: DayHeatmap,
+    money: FlowRibbons,
+}
+
+fn today(theme: &Theme, first: Date, tasks: Vec<f64>) -> (Today, El) {
+    let places = [
+        GlobePlace::new("Baku", 40.4, 49.9).note("412 online").size(1.6),
+        GlobePlace::new("Tokyo", 35.7, 139.7).note("141 online"),
+        GlobePlace::new("Nairobi", -1.3, 36.8),
+    ];
+    let globe = theme.globe(places).ways([(0, 1), (2, 0)]);
+    let year = theme.day_heatmap(first, tasks).format(|day, tasks| format!("{day}: {tasks} tasks"));
+    let flows = [("Salary", "Home", 1900.), ("Salary", "Food", 1150.), ("Orders", "Savings", 1300.)];
+    let money = theme.flow_ribbons(flows).format(|amount| format!("${amount:.0}"));
+    let page = div()
+        .size_full()
+        .flex_col()
+        .gap(16.)
+        .p(24.)
+        .child(globe.el().access_label("Who is online"))
+        .child(year.el().access_label("A year of tasks"))
+        .child(money.el().access_label("Where the money goes"));
+    (Today { globe, year, money }, page)
+}
+
+/// Somebody in Tokyo wrote to somebody in Baku.
+fn wrote(ui: &mut Ui, today: &Today) {
+    today.globe.send(ui, 1, 0);
+}
+
+fn next_month(ui: &mut Ui, today: &Today) {
+    today.money.set(ui, [("Salary", "Home", 1950.), ("Salary", "Food", 1420.), ("Orders", "Savings", 900.)]);
+}
+```
+
+`globe` takes places by their latitude and longitude, and `ways` between them by their numbers. On these light flies again and again,
+and `send` has one fly once, for something that has just happened. Where it lands a wave runs over the land. The globe turns by itself at the `spin` you give it,
+the user turns and throws it with the pointer, and `turn_to` turns it to a place. It takes 320 px unless you set a `size`. The map is a
+grid of dots that is in the program, so nothing is loaded.
+
+`day_heatmap` takes the first day and a number for each day from there on, such as 365 of them. `f64::NAN` is a day that has
+none yet. The strongest colour is for the largest number, or for the one you give to `most`. `options` takes the
+[`CalendarOptions`](#numbers-dates-colours-and-long-choices) with the names of the months, the first day of a week and today. In a narrow place it shows the last weeks.
+
+`flow_ribbons` finds the places in the flows, and puts each to the right of those that something comes from. What would lead
+back to where it came from is left out, as is an amount that is not more than 0. `color` gives a place a colour of its own, and
+light runs along the ribbons unless they are `still`. They are 240 px high unless you set an `h`.
+
+All three show the words of what the pointer is on, or a tap. With the focus the arrow keys, Home and End go from one place, day
+or ribbon to the next, Escape puts the words away, and a screen reader says them. `on_pick` of the globe and of the days hears of a press and of Enter.
+`set` gives new data, and what changed moves to it from where it was.
+
+The days ask for no frame at rest, nor do ribbons that are `still` and a globe with a `spin` of 0 and no ways. Out of view all of them rest.
+With reduced motion everything stands still, and new data is there at once. `cargo run --release -p organza-desktop --example live_data`
+shows them at work.
+
 ### Texts that move
 
 These are texts that draw attention: a title that greets, a state that changes, an answer that is being written. Each has its

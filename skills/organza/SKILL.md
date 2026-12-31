@@ -144,6 +144,9 @@ of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, sh
 For an app that one talks to: `voice_bead(names, &voice, &level)` is a ball that moves with a voice, and `prompt_box("Ask", on_send)` and
 `thinking_steps("Thinking")` are handles with an `.el()`. `set_busy` the box while the answer comes, and `push` each step and `finish` them.
 
+For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, `day_heatmap(first, values)` for
+the days of a year, and `flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. All are handles with an `.el()`, and `set` gives new data.
+
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 

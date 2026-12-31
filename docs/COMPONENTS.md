@@ -129,5 +129,6 @@ These are there for how they look and move, so they are not counted above, and n
 two: cards on a ring, in a row and in a pile that stand in depth, a card that leans to the pointer, a card with two sides, a
 raised button and a loading screen that opens like a blind. Nor are the ten [widgets that move for a
 reason](GUIDE.md#widgets-that-move-for-a-reason) counted, such as a bar of icons that grow, a card that opens to a page and a
-button to hold, or the three [for an assistant](GUIDE.md#an-assistant): a ball that moves with a voice, a box to ask in and the
-steps of its thoughts.
+button to hold, the three [for an assistant](GUIDE.md#an-assistant): a ball that moves with a voice, a box to ask in and the
+steps of its thoughts, or the three for [data that lives](GUIDE.md#data-that-lives): a globe on which light flies between
+places, the days of a year by how much there was on each, and ribbons that show how much goes from where to where.

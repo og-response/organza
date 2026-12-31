@@ -10,8 +10,8 @@ use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 use crate::test_support::*;
 use crate::{
     CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm, Date, DockLayout, DockOptions, DockPanel,
-    DrawerSide, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme,
-    TimeOptions, Tone, TreeItem, Value, Voice, Work,
+    DrawerSide, Globe, GlobePlace, RoutePlan, Series, Setting, SettingsOptions, SettingsPage, ShortcutOptions,
+    SidebarItem, Theme, TimeOptions, Tone, TreeItem, Value, Voice, Work,
 };
 
 /// The counts of a widget.
@@ -44,15 +44,33 @@ fn work(ui: &mut Ui, start: Instant) -> (u32, u32, u32) {
     (laid_out, written, frames)
 }
 
+/// A globe that does not turn.
+fn a_globe(theme: &Theme) -> Globe {
+    theme.globe([GlobePlace::new("One", 0., 0.)]).spin(0.)
+}
+
 /// The cost of `el`, and of what `act` does with it.
 fn cost(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
-    let start = Instant::now();
+    cost_with(el, false, act)
+}
+
+/// The same for one that comes in with a movement, once it is there.
+fn cost_after(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    cost_with(el, true, act)
+}
+
+fn cost_with(el: El, comes: bool, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    let mut start = Instant::now();
     let empty = ui_with(div()).node_count();
     let mut ui = ui_with(div().w(300.).flex_col().items_start().child(el));
     ui.start_frame(start);
     let (nodes, instances) = (ui.node_count() - empty, ui.stats().instances_encoded);
     // One that fills its rows in its first frame asks for one more.
     ui.prepare();
+    if comes {
+        let (_, _, frames) = work(&mut ui, start);
+        start += Duration::from_micros(16_667) * frames;
+    }
     assert!(!ui.wants_frame(), "it rests from its second frame on");
     let id = child(&ui, widget(&ui), 0);
     act(&mut ui, id);
@@ -369,6 +387,9 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
         ("prompt box", cost(t.prompt_box("One", |_, _, _| {}).el(), |_, _| {})),
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
+        ("globe", cost(a_globe(&t).el().size(100.), point_at)),
+        ("day heatmap", cost_after(t.day_heatmap(Date::MIN, (0..60).map(f64::from)).el(), key_right)),
+        ("flow ribbons", cost_after(t.flow_ribbons([("One", "Two", 1.), ("One", "Six", 2.)]).still().el(), key_right)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -484,6 +505,9 @@ fn every_widget_costs_what_the_table_says() {
         ("voice bead", budget(2, 2, 0, 0, 0)),
         ("prompt box", budget(14, 10, 0, 0, 0)),
         ("thinking steps", budget(11, 11, 138, 64, 16)),
+        ("globe", budget(7, 546, 0, 42, 42)),
+        ("day heatmap", budget(28, 103, 10, 262, 29)),
+        ("flow ribbons", budget(22, 170, 12, 59, 29)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -501,8 +525,15 @@ fn every_widget_costs_what_the_table_says() {
 #[test]
 fn a_page_of_every_widget_rests() {
     let t = Theme::light();
+    // These come in once they are in view.
+    let live = div()
+        .flex_row()
+        .child(a_globe(&t).el().size(60.))
+        .child(t.day_heatmap(Date::MIN, [1., 2.]).el().w(100.))
+        .child(t.flow_ribbons([("One", "Two", 1.)]).still().el().size(100.));
     let page = div()
         .flex_col()
+        .child(live)
         .child(t.tabs(WORDS.map(|word| (word, div())), 0, |_, _| {}))
         .child(t.segmented(&WORDS, 0, |_, _| {}))
         .child(t.radio_group(&WORDS, 0, |_, _| {}))
@@ -596,5 +627,6 @@ fn a_page_of_every_widget_rests() {
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
     settle(&mut ui);
+    run_on(&mut ui, &mut (Instant::now() + Duration::from_secs(1)));
     assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
 }

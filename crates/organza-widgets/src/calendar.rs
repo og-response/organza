@@ -84,7 +84,7 @@ impl CalendarOptions {
     }
 
     /// The first day of the week that holds `date`.
-    fn week_start(&self, date: Date) -> Date {
+    pub(crate) fn week_start(&self, date: Date) -> Date {
         let past = if self.sunday_first { (date.weekday() + 1) % 7 } else { date.weekday() };
         date.plus_days(-i64::from(past))
     }
