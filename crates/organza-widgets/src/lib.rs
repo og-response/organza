@@ -13,7 +13,7 @@
 //! For every day there are boards of cards and lists that the user puts in order, ranges of days and of values, places
 //! to drop files and rows that say how they go, timelines, grids of activity and of pictures, and a switch from light to
 //! dark ([`theme_wave`]). The larger ones are tiles that the user arranges, a week of events, a frame to crop a picture
-//! with, a menu whose panel flows from name to name, and a globe.
+//! with, and a menu whose panel flows from name to name.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
 //! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
@@ -23,6 +23,7 @@
 //! the steps of its thoughts ([`ThinkingSteps`]).
 //! To plan on there are nodes with links between them ([`Theme::node_graph`]) and a plan by days ([`Theme::day_plan`]), on which
 //! all is carried by the pointer.
+//! For data that lives there are a [`Globe`] on which light flies between places, and [`FlowRibbons`] that show how much goes from where to where.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -79,9 +80,9 @@ mod files;
 mod find;
 mod flow;
 mod glance;
-mod globe;
 mod hover_card;
 mod kept;
+mod live;
 mod menu;
 mod meter;
 mod multi;
@@ -158,7 +159,7 @@ pub use field::Field;
 pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
 pub use flow::{FlowItem, FlowLink};
 pub use glance::{Eyes, PulseLine, RoutePlan};
-pub use globe::{GlobeOptions, GlobePlace};
+pub use live::{FlowRibbons, Globe, GlobePlace};
 pub use pictures::{Picture, PictureOptions};
 pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
 pub use range::RangeOptions;
@@ -185,10 +186,9 @@ mod keyboard_tests {
     use crate::test_support::*;
     use crate::{
         ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, CropOptions,
-        Date, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, GlobeOptions,
-        GlobePlace, GraphLayout, GraphNode, GraphOptions, PlanSpan, PlanTask, RangeOptions, ScheduleEvent,
-        ScheduleOptions, Series, SettingsOptions, SettingsPage, ShortcutOptions, Theme, Tile, TileOptions, Time,
-        TimeOptions, TreeItem,
+        Date, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, GraphLayout,
+        GraphNode, GraphOptions, PlanSpan, PlanTask, RangeOptions, ScheduleEvent, ScheduleOptions, Series,
+        SettingsOptions, SettingsPage, ShortcutOptions, Theme, Tile, TileOptions, Time, TimeOptions, TreeItem,
     };
 
     #[test]
@@ -307,16 +307,17 @@ mod keyboard_tests {
             )
             .child(theme.picture_crop(an_image(), Rect::new(0., 0., 1., 1.), &CropOptions::default(), |_, _| {}).h(60.))
             .child(theme.flow_menu([FlowItem::new("A", div), FlowItem::link("B", |_| {})], None))
-            .child(theme.globe([GlobePlace::new("A", 0., 0.)], None, &GlobeOptions::default(), |_, _| {}).h(60.))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
             .child(theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).size(200.))
             .child(theme.day_plan(Date::MIN, 7, tasks, vec![span], &CalendarOptions::default(), |_, _| {}).size(200.))
+            .child(theme.globe([]).el().size(40.))
+            .child(theme.flow_ribbons([("A", "B", 1.)]).el().h(40.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..83 {
+                for _ in 0..84 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

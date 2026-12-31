@@ -293,7 +293,7 @@ impl Theme {
     }
 
     /// The colour of the series at `index`. Next ones are told apart by people who see fewer colours too.
-    fn series_color(&self, index: usize) -> Color {
+    pub(crate) fn series_color(&self, index: usize) -> Color {
         const LIGHT: [u32; 8] = [0x2563eb, 0xe8590c, 0x0d9488, 0xc08304, 0xc026d3, 0x4d7c0f, 0x7c3aed, 0xdc2626];
         const DARK: [u32; 8] = [0x4a8df8, 0xea6d1f, 0x12a594, 0xc79310, 0xd052e0, 0x6f9f1c, 0x9d7bf5, 0xef5f5f];
         let Color { r, g, b, .. } = self.surface;

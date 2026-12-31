@@ -11,7 +11,7 @@ use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm,
     CropOptions, Date, DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState,
-    FlowItem, FlowLink, GlobeOptions, GlobePlace, GraphLayout, GraphLink, GraphNode, Picture, PictureOptions, PlanSpan,
+    FlowItem, FlowLink, Globe, GlobePlace, GraphLayout, GraphLink, GraphNode, Picture, PictureOptions, PlanSpan,
     PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions, SettingsPage,
     ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem, Tone,
     TourOptions, TourStep, TreeItem, Value, Voice, Work,
@@ -47,15 +47,33 @@ fn work(ui: &mut Ui, start: Instant) -> (u32, u32, u32) {
     (laid_out, written, frames)
 }
 
+/// A globe that does not turn.
+fn a_globe(theme: &Theme) -> Globe {
+    theme.globe([GlobePlace::new("One", 0., 0.)]).spin(0.)
+}
+
 /// The cost of `el`, and of what `act` does with it.
 fn cost(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
-    let start = Instant::now();
+    cost_with(el, false, act)
+}
+
+/// The same for one that comes in with a movement, once it is there.
+fn cost_after(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    cost_with(el, true, act)
+}
+
+fn cost_with(el: El, comes: bool, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    let mut start = Instant::now();
     let empty = ui_with(div()).node_count();
     let mut ui = ui_with(div().w(300.).flex_col().items_start().child(el));
     ui.start_frame(start);
     let (nodes, instances) = (ui.node_count() - empty, ui.stats().instances_encoded);
     // One that fills its rows in its first frame asks for one more.
     ui.prepare();
+    if comes {
+        let (_, _, frames) = work(&mut ui, start);
+        start += Duration::from_micros(16_667) * frames;
+    }
     assert!(!ui.wants_frame(), "it rests from its second frame on");
     let id = child(&ui, widget(&ui), 0);
     act(&mut ui, id);
@@ -355,12 +373,6 @@ fn flow(t: &Theme) -> El {
     t.flow_menu([FlowItem::links("One", links()), FlowItem::links("Two", links())], None)
 }
 
-fn globe(t: &Theme) -> El {
-    let places = [GlobePlace::new("One", 50., 10.), GlobePlace::new("Two", 0., 40.)];
-    let options = GlobeOptions { routes: vec![(0, 1)], ..Default::default() };
-    t.globe(places, None, &options, |_, _| {})
-}
-
 /// The first card is lifted and put down one place further.
 fn put_on(ui: &mut Ui, _: NodeId) {
     ui.focus_next();
@@ -479,7 +491,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("range calendar", cost(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
         ("range picker", cost(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
         ("range slider", cost(range(&t), key_right)),
-        ("activity grid", cost(activity(&t), key_right)),
+        ("activity grid", cost_after(activity(&t), key_right)),
         ("timeline", cost_of_timeline(&t)),
         ("file drop", cost(t.file_drop(&FileDropOptions::default(), |_, _| {}).w(300.), |_, _| {})),
         ("file row", cost_of_file_row(&t)),
@@ -491,7 +503,6 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("week schedule", cost(week(&t), put_on)),
         ("picture crop", cost(crop(&t), key_right)),
         ("flow menu", cost(flow(&t), press_on(&[1]))),
-        ("globe", cost(globe(&t), key_right)),
         ("pictures", cost_over(|ui, _| _ = t.open_pictures(ui, two_pictures(), 0, &PictureOptions::default()))),
         ("tour", cost_over(|ui, _| _ = t.open_tour(ui, WORDS.map(TourStep::new), &TourOptions::default(), |_, _| {}))),
         ("voice bead", cost(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.), |_, _| {})),
@@ -499,6 +510,8 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("thinking steps", cost(t.thinking_steps("One").el(), press_on(&[]))),
         ("node graph", cost(node_graph(&t), move_first)),
         ("day plan", cost(day_plan(&t), move_first)),
+        ("globe", cost(a_globe(&t).el().size(100.), point_at)),
+        ("flow ribbons", cost_after(t.flow_ribbons([("One", "Two", 1.), ("One", "Six", 2.)]).still().el(), key_right)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -614,7 +627,7 @@ fn every_widget_costs_what_the_table_says() {
         ("range calendar", budget(58, 184, 0, 42, 1)),
         ("range picker", budget(3, 26, 66, 194, 9)),
         ("range slider", budget(12, 9, 5, 48, 9)),
-        ("activity grid", budget(37, 426, 8, 369, 1)),
+        ("activity grid", budget(46, 427, 8, 32, 28)),
         ("timeline", budget(22, 25, 0, 85, 28)),
         ("file drop", budget(5, 254, 0, 0, 0)),
         ("file row", budget(13, 18, 0, 48, 47)),
@@ -626,7 +639,6 @@ fn every_widget_costs_what_the_table_says() {
         ("week schedule", budget(97, 188, 18, 235, 21)),
         ("picture crop", budget(19, 12, 15, 343, 35)),
         ("flow menu", budget(9, 14, 39, 128, 26)),
-        ("globe", budget(5, 1728, 2, 1856, 82)),
         ("pictures", budget(28, 37, 29, 555, 35)),
         ("tour", budget(18, 21, 21, 319, 49)),
         ("voice bead", budget(2, 2, 0, 0, 0)),
@@ -634,6 +646,8 @@ fn every_widget_costs_what_the_table_says() {
         ("thinking steps", budget(11, 11, 138, 64, 16)),
         ("node graph", budget(29, 273, 0, 76, 20)),
         ("day plan", budget(66, 69, 557, 738, 24)),
+        ("globe", budget(7, 546, 0, 42, 42)),
+        ("flow ribbons", budget(22, 170, 12, 59, 29)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -651,8 +665,15 @@ fn every_widget_costs_what_the_table_says() {
 #[test]
 fn a_page_of_every_widget_rests() {
     let t = Theme::light();
+    // These come in once they are in view.
+    let live = div()
+        .flex_row()
+        .child(a_globe(&t).el().size(60.))
+        .child(activity(&t).w(100.))
+        .child(t.flow_ribbons([("One", "Two", 1.)]).still().el().size(100.));
     let page = div()
         .flex_col()
+        .child(live)
         .child(t.tabs(WORDS.map(|word| (word, div())), 0, |_, _| {}))
         .child(t.segmented(&WORDS, 0, |_, _| {}))
         .child(t.radio_group(&WORDS, 0, |_, _| {}))
@@ -743,7 +764,6 @@ fn a_page_of_every_widget_rests() {
         .child(t.range_calendar(nights(), &CalendarOptions::default(), |_, _| {}))
         .child(t.date_range_picker(nights(), &CalendarOptions::default(), |_, _| {}))
         .child(range(&t))
-        .child(activity(&t))
         .child(t.timeline(WORDS.map(TimelineItem::new), 1))
         .child(t.file_drop(&FileDropOptions::default(), |_, _| {}))
         .child(t.file_row("One", 1, FileState::Sending(0.5), &FileRowOptions::default(), |_, _| {}))
@@ -755,7 +775,6 @@ fn a_page_of_every_widget_rests() {
         .child(week(&t))
         .child(crop(&t))
         .child(flow(&t))
-        .child(globe(&t))
         .child(t.voice_bead(["One", "Two", "Six", "Ten"], Voice::Idle, 0.))
         .child(t.prompt_box("One", |_, _, _| {}).el())
         .child(node_graph(&t))
@@ -764,5 +783,6 @@ fn a_page_of_every_widget_rests() {
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));
     settle(&mut ui);
+    run_on(&mut ui, &mut (Instant::now() + Duration::from_secs(1)));
     assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
 }

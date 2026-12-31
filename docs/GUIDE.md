@@ -2210,8 +2210,8 @@ None of them asks for a frame at rest, and with reduced motion everything is at 
 
 ### Widgets that are half an app
 
-Five larger ones, each with its own keys, gestures and state. For nodes with links between them see the
-[`node_graph`](#nodes-with-links-and-a-plan-by-days).
+Four larger ones, each with its own keys, gestures and state. For nodes with links between them see the
+[`node_graph`](#nodes-with-links-and-a-plan-by-days), and for a globe [data that lives](#data-that-lives).
 
 | Call | What it is |
 | --- | --- |
@@ -2219,22 +2219,23 @@ Five larger ones, each with its own keys, gestures and state. For nodes with lin
 | `week_schedule(first, events, options, on_act)` | The days of a week with their hours, and events that are pulled to another time |
 | `picture_crop(image, area, options, on_change)` | A picture with a frame around the part to keep. `crop_image` makes a picture of the part |
 | `flow_menu(items, open)` | Names in a row that open one panel, which flows from name to name |
-| `globe(places, at, options, on_change)` | The earth as a ball of points, with places and routes on it |
 
 ```rust
 use organza::{El, div, text};
-use organza_widgets::{GlobeOptions, GlobePlace, Theme, Tile, TileOptions, TilePlace, Tone, Value};
+use organza_widgets::{
+    Date, ScheduleAct, ScheduleEvent, ScheduleOptions, Theme, Tile, TileOptions, TilePlace, Tone,
+};
 
-fn desk(theme: &Theme, at: &Value<Option<usize>>) -> El {
-    let offices = [GlobePlace::new("Berlin", 52.5, 13.4), GlobePlace::new("Nairobi", -1.3, 36.8)];
-    let options = GlobeOptions { routes: vec![(0, 1)], turns: 6., ..Default::default() };
-    // Set `at` from a list or a menu, and the globe turns to that office.
-    let globe = theme.globe(offices, at, &options, |_, at| println!("{at:?}")).access_label("Our offices");
+fn desk(theme: &Theme, monday: Date, events: Vec<ScheduleEvent>) -> El {
+    let week = theme.week_schedule(monday, events, &ScheduleOptions::default(), |_, act| match act {
+        ScheduleAct::Change(event, to) => println!("event {event} is at {} on {} now", to.from, to.day),
+        act => println!("{act:?}"),
+    });
     let tiles = [
-        Tile::new("Our offices", globe.flex_1().min_h_0()).least(3, 4),
+        Tile::new("This week", week.access_label("This week").flex_1().min_h_0()).least(5, 4),
         Tile::new("Orders", text("12,480").text_size(28.)).beside(theme.badge("+4%", Tone::Success)),
     ];
-    let places = vec![TilePlace::new(0, 0, 5, 6), TilePlace::new(5, 0, 4, 2)];
+    let places = vec![TilePlace::new(0, 0, 8, 6), TilePlace::new(8, 0, 4, 2)];
     let tiles = theme.tiles(tiles, places, &TileOptions::default(), |_, places| {
         // Where each tile is now: keep it.
         println!("{places:?}");
@@ -2260,12 +2261,8 @@ it when the user saves, not on each change.
 `FlowItem::link` opens nothing and is pressed. It opens under the pointer after a short while and at once by a press,
 and stays open on the way from the name to the panel.
 
-**The globe.** It draws the land roughly, from data that is in the crate, and asks no server. It is there to look at,
-not to measure on.
-
-A globe that turns asks for frames as long as it is in view and no place is chosen; the rest do not when nobody uses
-them. With reduced motion the globe does not turn by itself and everything is at its new place at once.
-`cargo run --release -p organza-desktop --example studio` shows all five on one page.
+None of them asks for a frame when nobody uses it. With reduced motion everything is at its new place at once.
+`cargo run --release -p organza-desktop --example studio` shows all four on one page, with a graph and a globe.
 
 ### Buttons with icons, and text areas
 
@@ -3000,6 +2997,67 @@ With the keyboard Tab stops at one thing on each of them, the arrow keys go to t
 a screen reader says. Space opens the menu of a node, which links it without a drag. Shift with Left and Right changes the last
 day of a task. At rest neither asks for a frame, but for a graph in which something flows.
 `cargo run --release -p organza-desktop --example boards` shows them at work beside a board of cards.
+
+### Data that lives
+
+Two widgets for numbers that change while one looks at them: a globe on which light flies between places, and ribbons that show
+how much goes from where to where. Each is a handle: keep it in the state of the app, put its `el` on the page, and tell it when
+there is something new. For the days of a year there is [`activity_grid`](#widgets-for-every-day).
+
+```rust
+use organza::{El, Ui, div};
+use organza_widgets::{FlowRibbons, Globe, GlobePlace, Theme};
+
+struct Today {
+    globe: Globe,
+    money: FlowRibbons,
+}
+
+fn today(theme: &Theme) -> (Today, El) {
+    let places = [
+        GlobePlace::new("Baku", 40.4, 49.9).note("412 online").size(1.6),
+        GlobePlace::new("Tokyo", 35.7, 139.7).note("141 online"),
+        GlobePlace::new("Nairobi", -1.3, 36.8),
+    ];
+    let globe = theme.globe(places).ways([(0, 1), (2, 0)]);
+    let flows = [("Salary", "Home", 1900.), ("Salary", "Food", 1150.), ("Orders", "Savings", 1300.)];
+    let money = theme.flow_ribbons(flows).format(|amount| format!("${amount:.0}"));
+    let page = div()
+        .size_full()
+        .flex_col()
+        .gap(16.)
+        .p(24.)
+        .child(globe.el().access_label("Who is online"))
+        .child(money.el().access_label("Where the money goes"));
+    (Today { globe, money }, page)
+}
+
+/// Somebody in Tokyo wrote to somebody in Baku.
+fn wrote(ui: &mut Ui, today: &Today) {
+    today.globe.send(ui, 1, 0);
+}
+
+fn next_month(ui: &mut Ui, today: &Today) {
+    today.money.set(ui, [("Salary", "Home", 1950.), ("Salary", "Food", 1420.), ("Orders", "Savings", 900.)]);
+}
+```
+
+`globe` takes places by their latitude and longitude, and `ways` between them by their numbers. On these light flies again and again,
+and `send` has one fly once, for something that has just happened. Where it lands a wave runs over the land. The globe turns by itself at the `spin` you give it,
+the user turns and throws it with the pointer, and `turn_to` turns it to a place. It takes 320 px unless you set a `size`. The map is a
+grid of dots that is in the program, so nothing is loaded.
+
+`flow_ribbons` finds the places in the flows, and puts each to the right of those that something comes from. What would lead
+back to where it came from is left out, as is an amount that is not more than 0. `color` gives a place a colour of its own, and
+light runs along the ribbons unless they are `still`. They are 240 px high unless you set an `h`.
+
+Both show the words of what the pointer is on, or a tap. With the focus the arrow keys, Home and End go from one place
+or ribbon to the next, Escape puts the words away, and a screen reader says them. `on_pick` of the globe hears of a press and of Enter.
+`set` gives new data, and what changed moves to it from where it was.
+
+Ribbons that are `still` ask for no frame at rest, nor does a globe with a `spin` of 0 and no ways. Out of view both rest.
+With reduced motion everything stands still, and new data is there at once. `cargo run --release -p organza-desktop --example live_data`
+shows them at work, with the days of a year.
 
 ### Texts that move
 
@@ -3843,8 +3901,8 @@ help. A range slider is a Group of two Sliders, a place for files is a Button, a
 its value. A timeline is a List in which the item of now is selected, a grid of activity an Image whose value is the day that the
 keys are on, and the switch from light to dark a Switch. A tour and a viewer of pictures are Dialogs.
 Tiles and a schedule are Lists of ListItems too: the value of a tile is its place, and that of an event its day and
-time. A picture that is cropped is an Image and a globe a Group, with the part or the place that is chosen as the value.
-A flowing menu is a Group of PopUpButtons and Links.
+time. A picture that is cropped is an Image, with the part that is chosen as the value. A flowing menu is a Group of
+PopUpButtons and Links.
 A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 

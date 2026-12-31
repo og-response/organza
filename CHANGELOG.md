@@ -341,9 +341,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::activity_grid` with `ActivityOptions`, `Theme::picture_grid` and `Theme::open_pictures` with `Picture` and
   `PictureOptions`, `Theme::open_tour` with `TourStep` and `TourOptions`, and `Theme::dark_switch` with `theme_wave`. The example
   `everyday` shows them on a page.
-- Five larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
-  `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, `Theme::flow_menu` with `FlowItem`
-  and `FlowLink`, and `Theme::globe` with `GlobePlace` and `GlobeOptions`. The example `studio` shows them on a page.
+- Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
+  `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, and `Theme::flow_menu` with
+  `FlowItem` and `FlowLink`. The example `studio` shows them on a page.
 - Toasts lie on each other as a pile that spreads under the pointer, and a pull to the right takes one away. `Toasts::add` shows a
   `Toast` with a sign, more words and a button, `Toasts::task` one for something that goes on, with a `ToastTask`, and
   `Toasts::set_theme` gives the next ones another look. They have the surface and the border of the theme.
@@ -356,3 +356,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   `GraphLayout`, `GraphLink` and `GraphOptions`, nodes with links between them, and `Theme::day_plan` with `PlanTask` and
   `PlanSpan`, a plan by days. The example `boards` shows them on a page beside a `Theme::board`. New for that:
   `Ui::cancel_click`, for a press that has become a drag, and `BoardColumn::most`, which warns of too many cards in a column.
+- Two widgets for data that lives: `Theme::globe` with `Globe` and `GlobePlace`, a globe on which light flies between places, and
+  `Theme::flow_ribbons` with `FlowRibbons`, how much goes from where to where. The example `live_data` shows them on a page
+  with an `activity_grid`, whose days come in as a wave, swell at the pointer and go from one colour to the next. They get smaller
+  where the page is narrow, before the grid scrolls.

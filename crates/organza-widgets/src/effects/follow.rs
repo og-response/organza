@@ -47,11 +47,6 @@ impl Spring {
         rests
     }
 
-    /// How fast it goes, per second.
-    pub fn speed(&self) -> f32 {
-        self.speed
-    }
-
     /// Gives it a push of `speed` a second.
     pub fn push(&mut self, speed: f32) {
         self.speed += speed;

@@ -265,6 +265,11 @@ impl Film {
         frames
     }
 
+    /// Whether nothing wakes it before the next event.
+    pub fn sleeps(&self) -> bool {
+        !self.ui.wants_frame() && self.ui.next_wake().is_none()
+    }
+
     pub fn point_at(&mut self, x: f32, y: f32) {
         self.ui.dispatch(Event::MouseMove { pos: point(x, y) });
     }

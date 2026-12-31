@@ -130,7 +130,7 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
 `button` `primary_button` `danger_button` `icon_button` `toggle_button` `icon_toggle` `toggle_group` `menu_button` `split_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
 `switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `color_picker` `color_panel` `shortcut_field` `rating` `tabs` `accordion`
-`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `card_ring` `card_flow` `card_pile` `tilt_card` `flip_card` `raised_button` `loading_screen` `launch_bar` `opening_card` `island` `before_after` `wheel_picker` `work_button` `hold_button` `busy_card` `endless_row` `board` `sortable` `date_range_picker` `range_calendar` `range_slider` `file_drop` `file_row` `timeline` `activity_grid` `picture_grid` `dark_switch` `tiles` `week_schedule` `picture_crop` `flow_menu` `globe` `settings` `dock` `split_row` `split_column` `card` `group_box`
+`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `card_ring` `card_flow` `card_pile` `tilt_card` `flip_card` `raised_button` `loading_screen` `launch_bar` `opening_card` `island` `before_after` `wheel_picker` `work_button` `hold_button` `busy_card` `endless_row` `board` `sortable` `date_range_picker` `range_calendar` `range_slider` `file_drop` `file_row` `timeline` `activity_grid` `picture_grid` `dark_switch` `tiles` `week_schedule` `picture_crop` `flow_menu` `settings` `dock` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area`.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
@@ -147,6 +147,10 @@ For an app that one talks to: `voice_bead(names, &voice, &level)` is a ball that
 To plan on, with all carried by the pointer or the keys: `node_graph(nodes, layout, &GraphOptions::default(), on_change)` has nodes
 with links, and `day_plan(first, days, tasks, spans, &CalendarOptions::default(), on_change)` is a plan by days. Each gives the new
 places to the app, which stores them, and needs a size.
+
+For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, and
+`flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. Both are handles with an `.el()`, and `set` gives new data. For
+the days of a year there is `activity_grid`.
 
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.

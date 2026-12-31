@@ -12,8 +12,8 @@ use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, CropOptions, Date,
     DiffOptions, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, FlowLink,
-    GlobeOptions, GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan,
-    PlanTask, RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions,
+    GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask,
+    RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, Series, Setting, SettingsOptions,
     SettingsPage, ShortcutOptions, SidebarItem, Theme, Tile, TileOptions, TilePlace, Time, TimeOptions, TimelineItem,
     TreeItem, Value, Voice, Work,
 };
@@ -307,6 +307,34 @@ fn draw_show(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).child(theme.confetti(page, state.chosen))
 }
 
+/// Those for data that lives.
+fn draw_live(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = view.on_value(|s: &mut State, i| s.chosen = i);
+    let places = names.iter().enumerate().map(|(i, &name)| {
+        let place = GlobePlace::new(name, 20. * i as f64, 30. * i as f64);
+        if state.tip { place.note("Here") } else { place }
+    });
+    let flows = names.iter().enumerate().map(|(i, &name)| ("All", name, i as f64 + f64::from(state.share)));
+    let cents = state.cents;
+    let ribbons =
+        theme.flow_ribbons(flows).format(move |v| if cents { format!("{v:.2} c") } else { format!("${v:.0}") });
+    let globe = theme.globe(places).ways([(0, 1), (state.chosen, 0)]).facing(0., 0.).on_pick(chosen);
+    let rows = [globe.el(), if state.on { ribbons.color("All", state.color).el() } else { ribbons.el() }];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// The same with a state that does not follow them.
+fn unheard_live(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let rows = [
+        theme.globe([GlobePlace::new("Ant", 0., 0.), GlobePlace::new("Bee", 30., 40.)]).ways([(0, 1)]).el(),
+        theme.flow_ribbons([("Ant", "Bee", 2.), ("Ant", "Cat", 3.), ("Cat", "Dog", 1.)]).el(),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 /// Those for days, files, cards and pictures. A calendar on the page is not here, as the month that it shows is in no
 /// state, and the boards have one card, as Tab stops at the one that had the focus last.
 fn draw_everyday(state: &State, view: &View<State>) -> El {
@@ -347,9 +375,8 @@ fn draw_everyday(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
-/// Tiles, a week and a frame around a part of a picture. The nodes and the globe are not here, as what the user sees of
-/// them is in no state, nor is the menu, whose panel closes a while after the pointer has left. Of tiles and events there
-/// is one, as there is one card, and the week shows all of its hours.
+/// Tiles, a week and a frame around a part of a picture. The menu is not here, as its panel closes a while after the
+/// pointer has left. Of tiles and events there is one, as there is one card, and the week shows all of its hours.
 fn draw_larger(state: &State, view: &View<State>) -> El {
     let theme = if state.dark { Theme::dark() } else { Theme::light() };
     let names = &NAMES[..state.options];
@@ -523,6 +550,16 @@ fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_large);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_live);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_live);
 }
 
 #[test]
@@ -762,8 +799,6 @@ fn unheard_everyday(dark: &bool, _: &View<bool>) -> El {
 fn unheard_larger(dark: &bool, _: &View<bool>) -> El {
     let theme = if *dark { Theme::dark() } else { Theme::light() };
     let events = vec![event("One", 0, 9), event("Two", 0, 10), event("Three", 2, 14)];
-    let places = [GlobePlace::new("One", 50., 10.), GlobePlace::new("Two", 0., 40.)];
-    let globe = GlobeOptions { routes: vec![(0, 1)], turns: 9., ..Default::default() };
     let links = [FlowLink::new("Six", |_| {}).words("Seven"), FlowLink::new("Eight", |_| {})];
     let menu = [FlowItem::links("One", links), FlowItem::new("Two", || text("Two")), FlowItem::link("Three", |_| {})];
     let part = Rect::new(0.2, 0.2, 0.5, 0.5);
@@ -772,7 +807,6 @@ fn unheard_larger(dark: &bool, _: &View<bool>) -> El {
         theme.tiles(NAMES.map(|name| Tile::new(name, text(name))), vec![], &TileOptions::default(), |_, _| {}),
         theme.week_schedule(monday(), events, &ScheduleOptions::default(), |_, _| {}).h(260.),
         theme.picture_crop(an_image(), part, &CropOptions::default(), |_, _| {}).h(160.),
-        theme.globe(places, None, &globe, |_, _| {}).h(200.),
     ]);
     div().bg(theme.background).child(page)
 }

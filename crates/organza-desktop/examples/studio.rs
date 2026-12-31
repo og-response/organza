@@ -6,13 +6,13 @@ use std::time::Duration;
 use organza::{El, FONT_SEMIBOLD, Image, ImageId, NodeId, Rect, Slot, Ui, View, WeakView, div, point, rgb, text};
 use organza_desktop::{WindowOptions, run};
 use organza_widgets::{
-    CalendarOptions, CropOptions, Date, FlowItem, FlowLink, GlobeOptions, GlobePlace, GraphLayout, GraphLink,
-    GraphNode, GraphOptions, ScheduleAct, ScheduleEvent, ScheduleOptions, Theme, Tile, TileOptions, TilePlace, Time,
-    Toast, Toasts, Tone, Work,
+    CalendarOptions, CropOptions, Date, FlowItem, FlowLink, Globe, GlobePlace, GraphLayout, GraphLink, GraphNode,
+    GraphOptions, ScheduleAct, ScheduleEvent, ScheduleOptions, Theme, Tile, TileOptions, TilePlace, Time, Toast,
+    Toasts, Tone, Work,
 };
 
 /// Where the crew films: the name, how far north and east, and what for.
-const PLACES: [(&str, f32, f32, &str); 6] = [
+const PLACES: [(&str, f64, f64, &str); 6] = [
     ("Lisbon", 38.7, -9.1, "Where the film begins"),
     ("Dakar", 14.7, -17.4, "Boats at five in the morning"),
     ("Tbilisi", 41.7, 44.8, "Two days in the baths"),
@@ -111,7 +111,7 @@ fn paint(w: u32, h: u32) -> Image {
 struct State {
     is_dark: bool,
     tiles: Vec<TilePlace>,
-    /// The place that the globe shows.
+    /// The place that was chosen on the globe or in the menu.
     at: Option<usize>,
     /// How many weeks after the first one it is, and whether one day alone shows.
     week: i64,
@@ -167,7 +167,7 @@ fn go_on(ui: &mut Ui, view: WeakView<State>, clock: NodeId, step: usize) {
     });
 }
 
-fn menu(theme: &Theme, view: &View<State>) -> El {
+fn menu(theme: &Theme, view: &View<State>, globe: &Globe) -> El {
     let says = |name: &'static str, words: &'static str| {
         let view = view.downgrade();
         FlowLink::new(name, move |ui| {
@@ -181,9 +181,12 @@ fn menu(theme: &Theme, view: &View<State>) -> El {
         says("The ferryman", "Finished last spring"),
     ];
     let places = PLACES.iter().enumerate().map(|(i, (name, _, _, words))| {
-        let view = view.downgrade();
-        let goes = move |ui: &mut Ui| view.upgrade().into_iter().for_each(|view| view.update(ui, |s| s.at = Some(i)));
-        FlowLink::new(*name, goes).words(*words)
+        let (view, globe) = (view.downgrade(), globe.clone());
+        FlowLink::new(*name, move |ui| {
+            globe.turn_to(ui, i);
+            view.upgrade().into_iter().for_each(|view| view.update(ui, |state| state.at = Some(i)));
+        })
+        .words(*words)
     });
     let colours = theme.clone();
     let crew = move || {
@@ -206,13 +209,11 @@ fn menu(theme: &Theme, view: &View<State>) -> El {
     theme.flow_menu(items, None).access_label("Main")
 }
 
-fn globe(state: &State, theme: &Theme, view: &View<State>) -> Tile {
-    let places = PLACES.map(|(name, lat, lon, _)| GlobePlace::new(name, lat, lon));
-    let options = GlobeOptions { routes: ROUTES.to_vec(), turns: 7., middle: (24., 20.), ..Default::default() };
-    let globe = theme.globe(places, state.at, &options, view.on_value(|state: &mut State, at| state.at = at));
+fn globe(state: &State, theme: &Theme, globe: &Globe) -> Tile {
     let words = state.at.map_or("Six places", |at| PLACES[at].3);
     let words = text(words).text_size(12.5).text_color(theme.muted);
-    Tile::new("Where we film", globe.access_label("Where we film").flex_1().min_h_0()).beside(words).least(3, 4)
+    let globe = globe.el().w_full().flex_1().min_h_0().access_label("Where we film");
+    Tile::new("Where we film", globe).beside(words).least(3, 4)
 }
 
 fn week(state: &State, theme: &Theme, view: &View<State>) -> Tile {
@@ -299,17 +300,20 @@ fn draw(state: &State, view: &View<State>) -> El {
         state.is_dark = is_dark;
         state.toasts.set_theme(&colours(is_dark));
     });
+    let places = PLACES.map(|(name, lat, lon, _)| GlobePlace::new(name, lat, lon));
+    let around = theme.globe(places).ways(ROUTES).color(theme.accent).facing(24., 20.);
+    let around = around.on_pick(view.on_value(|state: &mut State, at| state.at = Some(at)));
     let title = text("Meridian").text_size(21.).font_weight(700);
     let head = div()
         .flex_row()
         .items_center()
         .gap(22.)
         .child(title)
-        .child(menu(theme, view))
+        .child(menu(theme, view, &around))
         .child(div().flex_1())
         .child(theme.dark_switch("Dark colours", state.is_dark, turned));
     let tiles =
-        [globe(state, theme, view), week(state, theme, view), steps(state, theme, view), poster(state, theme, view)];
+        [globe(state, theme, &around), week(state, theme, view), steps(state, theme, view), poster(state, theme, view)];
     let moved = view.on_value(|state: &mut State, tiles| state.tiles = tiles);
     let tiles = theme.tiles(tiles, state.tiles.clone(), &TileOptions::default(), moved).access_label("Desk");
     div()

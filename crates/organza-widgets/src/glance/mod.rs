@@ -35,7 +35,7 @@ fn unit(value: f32) -> f32 {
 }
 
 /// A dot of `radius` around `p`.
-fn dot(c: &mut Canvas, p: Point, radius: f32, color: Color) {
+pub(crate) fn dot(c: &mut Canvas, p: Point, radius: f32, color: Color) {
     let square = Rect::new(p.x - radius, p.y - radius, 2. * radius, 2. * radius);
     c.rounded_rect(square, Corners::all(radius), color);
 }
