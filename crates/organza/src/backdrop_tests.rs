@@ -79,6 +79,23 @@ fn a_blur_has_the_corners_the_opacity_and_the_clip_of_its_box_and_the_zoom_of_it
 }
 
 #[test]
+fn a_blur_in_depth_is_as_wide_as_the_box_is_near_and_not_less_when_it_leans() {
+    let place = |pose: Pose| *blurs(&page(glass().pose(pose))).first().expect("a blur");
+    let near = |radius: f32, expected: f32| assert!((radius - expected).abs() < 0.01, "{radius} and not {expected}");
+    for degrees in [20., 60., 85.] {
+        let (around, radius) = place(Pose { turn_y: degrees, eye: 0., ..Pose::FLAT });
+        near(radius, 8.);
+        let wide = 100. * degrees.to_radians().cos();
+        assert!((around.w - wide - 2.).abs() < 0.01 && (around.h - 52.).abs() < 0.01, "{around:?}");
+    }
+    near(place(Pose { z: 250., eye: 500., ..Pose::FLAT }).1, 16.);
+    // Turned so far that a part is behind the eye: it may reach anywhere, so all that is behind it is blurred.
+    let (around, radius) = place(Pose { turn_y: 80., eye: 30., ..Pose::FLAT });
+    assert_eq!(around, Rect::new(0., 0., 200., 200.));
+    assert!(radius.is_finite() && radius > 0.);
+}
+
+#[test]
 fn nothing_is_blurred_with_no_radius_no_opacity_and_out_of_view() {
     let absent = [
         glass().backdrop_blur(0.),

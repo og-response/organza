@@ -1,0 +1,25 @@
+{
+  "package": "organza-desktop",
+  "example": "depth",
+  "steps": [
+    { "wait": 4 },
+    { "picture": "ring" },
+    { "drag": [480, 290], "to": [280, 290] },
+    { "wait": 2 },
+    { "picture": "ring-turned", "differs": "ring" },
+    { "scroll": [0, 3000], "at": [480, 290] },
+    { "wait": 1 },
+    { "move": [800, 580] },
+    { "wait": 1 },
+    { "picture": "cards", "differs": "ring-turned" },
+    { "drag": [150, 350], "to": [60, 350] },
+    { "wait": 2 },
+    { "click": [800, 330] },
+    { "wait": 2 },
+    { "move": [580, 200] },
+    { "wait": 1 },
+    { "picture": "cards-used", "differs": "cards" },
+    { "click": [480, 580] },
+    { "picture": "loading", "differs": "cards-used" }
+  ]
+}

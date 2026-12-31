@@ -54,12 +54,39 @@ fn lit(base: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
     return (vec3(1f) - ((vec3(1f) - saturate(base)) * exp(-(light))));
 }
 
-fn coverage(f_3: Fill) -> f32 {
+fn coverage(f_3: Fill, right: vec2<f32>, down: vec2<f32>) -> f32 {
+    var across_edge: f32;
+    var on_axis: vec2<f32>;
+    var across: vec2<f32>;
+    var local: bool;
+
     let half = (0.5f * f_3.box.xy);
     let q = ((abs((f_3.at - half)) - half) + vec2(f_3.box.z));
     let edge = ((length(max(q, vec2(0f))) + min(max(q.x, q.y), 0f)) - f_3.box.z);
-    let cut = saturate(((min((f_3.at - f_3.cut.xy), (f_3.cut.zw - f_3.at)) * f_3.box.w) + vec2(0.5f)));
-    return ((saturate((0.5f - (edge * f_3.box.w))) * cut.x) * cut.y);
+    across_edge = f_3.box.w;
+    on_axis = f_3.box.ww;
+    if (f_3.box.w <= 0f) {
+        across = select(vec2<f32>(0f, 1f), vec2<f32>(1f, 0f), (q.x > q.y));
+        if (q.x > 0f) {
+            local = (q.y > 0f);
+        } else {
+            local = false;
+        }
+        let _e58 = local;
+        if _e58 {
+            across = normalize(q);
+        }
+        let _e60 = across;
+        across = (_e60 * select(vec2(-1f), vec2(1f), (f_3.at >= half)));
+        let _e69 = across;
+        let _e71 = across;
+        across_edge = (1f / max(length(vec2<f32>(dot(_e69, right), dot(_e71, down))), 0.000001f));
+        on_axis = (vec2(1f) / max(vec2<f32>(length(vec2<f32>(right.x, down.x)), length(vec2<f32>(right.y, down.y))), vec2(0.000001f)));
+    }
+    let _e103 = on_axis;
+    let cut = saturate(((min((f_3.at - f_3.cut.xy), (f_3.cut.zw - f_3.at)) * _e103) + vec2(0.5f)));
+    let _e109 = across_edge;
+    return ((saturate((0.5f - (edge * _e109))) * cut.x) * cut.y);
 }
 
 fn paint(f_4: Fill) -> vec4<f32> {
@@ -68,9 +95,9 @@ fn paint(f_4: Fill) -> vec4<f32> {
 
     let t_1 = (f_4.moment.x * 0.2f);
     let _e5 = middle(f_4);
-    let down = (f_4.at.y / f_4.box.y);
+    let down_1 = (f_4.at.y / f_4.box.y);
     let sun = length((_e5 - vec2<f32>(0.32f, -0.34f)));
-    let _e22 = blend(f_4.color0_, f_4.color1_, ((down * 0.9f) + 0.1f));
+    let _e22 = blend(f_4.color0_, f_4.color1_, ((down_1 * 0.9f) + 0.1f));
     color = _e22.xyz;
     let _e25 = color;
     let _e36 = lit(_e25, ((f_4.color3_.xyz * exp(((-(sun) * sun) * 9f))) * 0.55f));
@@ -110,14 +137,25 @@ fn paint(f_4: Fill) -> vec4<f32> {
 }
 
 @fragment 
-fn fill(f: Fill) -> @location(0) vec4<f32> {
-    let _e1 = coverage(f);
-    let covered = (_e1 * f.opacity);
-    let _e4 = paint(f);
-    let _e8 = chances(floor(f.pos.xy));
-    let bright = dot(_e4.xyz, vec3<f32>(0.3f, 0.59f, 0.11f));
-    let grain = ((((_e8.x + _e8.y) - 1f) * f.params.z) * (0.12f + (bright * (1f - bright))));
-    let rgb = saturate(((_e4.xyz + vec3(grain)) + vec3(((_e8.x - 0.5f) / 255f))));
-    let alpha = (saturate(_e4.w) * covered);
+fn fill(told: Fill) -> @location(0) vec4<f32> {
+    var f: Fill;
+
+    let right_1 = dpdx(told.at);
+    let down_2 = dpdy(told.at);
+    let _e5 = coverage(told, right_1, down_2);
+    let covered = (_e5 * told.opacity);
+    f = told;
+    if (told.box.w <= 0f) {
+        f.box.w = (1f / sqrt(max(abs(((right_1.x * down_2.y) - (right_1.y * down_2.x))), 0.000000001f)));
+    }
+    let _e28 = f;
+    let _e29 = paint(_e28);
+    let _e31 = f.pos;
+    let _e34 = chances(floor(_e31.xy));
+    let bright = dot(_e29.xyz, vec3<f32>(0.3f, 0.59f, 0.11f));
+    let _e48 = f.params.z;
+    let grain = ((((_e34.x + _e34.y) - 1f) * _e48) * (0.12f + (bright * (1f - bright))));
+    let rgb = saturate(((_e29.xyz + vec3(grain)) + vec3(((_e34.x - 0.5f) / 255f))));
+    let alpha = (saturate(_e29.w) * covered);
     return vec4<f32>((rgb * alpha), alpha);
 }

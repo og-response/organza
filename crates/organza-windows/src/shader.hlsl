@@ -23,11 +23,13 @@ cbuffer Frame : register(b0) {
     float4 atlas;
 };
 
-// Four to a draw call.
+// Five to a draw call.
 // 0: the layer's offset in logical pixels, its zoom, and its opacity.
 // 1: the call's clip in whole device pixels, as its corners.
 // 2: the cut of a turned call, in layer coordinates, as its corners.
-// 3: the cosine and sine of the call's angle.
+// 3: where a step along the x axis of a turned call's layer goes, and one along its y axis.
+// 4: for a call that stands in depth: what a step along each axis adds to the distance
+//    from the eye, the distance of the layer's origin, and 1. Else 0, 0, 1 and 0.
 Buffer<float4> calls : register(t0);
 
 Texture2D<float> masks : register(t0);
@@ -62,6 +64,7 @@ struct Pixel {
     // alone: no edge, border or corner. Negative for what is not a box.
     nointerpolation float2 inner : INNER;
 #ifdef TURNED
+    // 1 when the clip cuts any of the box, and 2 more for a call that stands in depth.
     nointerpolation uint cut : CUT;
     float2 world : WORLD;
     nointerpolation float4 clip : CLIP;
@@ -96,8 +99,28 @@ float4 covered(Instance i, float px) {
     return i.rect;
 }
 
+#ifdef TURNED
+// How far the point `world` of a layer in depth is from the eye, and never 0.
+float distance_at(float2 world, float4 warp) {
+    float away = world.x * warp.x + world.y * warp.y + warp.z;
+    return abs(away) < 1e-5 ? 1e-5 : away;
+}
+
+// How far a device pixel reaches at the point `world` of a layer in depth, along the layer's
+// x axis across an upright edge and along its y axis across a level one. A layer seen from its
+// side has no such length, so it ends somewhere.
+float2 pixel_at(float2 world, float2 origin, float4 turn, float4 warp) {
+    float away = max(distance_at(world, warp), 1e-3);
+    float2 at = (origin + world.x * turn.xy + world.y * turn.zw) / away;
+    float2 along_x = (turn.xy - at * warp.x) / away;
+    float2 along_y = (turn.zw - at * warp.y) / away;
+    float area = max(abs(along_x.x * along_y.y - along_x.y * along_y.x), 1e-6);
+    return min(float2(length(along_y), length(along_x)) / (area * target.z), 64.0);
+}
+#endif
+
 Pixel vs(Instance i) {
-    uint call = i.corner & ~3u;
+    uint call = (i.corner >> 2u) * 5u;
     float2 corner = float2(float(i.corner & 1u), float((i.corner >> 1u) & 1u));
     float4 place = calls.Load(int(call));
     float4 bounds = calls.Load(int(call + 1u));
@@ -109,10 +132,18 @@ Pixel vs(Instance i) {
     Pixel o;
 #ifdef TURNED
     float4 cut = calls.Load(int(call + 2u));
-    float2 turn = calls.Load(int(call + 3u)).xy;
+    float4 turn = calls.Load(int(call + 3u));
+    float4 warp = calls.Load(int(call + 4u));
+    bool deep = warp.w > 0.0;
+    float2 pad = px;
+    if (deep) {
+        // How far a device pixel reaches in the layer, across the box and down it, here at this corner.
+        pad = pixel_at(box.xy + corner * box.zw, place.xy, turn, warp);
+        px = max(pad.x, pad.y);
+        box = covered(i, px);
+    }
     // The edges do not lie along the pixels, so the smoothed half of one is
     // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
-    float2 pad = px;
     if (i.kind == 1u || i.kind == 8u || i.kind == 10u) {
         pad = 0.5 * box.zw / max(i.data.zw, 1.0);
     } else if (i.kind >= 2u && i.kind <= 5u) {
@@ -121,10 +152,15 @@ Pixel vs(Instance i) {
     pad = all(box.zw > 0.0) ? pad : 0.0;
     local = corner * (box.zw + 2.0 * pad) - pad;
     float2 world = box.xy + local;
-    float2 placed = float2(world.x * turn.x - world.y * turn.y, world.x * turn.y + world.y * turn.x) * zoom;
+    float2 placed = (world.x * turn.xy + world.y * turn.zw) * zoom;
+    float away = deep ? distance_at(world, warp) : 1.0;
     float2 p = (place.xy + placed) * scale;
+    if (deep) {
+        p /= away;
+    }
     o.clip = float4(max(i.clip.xy, cut.xy), min(i.clip.zw, cut.zw));
-    o.cut = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
+    o.cut = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px) ? 1u : 0u;
+    o.cut += deep ? 2u : 0u;
     o.world = world;
 #else
     // The box is cut to the clips here, so no pixel is tested against them. A
@@ -163,6 +199,14 @@ Pixel vs(Instance i) {
         // The pixel of the target at the corner of the blurred picture, and how many of its pixels one is wide.
         o.extra = float4(atlas.zw, target.w, 0.0);
     }
+#ifdef TURNED
+    if (deep) {
+        // The place and the distance from the eye, so that all between the corners is seen in depth too.
+        o.pos = float4(o.pos.xy * away, 0.0, away);
+        // The edges are smoothed over another length at each pixel, so no pixel is known to be inside of them here.
+        o.inner = -1.0;
+    }
+#endif
     return o;
 }
 
@@ -368,10 +412,32 @@ float4 shade(Pixel v) {
 }
 
 #ifdef TURNED
+// How many device pixels one pixel of a layer in depth is, across the edge nearest to `v`. A step to
+// the next pixel to the right is `right` in the layer, and one down is `down`.
+float pixels_across(Pixel v, float2 right, float2 down) {
+    if (v.kind >= 3u && v.kind <= 5u) {
+        // The edge of a line, a quadrilateral or an arc may run any way, so this is the mean.
+        return 1.0 / sqrt(max(abs(right.x * down.y - right.y * down.x), 1e-9));
+    }
+    float r = corner_radius(v.at.xy, v.radii);
+    if (v.kind == 7u) {
+        r = v.box.z;
+    } else if (v.kind == 9u) {
+        r = corner_radius(v.at.xy, v.border_color);
+    }
+    float2 q = abs(v.at.xy) - v.box.xy + r;
+    float2 across = q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+        across = q / max(length(q), 1e-6);
+    }
+    across *= v.at.xy >= 0.0 ? 1.0 : -1.0;
+    return 1.0 / max(length(float2(dot(across, right), dot(across, down))), 1e-6);
+}
+
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
-float cut_coverage(Pixel v) {
-    float scale = v.box.w;
+// `scale` is how many device pixels one pixel of the layer is on each axis.
+float cut_coverage(Pixel v, float2 scale) {
     float2 inside = min(v.world - v.clip.xy, v.clip.zw - v.world) * scale;
     float2 wide = max((v.clip.zw - v.clip.xy) * scale, 0.0);
     float2 left = min(saturate(0.5 + inside), wide);
@@ -381,7 +447,31 @@ float cut_coverage(Pixel v) {
 
 float4 ps(Pixel v) : SV_Target {
 #ifdef TURNED
-    return shade(v) * (v.cut ? cut_coverage(v) : 1.0);
+    // What a step to the next pixel is in the layer and in the texture. Asked for before any branch.
+    float4 right = float4(ddx(v.world), ddx(v.at.zw));
+    float4 down = float4(ddy(v.world), ddy(v.at.zw));
+    float2 scale = v.box.w;
+    float2 uv = v.at.zw;
+    float2 by = 0.0;
+    int places = 1;
+    [branch] if (v.cut >= 2u) {
+        v.box.w = pixels_across(v, right.xy, down.xy);
+        scale = 1.0 / max(float2(length(float2(right.x, down.x)), length(float2(right.y, down.y))), 1e-6);
+        if (v.kind == 1u || v.kind == 7u || v.kind == 8u || v.kind == 10u) {
+            // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
+            places = 4;
+            by = float2(0.125, 0.375);
+        }
+    }
+    // A loop, so that the shader holds `shade` once.
+    float4 color = 0.0;
+    [loop] for (int k = 0; k < places; k++) {
+        v.at.zw = uv + by.x * right.zw + by.y * down.zw;
+        color += shade(v);
+        by = float2(by.y, -by.x);
+    }
+    color /= float(places);
+    return color * ((v.cut & 1u) != 0u ? cut_coverage(v, scale) : 1.0);
 #else
     return shade(v);
 #endif

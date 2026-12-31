@@ -13,8 +13,11 @@ struct Call {
     bounds: vec4<f32>,
     // The cut of a turned call, in layer coordinates, as its corners.
     cut: vec4<f32>,
-    // The cosine and sine of the call's angle.
+    // Where a step along the x axis of a turned call's layer goes, and one along its y axis.
     turn: vec4<f32>,
+    // For a call that stands in depth: what a step along each axis adds to the distance
+    // from the eye, the distance of the layer's origin, and 1. Else 0, 0, 1 and 0.
+    warp: vec4<f32>,
     // The size of the target in device pixels, and the scale.
     target_size: vec4<f32>,
     atlas: vec4<f32>,
@@ -42,7 +45,7 @@ struct Fill {
     @builtin(position) pos: vec4<f32>,
     // Where the pixel is, from the corner of the box, in its own pixels.
     @location(0) at: vec2<f32>,
-    // The size of the box, its corner radius, and device pixels per pixel of the box.
+    // The size of the box, its corner radius, and device pixels per pixel of the box: 0 for a call that stands in depth.
     @location(1) @interpolate(flat) box: vec4<f32>,
     // The time, the pointer in the box, and how near that is, from 0 to 1.
     @location(2) @interpolate(flat) moment: vec4<f32>,
@@ -91,17 +94,48 @@ fn place_fill(i: Halves) -> Fill {
     return filled(i, local, p, vec4<f32>(-1e7, -1e7, 1e7, 1e7));
 }
 
+// The next two are those of the other shader.
+fn distance_at(world: vec2<f32>) -> f32 {
+    let away = world.x * call.warp.x + world.y * call.warp.y + call.warp.z;
+    return select(away, 1e-5, abs(away) < 1e-5);
+}
+
+fn pixel_at(world: vec2<f32>) -> vec2<f32> {
+    let away = max(distance_at(world), 1e-3);
+    let at = (call.place.xy + world.x * call.turn.xy + world.y * call.turn.zw) / away;
+    let along_x = (call.turn.xy - at * call.warp.x) / away;
+    let along_y = (call.turn.zw - at * call.warp.y) / away;
+    let area = max(abs(along_x.x * along_y.y - along_x.y * along_y.x), 1e-6);
+    let pixel = vec2<f32>(length(along_y), length(along_x)) / (area * call.target_size.z);
+    return min(pixel, vec2<f32>(64.0));
+}
+
 @vertex
 fn place_fill_turned(i: Halves) -> Fill {
     let corner = vec2<f32>(f32(i.corner & 1u), f32((i.corner >> 1u) & 1u));
     let zoom = call.place.z;
     let scale = call.target_size.z;
     // The edges do not lie along the pixels, so the smoothed half of one is outside of the box.
-    let pad = select(1.0 / (scale * zoom), 0.0, any(i.rect.zw <= vec2<f32>(0.0)));
+    let deep = call.warp.w > 0.0;
+    var pad = vec2<f32>(1.0 / (scale * zoom));
+    if (deep) {
+        pad = pixel_at(i.rect.xy + corner * i.rect.zw);
+    }
+    if (any(i.rect.zw <= vec2<f32>(0.0))) {
+        pad = vec2<f32>(0.0);
+    }
     let local = corner * (i.rect.zw + 2.0 * pad) - pad;
     let world = i.rect.xy + local;
-    let turn = call.turn.xy;
-    let turned = vec2<f32>(world.x * turn.x - world.y * turn.y, world.x * turn.y + world.y * turn.x) * zoom;
+    let turned = (world.x * call.turn.xy + world.y * call.turn.zw) * zoom;
     let cut = vec4<f32>(max(i.clip.xy, call.cut.xy), min(i.clip.zw, call.cut.zw));
-    return filled(i, local, (call.place.xy + turned) * scale, cut);
+    if (!deep) {
+        return filled(i, local, (call.place.xy + turned) * scale, cut);
+    }
+    // The place over the distance from the eye. The target gets both, so that all between the corners is seen in depth too.
+    let away = distance_at(world);
+    var o = filled(i, local, (call.place.xy + turned) * scale / away, cut);
+    o.pos = vec4<f32>(o.pos.xy * away, 0.0, away);
+    // The scale is another one at each pixel, so the fragment shader works it out.
+    o.box.w = 0.0;
+    return o;
 }

@@ -1,22 +1,35 @@
-//! Effects: texts whose letters move, and what follows the pointer.
+//! Effects: texts whose letters move, what follows the pointer, and widgets that stand in depth.
 
 mod cursor;
 mod decode;
+mod flip;
 mod follow;
+mod gallery;
 mod lens;
 mod light;
+mod loading;
 mod morph;
 mod play;
+mod raised;
 mod reveal;
 mod shimmer;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod tilt;
 
 pub use reveal::Reveal;
 
 use organza::style::Display;
-use organza::{NodeId, Ui};
+use organza::{El, NodeId, Ui};
+
+/// The corner radius of a card that stands in depth.
+const CARD_RADIUS: f32 = 16.;
+
+/// `el` as the content of a card: it fills the card and has its corners.
+fn fill_card(el: El) -> El {
+    el.size_full().rounded(CARD_RADIUS).overflow_hidden()
+}
 
 /// Whether the node and all that hold it are shown.
 fn is_shown(ui: &Ui, id: NodeId) -> bool {

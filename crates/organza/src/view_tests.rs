@@ -484,7 +484,7 @@ struct Seen {
     icon: Option<IconId>,
     input: Option<(String, Option<String>, bool)>,
     access: Access,
-    flags: (bool, i16, bool, bool, bool, bool),
+    flags: (bool, [i16; 2], bool, bool, bool, bool),
     grid: bool,
     handlers: [bool; 9],
     place: style::Rect<f32>,
@@ -513,7 +513,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
                 access: node.rare.access.as_deref().cloned().unwrap_or_default(),
                 flags: (
                     node.focusable,
-                    node.tab_index,
+                    [node.tab_index, node.rare.z_index],
                     node.ignores_pointer,
                     node.own_text_color,
                     has(|h| h.disabled) || has(|h| h.selectable),

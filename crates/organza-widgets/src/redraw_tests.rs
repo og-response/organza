@@ -189,6 +189,26 @@ fn draw_large(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
 
+/// What stands in depth.
+fn draw_depth(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let cards = || NAMES[..state.options].iter().map(|&name| (name, text(name)));
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let card = size(90., 70.);
+    let rows = [
+        theme.card_ring(cards(), card, state.chosen, chosen()),
+        theme.card_flow(cards(), card, state.chosen, chosen()),
+        theme.card_pile(cards(), card, state.chosen, chosen()),
+        theme
+            .flip_card(text("One"), theme.button("Two"), state.on, view.on_value(|s: &mut State, on| s.on = on))
+            .h(80.),
+        theme.tilt_card(theme.button("Dark").on_click(view.on(|s: &mut State| s.dark = !s.dark))).h(80.),
+        theme.raised_button("On").on_click(view.on(|s: &mut State| s.on = !s.on)),
+        div().relative().h(200.).child(theme.loading_screen("Files", state.share, |_| {})),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 fn seeds() -> u64 {
     std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
 }
@@ -305,6 +325,11 @@ fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_large);
+}
+
+#[test]
+fn a_page_in_depth_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_depth);
 }
 
 fn is_as_made_anew(draw: fn(&State, &View<State>) -> El) {
@@ -439,6 +464,28 @@ fn unheard_large(dark: &bool, _: &View<bool>) -> El {
             .h(300.),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// Those that stand in depth, in the same way.
+fn unheard_depth(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let cards = || NAMES.map(|name| (name, text(name)));
+    let card = size(90., 70.);
+    let rows = [
+        theme.card_ring(cards(), card, 1, |_, _| {}),
+        theme.card_flow(cards(), card, 2, |_, _| {}),
+        theme.card_pile(cards(), card, 3, |_, _| {}),
+        theme.flip_card(text("One"), theme.button("Two"), false, |_, _| {}).h(80.),
+        theme.tilt_card(theme.button("Three")).h(80.),
+        theme.raised_button("Four"),
+        div().relative().h(200.).child(theme.loading_screen("Files", 0.4, |_| {})),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+#[test]
+fn a_page_in_depth_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_depth);
 }
 
 #[test]

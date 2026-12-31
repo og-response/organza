@@ -31,6 +31,8 @@ struct State<D> {
     /// Draws an item as the chosen one, or as one that is not.
     draw: RefCell<D>,
     on_change: Callback<usize>,
+    /// Whether a click on an item is not one: the end of a drag that began on it.
+    deaf: Cell<bool>,
 }
 
 impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
@@ -49,6 +51,7 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
             has_one: Cell::new(false),
             draw: RefCell::new(draw),
             on_change: Callback::new(on_change),
+            deaf: Cell::new(false),
         });
         state.chosen.shown_by(&state);
         Choice(Local::of(&state))
@@ -71,6 +74,11 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
         self.0.get().choose(ui, index);
     }
 
+    /// Takes no click on an item for a choice while `deaf`: the pointer drags the items, and its release is no press.
+    pub(crate) fn set_deaf(&self, deaf: bool) {
+        self.0.get().deaf.set(deaf);
+    }
+
     /// Makes `el` the item `index`: it takes the focus, and a press, Enter or Space chooses it.
     pub(crate) fn item(&self, index: usize, role: Role, el: El) -> El {
         let (state, choice) = (self.0.get(), self.0.clone());
@@ -80,7 +88,12 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
             .access_value(AccessValue::Toggled(index == chosen))
             .focusable()
             .tab_index(state.tab_index(index, chosen))
-            .on_click(move |ui, _| choice.get().choose(ui, index))
+            .on_click(move |ui, _| {
+                let state = choice.get();
+                if !state.deaf.get() {
+                    state.choose(ui, index);
+                }
+            })
     }
 
     /// Makes `el`, which holds the items, move the choice with the arrow keys, Home and End.

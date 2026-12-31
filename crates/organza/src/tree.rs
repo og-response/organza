@@ -23,6 +23,7 @@ use crate::layout_cache::{Asked, LayoutCache};
 use crate::layout_scratch::{Keeper, Scratch, Stack};
 use crate::layout_types::Layout;
 use crate::overlay::OpenOverlay;
+use crate::pose::Pose;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
 use crate::shader::ShaderFill;
@@ -232,6 +233,8 @@ pub struct Paint {
     pub opacity: f32,
     /// The transform of the node and its subtree.
     pub transform: Transform,
+    /// How the node and its subtree stand in depth.
+    pub pose: Pose,
 }
 
 impl Paint {
@@ -250,6 +253,7 @@ impl Paint {
         backdrop_blur: 0.,
         opacity: 1.,
         transform: Transform::IDENTITY,
+        pose: Pose::FLAT,
     };
 }
 
@@ -345,6 +349,7 @@ impl Paint {
                 },
                 rotate: mix(self.transform.rotate, to.transform.rotate, t),
             },
+            pose: self.pose.lerp(to.pose, t),
         }
     }
 }
@@ -559,7 +564,7 @@ pub(crate) struct Marks {
 /// Whether any state of a node moves it. Such a node roots a layer of its
 /// own, so its subtree moves with it without being encoded again.
 fn moves(paint: &Paint, hover: Option<&StatePaint>, active: Option<&StatePaint>) -> bool {
-    !paint.transform.is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.transform.is_identity())
+    !paint.moved().is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.moved().is_identity())
 }
 
 /// Whether `handlers` say how the node looks while it is turned off or wrong.
@@ -595,6 +600,9 @@ pub(crate) struct Node {
     pub focusable: bool,
     /// The place of the node in Tab order within its focus root. See [`El::tab_index`].
     pub tab_index: i16,
+    /// Whether a child of the node has, or had, an index in depth, so that its children may be drawn in another order
+    /// than they have in the tree. See [`Ui::drawn_order`].
+    pub stacks: bool,
     /// Whether the node and its subtree are skipped by the pointer.
     pub ignores_pointer: bool,
     pub focused: bool,
@@ -677,6 +685,8 @@ pub(crate) struct Rare {
     /// What the app says about the node for a screen reader. None when it says nothing.
     pub access: Option<Box<Access>>,
     pub icon: Option<IconId>,
+    /// The place of the node among its siblings in depth. See [`El::z_index`].
+    pub z_index: i16,
 }
 
 impl Rare {
@@ -693,14 +703,17 @@ impl Rare {
         letters: None,
         access: None,
         icon: None,
+        z_index: 0,
     };
 
     fn is_none(&self) -> bool {
-        let Self { grid, hover, active, focus, transition, anim, handlers, input, painter, letters, access, icon } =
-            self;
+        #[rustfmt::skip]
+        let Self {
+            grid, hover, active, focus, transition, anim, handlers, input, painter, letters, access, icon, z_index,
+        } = self;
         let states = hover.is_none() && active.is_none() && focus.is_none();
         let paint = transition.is_none() && anim.is_none() && painter.is_none() && letters.is_none() && icon.is_none();
-        states && paint && grid.is_none() && handlers.is_none() && input.is_none() && access.is_none()
+        states && paint && grid.is_none() && handlers.is_none() && input.is_none() && access.is_none() && *z_index == 0
     }
 }
 
@@ -1338,6 +1351,7 @@ impl Ui {
             focus,
             access,
             tab_index,
+            z_index,
             enter_from,
             animation,
             key: _,
@@ -1386,7 +1400,7 @@ impl Ui {
             _ => None,
         };
         let entering = enter.is_some();
-        let enter_moves = enter.as_deref().is_some_and(|a| !a.from.transform.is_identity());
+        let enter_moves = enter.as_deref().is_some_and(|a| !a.from.moved().is_identity());
         let layer_kind = layer_kind.or_else(|| {
             (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
         });
@@ -1407,6 +1421,7 @@ impl Ui {
             letters,
             access,
             icon,
+            z_index,
         };
         let rare = RareBox::new(rare);
         let idx = self.alloc_node(Node {
@@ -1420,6 +1435,7 @@ impl Ui {
             pressed: false,
             focusable,
             tab_index,
+            stacks: false,
             ignores_pointer,
             focused: false,
             text,
@@ -1455,6 +1471,9 @@ impl Ui {
         node.tints = node.sets_text_color();
         if entering {
             self.animating.push(idx);
+        }
+        if z_index != 0 && parent != NONE {
+            self.nodes[parent as usize].stacks = true;
         }
         self.nodes[idx as usize].children.reserve_exact(children.len());
         let child_layer = match layer_kind {
@@ -1877,7 +1896,7 @@ impl Ui {
             let shader = |p: &Paint| p.shader.as_ref().map(|f| f.shader);
             let shader_changed = shader(&paint) != shader(before);
             let bound_changed = shader_changed || paint.image.map(|f| f.id) != before.image.map(|f| f.id);
-            let transform_changed = paint.transform != before.transform;
+            let transform_changed = paint.moved() != before.moved();
             node.paint.set(paint);
             if transform_changed {
                 self.hover_stale = true;
@@ -1897,6 +1916,44 @@ impl Ui {
             self.note_text_color(n);
         }
         self.transition_to(n, from);
+    }
+
+    /// Changes how near to the eye the node is drawn among its siblings, as [`El::z_index`] sets it. It is cheap enough
+    /// for each frame of an animation: the parent is drawn again only when the index changes. Does nothing for a stale id.
+    pub fn set_z_index(&mut self, id: NodeId, index: i16) {
+        if let Some(n) = self.resolve(id) {
+            self.set_z(n, index);
+        }
+    }
+
+    /// How near to the eye the node is drawn among its siblings. None for a stale id.
+    pub fn z_index(&self, id: NodeId) -> Option<i16> {
+        self.resolve(id).map(|n| self.nodes[n as usize].rare.z_index)
+    }
+
+    pub(crate) fn set_z(&mut self, n: u32, index: i16) {
+        let node = &mut self.nodes[n as usize];
+        let (parent, layer) = (node.parent, node.layer);
+        if node.rare.z_index == index || parent == NONE {
+            return;
+        }
+        node.rare.z_index = index;
+        // Its instances are elsewhere in the layer now.
+        node.inst_epoch = 0;
+        self.nodes[parent as usize].stacks = true;
+        self.hover_stale = true;
+        self.touch(n);
+        self.mark_partial(layer);
+    }
+
+    /// The children of `n` from the lowest to the topmost, when that may be another order than that of the tree.
+    pub(crate) fn drawn_order(&self, n: u32) -> Option<Vec<u32>> {
+        let node = &self.nodes[n as usize];
+        node.stacks.then(|| {
+            let mut children = node.children.clone();
+            children.sort_by_key(|&c| self.nodes[c as usize].rare.z_index);
+            children
+        })
     }
 
     /// Gives a node that moves a layer of its own, so its children move with

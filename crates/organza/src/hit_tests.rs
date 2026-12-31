@@ -33,7 +33,7 @@ fn walk(ui: &Ui, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
     if node.own_layer != NONE && n != ui.root {
         scroll = ui.layers[node.own_layer as usize].scroll;
     }
-    for &c in node.children.iter().rev() {
+    for &c in ui.drawn_order(n).as_ref().unwrap_or(&node.children).iter().rev() {
         let loc = ui.nodes[c as usize].layout.location;
         let o = Point { x: origin.x + loc.x - scroll.x, y: origin.y + loc.y - scroll.y };
         if let Some(h) = walk(ui, c, o, child_clip, q) {

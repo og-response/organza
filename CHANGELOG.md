@@ -311,3 +311,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A family that is not installed gives the system's font on macOS, not one that the system picks for the name.
 - Shortcuts with a sign, such as Control-comma or Control-[, work on layouts that are not Latin on Windows and Linux
   too, as those with a letter or a digit do.
+- Depth: `El::pose`, `hover_pose` and `active_pose` turn a node out of the page, seen in perspective, with sharp text, smooth
+  edges and hit testing where it is drawn. `El::z_index` and `Ui::set_z_index` say which sibling is on top.
+- Seven widgets in depth: `Theme::card_ring`, `Theme::card_flow`, `Theme::card_pile`, `Theme::tilt_card`, `Theme::flip_card`,
+  `Theme::raised_button` and `Theme::loading_screen`.

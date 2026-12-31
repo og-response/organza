@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
+use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 
 use crate::test_support::*;
 use crate::{
@@ -205,6 +205,23 @@ fn dock(t: &Theme) -> El {
     t.dock(panels, layout, &DockOptions::default(), |_, _| {}).w(300.).h(200.)
 }
 
+/// Three cards with nothing on them.
+fn cards() -> [(&'static str, El); 3] {
+    WORDS.map(|word| (word, div()))
+}
+
+/// The pointer comes to a corner of the widget.
+fn point_at(ui: &mut Ui, id: NodeId) {
+    let b = ui.bounds(id).expect("laid out");
+    ui.dispatch(organza::Event::MouseMove { pos: point(b.x + 2., b.y + 2.) });
+}
+
+/// The next card, by the keyboard.
+fn key_right(ui: &mut Ui, _: NodeId) {
+    ui.focus_next();
+    ui.key(&organza::Key { name: "right".into(), ..Default::default() });
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -277,6 +294,12 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("settings page", cost_of_settings(&t)),
         ("chat", cost_of_chat(&t)),
         ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
+        ("raised button", cost(t.raised_button("One"), press_on(&[]))),
+        ("tilt card", cost(t.tilt_card(div()).size(80.), point_at)),
+        ("flip card", cost(t.flip_card(div(), div(), false, |_, _| {}).size(80.), press_on(&[]))),
+        ("card ring", cost(t.card_ring(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
+        ("card flow", cost(t.card_flow(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
+        ("card pile", cost(t.card_pile(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
         ("morph text", cost(t.morph_text("One"), |_, _| {})),
         ("lens text", cost(t.lens_text("One"), |_, _| {})),
         ("lit card", cost(t.lit_card(div().h(20.)), |_, _| {})),
@@ -356,6 +379,12 @@ fn every_widget_costs_what_the_table_says() {
         ("settings page", budget(56, 38, 40, 13, 1)),
         ("chat", budget(172, 86, 30, 5, 1)),
         ("dock", budget(23, 24, 9, 14, 1)),
+        ("raised button", budget(3, 8, 0, 8, 1)),
+        ("tilt card", budget(4, 3, 0, 109, 54)),
+        ("flip card", budget(5, 1, 5, 81, 82)),
+        ("card ring", budget(10, 5, 0, 362, 64)),
+        ("card flow", budget(10, 5, 0, 377, 64)),
+        ("card pile", budget(10, 5, 0, 375, 64)),
         ("morph text", budget(3, 3, 0, 0, 0)),
         ("lens text", budget(1, 3, 0, 0, 0)),
         ("lit card", budget(6, 2, 0, 0, 0)),
@@ -431,6 +460,12 @@ fn a_page_of_every_widget_rests() {
         .child(settings(&t, 0))
         .child(chat(&t).el().h(100.))
         .child(dock(&t))
+        .child(t.raised_button("One"))
+        .child(t.tilt_card(div()).size(80.))
+        .child(t.flip_card(div(), div(), true, |_, _| {}).size(80.))
+        .child(t.card_ring(cards(), size(80., 60.), 1, |_, _| {}))
+        .child(t.card_flow(cards(), size(80., 60.), 1, |_, _| {}))
+        .child(t.card_pile(cards(), size(80., 60.), 1, |_, _| {}))
         .child(t.morph_text("One"))
         .child(t.lens_text("One"))
         .child(t.lit_card(t.leaning(t.button("One"))))

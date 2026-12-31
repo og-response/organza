@@ -10,7 +10,7 @@ cbuffer Frame : register(b0) {
     float4 atlas;
 };
 
-// Four to a draw call, as in shader.hlsl.
+// Five to a draw call, as in shader.hlsl.
 Buffer<float4> calls : register(t0);
 
 struct Halves {
@@ -34,7 +34,7 @@ struct Halves {
 struct Pixel {
     // Where the pixel is, from the corner of the box, in its own pixels.
     float2 at : LOC0;
-    // The size of the box, its corner radius, and device pixels per pixel of the box.
+    // The size of the box, its corner radius, and device pixels per pixel of the box: 0 for a call that stands in depth.
     nointerpolation float4 box : LOC1;
     // The time, the pointer in the box, and how near that is, from 0 to 1.
     nointerpolation float4 moment : LOC2;
@@ -49,8 +49,25 @@ struct Pixel {
     float4 pos : SV_Position;
 };
 
+#ifdef TURNED
+// The next two are those of shader.hlsl.
+float distance_at(float2 world, float4 warp) {
+    float away = world.x * warp.x + world.y * warp.y + warp.z;
+    return abs(away) < 1e-5 ? 1e-5 : away;
+}
+
+float2 pixel_at(float2 world, float2 origin, float4 turn, float4 warp) {
+    float away = max(distance_at(world, warp), 1e-3);
+    float2 at = (origin + world.x * turn.xy + world.y * turn.zw) / away;
+    float2 along_x = (turn.xy - at * warp.x) / away;
+    float2 along_y = (turn.zw - at * warp.y) / away;
+    float area = max(abs(along_x.x * along_y.y - along_x.y * along_y.x), 1e-6);
+    return min(float2(length(along_y), length(along_x)) / (area * target.z), 64.0);
+}
+#endif
+
 Pixel vs_fill(Halves i) {
-    uint call = i.corner & ~3u;
+    uint call = (i.corner >> 2u) * 5u;
     float2 corner = float2(float(i.corner & 1u), float((i.corner >> 1u) & 1u));
     float4 place = calls.Load(int(call));
     float zoom = place.z;
@@ -58,13 +75,23 @@ Pixel vs_fill(Halves i) {
     float px = 1.0 / (scale * zoom);
 #ifdef TURNED
     float4 cut = calls.Load(int(call + 2u));
-    float2 turn = calls.Load(int(call + 3u)).xy;
+    float4 turn = calls.Load(int(call + 3u));
+    float4 warp = calls.Load(int(call + 4u));
+    bool deep = warp.w > 0.0;
     // The edges do not lie along the pixels, so the smoothed half of one is outside of the box.
-    float pad = all(i.rect.zw > 0.0) ? px : 0.0;
+    float2 pad = px;
+    if (deep) {
+        pad = pixel_at(i.rect.xy + corner * i.rect.zw, place.xy, turn, warp);
+    }
+    pad = all(i.rect.zw > 0.0) ? pad : 0.0;
     float2 local = corner * (i.rect.zw + 2.0 * pad) - pad;
     float2 world = i.rect.xy + local;
-    float2 placed = float2(world.x * turn.x - world.y * turn.y, world.x * turn.y + world.y * turn.x) * zoom;
+    float2 placed = (world.x * turn.xy + world.y * turn.zw) * zoom;
     float2 p = (place.xy + placed) * scale;
+    float away = deep ? distance_at(world, warp) : 1.0;
+    if (deep) {
+        p /= away;
+    }
     cut = float4(max(i.clip.xy, cut.xy), min(i.clip.zw, cut.zw));
 #else
     // The box is cut to the clips here, as in the other shader.
@@ -92,5 +119,13 @@ Pixel vs_fill(Halves i) {
     o.color3 = i.color3;
     o.cut = (cut - i.rect.xyxy) / i.scale;
     o.opacity = (i.moment.w - near_) * 2.0 * place.w;
+#ifdef TURNED
+    if (deep) {
+        // The place and the distance from the eye, so that all between the corners is seen in depth too.
+        o.pos = float4(o.pos.xy * away, 0.0, away);
+        // The scale is another one at each pixel, so the pixel shader works it out.
+        o.box.w = 0.0;
+    }
+#endif
     return o;
 }

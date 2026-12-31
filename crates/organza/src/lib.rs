@@ -102,6 +102,7 @@ pub mod order;
 mod overlay;
 mod path;
 mod picture;
+mod pose;
 mod raster;
 mod rich;
 mod root_layout;
@@ -147,6 +148,7 @@ pub use menu::{Menu, MenuItem};
 pub use notification::{Notification, NotificationId};
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
+pub use pose::{Pose, Warp};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
 pub use scene::Letter;
@@ -203,6 +205,8 @@ mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
+mod pose_tests;
+#[cfg(test)]
 mod press_tests;
 #[cfg(test)]
 mod rich_tests;
@@ -230,3 +234,5 @@ mod text_style_tests;
 mod timing_tests;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod z_index_tests;
