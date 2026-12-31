@@ -31,6 +31,8 @@ const PAGE: f32 = 36.;
 const BAR: f32 = 3.;
 /// The size of small text as a share of the text size.
 const SMALL: f32 = 0.87;
+/// How many of the files that are refused have their names in the place.
+const MOST_NAMES: usize = 3;
 
 /// What a [`Theme::file_drop`] says, and which files it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,7 +95,7 @@ struct Zone {
 }
 
 impl Zone {
-    /// Takes the files that it can, and names the others.
+    /// Takes the files that it can, and names some of the others.
     fn take(&self, ui: &mut Ui, files: Vec<PathBuf>) {
         if files.is_empty() {
             return;
@@ -101,7 +103,7 @@ impl Zone {
         let options = self.options.get();
         let (taken, refused): (Vec<_>, Vec<_>) = files.into_iter().partition(|path| options.takes(path));
         let names: Vec<_> = refused.iter().map(|path| name_of(path)).collect();
-        self.refused.replace(names.join(", "));
+        self.refused.replace(some_of(&names));
         self.show_words(ui);
         if !taken.is_empty() {
             self.on_files.call(ui, taken);
@@ -190,6 +192,13 @@ impl Lasting for Zone {
 /// The colour of the border while no files are over it.
 fn resting(theme: &Theme) -> Color {
     theme.border.lerp(theme.muted, 0.6)
+}
+
+/// The first three names, and how many more there are.
+fn some_of(names: &[String]) -> String {
+    let more = names.len().saturating_sub(MOST_NAMES);
+    let more = (more > 0).then(|| format!("+{more}"));
+    names.iter().take(MOST_NAMES).cloned().chain(more).collect::<Vec<_>>().join(", ")
 }
 
 /// The name of the file at `path`.
@@ -713,6 +722,32 @@ mod tests {
         assert_eq!(log.borrow().len(), 1, "it tells of nothing when it takes none");
         ui.files_drop(at, paths(&["c.jpg"]));
         assert_eq!(node(&ui, Role::Button).help, "PNG or JPG", "the names go with the next files");
+    }
+
+    #[test]
+    fn it_names_three_of_many_and_says_how_many_more_there_are() {
+        let mut ui = ui_with(Theme::light().file_drop(&pictures(), |_, _| {}));
+        let at = centre(&ui, widget(&ui));
+        let names: Vec<_> = (1..=40).map(|i| format!("{i}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        for (count, wanted) in [(3, "1.txt, 2.txt, 3.txt"), (40, "1.txt, 2.txt, 3.txt, +37")] {
+            ui.files_drop(at, paths(&names[..count]));
+            assert_eq!(node(&ui, Role::Button).help, format!("Not a file for this place: {wanted}"));
+        }
+    }
+
+    #[test]
+    fn it_takes_no_files_while_it_is_turned_off() {
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().file_drop(&pictures(), logging(&log)));
+        let zone = widget(&ui);
+        let at = centre(&ui, zone);
+        ui.files_over(at, &paths(&["a.png"]));
+        ui.set_disabled(zone, true);
+        ui.prepare();
+        assert!(!ui.files_drop(at, paths(&["a.png"])));
+        assert!(!ui.files_over(at, &paths(&["a.png"])) && !ui.files_drop(at, paths(&["a.png"])));
+        assert!(log.borrow().is_empty());
     }
 
     #[test]

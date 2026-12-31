@@ -2186,7 +2186,7 @@ fn plan(theme: &Theme, layout: &Value<Vec<Vec<usize>>>) -> El {
 to card, Space lifts one, the arrow keys move it then, Space puts it down and Escape puts it back. A list is moved in the same way,
 and by the dots at the left of a row. A screen reader says how, in the words of `BoardOptions`, which the app gives in the language of its user.
 
-**Files.** `FileDropOptions::extensions` says which files are taken; others are named in the place as refused. The app sends them
+**Files.** `FileDropOptions::extensions` says which files are taken; the first three others are named in the place as refused. The app sends them
 from another thread and sets the state of each row: `Waiting`, `Sending` with how much of it is there, `Done` or `Failed` with why.
 In a browser no files come.
 

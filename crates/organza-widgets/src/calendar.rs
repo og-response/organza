@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use organza::{
     Canvas, Color, Corners, Cursor, DragEvent, DragPhase, El, Key, Lasting, Local, NodeId, Point, Role, Slot, Ui,
@@ -175,6 +176,8 @@ struct Month<P> {
     chosen: Value<Option<P>>,
     /// The day that Tab stops at. Its month is the one that shows.
     at: Cell<Date>,
+    /// A day of the month that shows instead for as long as the pointer holds a day, so that the days stay under it.
+    held_page: Cell<Option<Date>>,
     /// The first day that was taken of two, and the one that the pointer or the focus is on since then.
     begun: Cell<Option<Date>>,
     over: Cell<Date>,
@@ -190,27 +193,33 @@ struct Month<P> {
 }
 
 impl<P: Pick> Month<P> {
+    /// A day of the month that shows.
+    fn page(&self) -> Date {
+        self.held_page.get().unwrap_or(self.at.get())
+    }
+
     /// The day in the first place.
     fn start(&self) -> Date {
-        self.options.get().week_start(self.at.get().first_of_month())
+        self.options.get().week_start(self.page().first_of_month())
     }
 
     /// Shows the month of the day that Tab stops at.
     fn draw(&self, ui: &mut Ui) {
         let (at, start, theme, options) = (self.at.get(), self.start(), self.theme.get(), self.options.get());
+        let page = self.page();
         if let Some(title) = self.title.get() {
-            ui.set_text(title, &options.month(at));
+            ui.set_text(title, &options.month(page));
         }
         for (turn, by) in self.turns.iter().zip([-1, 1]) {
             if let Some(turn) = turn.get() {
-                ui.set_access(turn, |a| a.label = Some(options.month(at.plus_months(by))));
+                ui.set_access(turn, |a| a.label = Some(options.month(page.plus_months(by))));
             }
         }
         let span = self.span();
         for (place, slot) in self.days.iter().enumerate() {
             let Some(node) = slot.get() else { continue };
             let date = start.plus_days(place as i64);
-            let look = look(&theme, &options, span, at, place, date);
+            let look = look(&theme, &options, span, page, place, date);
             ui.set_text(node, &date.day().to_string());
             ui.set_text_color(node, look.ink);
             ui.set_hover(node, |r| r.bg = Some(look.hover));
@@ -280,22 +289,25 @@ impl<P: Pick> Month<P> {
         }
     }
 
-    /// The day under the point `p` of the days, or the one nearest to it.
-    fn under(&self, p: Point) -> Date {
+    /// The day under the point `p` of the days, which are the node `days`, or the one nearest to it.
+    fn under(&self, ui: &Ui, days: NodeId, p: Point) -> Date {
+        // The app may have made the calendar wider.
+        let wide = ui.layout_size(days).map_or(DAY, |size| size.w / 7.).max(1.);
         let place = |v: f32, day: f32, count: usize| ((v / day).max(0.) as usize).min(count - 1);
-        self.start().plus_days((place(p.y, DAY + APART, DAYS / 7) * 7 + place(p.x, DAY, 7)) as i64)
+        self.start().plus_days((place(p.y, DAY + APART, DAYS / 7) * 7 + place(p.x, wide, 7)) as i64)
     }
 
     /// The pointer goes from the first day to the last one, or presses the one and then the other.
-    fn drag(&self, ui: &mut Ui, event: DragEvent) {
-        let date = self.under(event.local);
+    fn drag(self: &Rc<Self>, ui: &mut Ui, days: NodeId, event: DragEvent) {
+        let date = self.under(ui, days, event.local);
         match event.phase {
             DragPhase::Start => {
+                ui.stop_timer(days);
                 self.used.set(true);
                 if !self.options.get().free(date) {
                     return;
                 }
-                self.at.set(date);
+                self.held_page.set(Some(self.at.replace(date)));
                 self.held.set(Some(self.begun.get().is_none()));
                 if self.begun.get().is_none() { self.begin(ui, date) } else { self.reach(ui, date) }
             }
@@ -305,6 +317,12 @@ impl<P: Pick> Month<P> {
                 let over = self.over.get();
                 // No click comes when the pointer is let go over another day.
                 self.used.set(self.used.get() && date == self.at.get());
+                // One that comes does so at once.
+                let month = self.clone();
+                ui.after(days, Duration::ZERO, move |_, _| month.used.set(false));
+                if self.held_page.take().is_some() {
+                    self.draw(ui);
+                }
                 if self.held.take().is_some_and(|begins| !begins || Some(over) != self.begun.get()) {
                     self.take(ui, over);
                 }
@@ -371,19 +389,19 @@ fn is_in(span: Option<(Date, Date)>, date: Date) -> bool {
     span.is_some_and(|(first, last)| (first..=last).contains(&date))
 }
 
-/// The look of `date` in the place `place` of the month of `at`, with the days of `span` marked: the ends of it in the
+/// The look of `date` in the place `place` of the month of `page`, with the days of `span` marked: the ends of it in the
 /// accent colour, and what is between them as a band.
 fn look(
     theme: &Theme,
     options: &CalendarOptions,
     span: Option<(Date, Date)>,
-    at: Date,
+    page: Date,
     place: usize,
     date: Date,
 ) -> Look {
     let (within, free) = (is_in(span, date), options.free(date));
     let ends = span.is_some_and(|(first, last)| date == first || date == last);
-    let ink = match (ends, free, date.month() == at.month()) {
+    let ink = match (ends, free, date.month() == page.month()) {
         (true, ..) => theme.on_accent,
         (_, false, _) => theme.muted.opacity(0.4),
         (_, _, false) => theme.muted,
@@ -610,6 +628,7 @@ impl Theme {
             options: Given::new(options.clone()),
             chosen,
             at: Cell::new(at),
+            held_page: Cell::new(None),
             begun: Cell::new(None),
             over: Cell::new(at),
             held: Cell::new(None),
@@ -704,10 +723,12 @@ impl Theme {
         });
         let (drag, point_at) = (shared.clone(), shared.clone());
         let days = div().grid_cols(7).children(days).when(P::SPAN, |days| {
-            days.gap_y(APART).on_drag(move |ui, _, event| drag.get().drag(ui, event)).on_move(move |ui, _, p| {
-                let month = point_at.get();
-                month.reach(ui, month.under(p));
-            })
+            days.gap_y(APART).on_drag(move |ui, days, event| drag.get().drag(ui, days, event)).on_move(
+                move |ui, days, p| {
+                    let month = point_at.get();
+                    month.reach(ui, month.under(ui, days, p));
+                },
+            )
         });
         let keys = shared.clone();
         let el = div()
@@ -950,6 +971,57 @@ mod tests {
         assert_eq!(marked(&ui).len(), 16);
         key(&mut ui, "home");
         assert_eq!(marked(&ui), ["4 January 2027", "5 January 2027"], "also when the day of the keys stays");
+    }
+
+    #[test]
+    fn a_grey_day_is_taken_once_and_turns_the_page_when_it_is_let_go() {
+        let log = Log::default();
+        let mut ui = january(&log);
+        let at = middle(&ui, "3 February 2027");
+        press(&mut ui, at);
+        assert_eq!(month(&ui), "January 2027", "the days stay under the pointer");
+        release(&mut ui, at);
+        assert_eq!((month(&ui).as_str(), marked(&ui)), ("February 2027", vec!["3 February 2027".to_string()]));
+        let at = middle(&ui, "2 March 2027");
+        click(&mut ui, at);
+        assert_eq!(log.borrow().as_slice(), [(date(2027, 2, 3), date(2027, 3, 2))]);
+        assert_eq!(month(&ui), "March 2027");
+        move_to(&mut ui, point(395., 295.));
+        assert_eq!(marked(&ui), ["1 March 2027", "2 March 2027"], "no new range has begun");
+        // From a grey day on with the pointer held.
+        let [from, to] = ["3 April 2027", "30 March 2027"].map(|label| middle(&ui, label));
+        press(&mut ui, from);
+        move_to(&mut ui, to);
+        release(&mut ui, to);
+        assert_eq!(log.borrow()[1..], [(date(2027, 3, 30), date(2027, 4, 3))]);
+    }
+
+    #[test]
+    fn a_wider_calendar_takes_the_days_under_the_pointer() {
+        let log = Log::default();
+        let options = CalendarOptions { today: Some(date(2027, 1, 5)), ..Default::default() };
+        let calendar = Theme::light().range_calendar(None, &options, logging(&log)).w(392.);
+        let mut ui = ui_with(div().flex().items_start().child(calendar));
+        let [from, to] = ["12 January 2027", "14 January 2027"].map(|label| middle(&ui, label));
+        press(&mut ui, from);
+        move_to(&mut ui, to);
+        release(&mut ui, to);
+        assert_eq!(log.borrow().as_slice(), [(date(2027, 1, 12), date(2027, 1, 14))]);
+    }
+
+    #[test]
+    fn a_press_that_is_let_go_beside_the_days_takes_no_click_away() {
+        let log = Log::default();
+        let options = CalendarOptions { today: Some(date(2027, 1, 5)), ..Default::default() };
+        let calendar = Theme::light().range_calendar(None, &options, logging(&log));
+        let mut ui = ui_with(div().flex().items_start().pl(60.).child(calendar));
+        let from = middle(&ui, "11 January 2027");
+        press(&mut ui, from);
+        release(&mut ui, point(5., from.y));
+        assert_eq!(marked(&ui), ["11 January 2027"]);
+        key(&mut ui, "right");
+        key(&mut ui, "enter");
+        assert_eq!(log.borrow().as_slice(), [(date(2027, 1, 11), date(2027, 1, 12))]);
     }
 
     #[test]

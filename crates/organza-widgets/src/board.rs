@@ -2,11 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{
-    AccessValue, Canvas, Color, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, Key, Lasting, Local, Point, Role,
-    Shadow, Size, Slot, Timing, Transform, Ui, canvas, div, point, text,
+    AccessValue, Canvas, Color, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, Key, Lasting, Local, NodeId, Point,
+    Role, Shadow, Size, Slot, Timing, Transform, Ui, canvas, div, point, text,
 };
 
 use crate::callback::Callback;
@@ -408,6 +409,15 @@ impl<O: Order> Board<O> {
         }
     }
 
+    /// Forgets which card is lifted. It sinks where it is.
+    fn forget_lift(&self) {
+        if let Some(lift) = self.lift.take()
+            && let Some((_, card)) = self.card(&lift.key)
+        {
+            self.change(&card, |look| (look.lift.aim, look.lean.aim) = (0., 0.));
+        }
+    }
+
     fn lift(&self, ui: &mut Ui, key: &str, hand: Option<(Point, Point)>) {
         let Some((_, card)) = self.card(key).filter(|_| self.lift.borrow().is_none()) else { return };
         let from = self.now.borrow().clone();
@@ -463,9 +473,10 @@ impl<O: Order> Board<O> {
         }
     }
 
-    fn drag(&self, ui: &mut Ui, key: &str, event: DragEvent) {
+    fn drag(&self, ui: &mut Ui, node: NodeId, key: &str, event: DragEvent) {
         match event.phase {
             DragPhase::Start => {
+                ui.stop_timer(node);
                 self.has_moved.set(false);
                 self.make_current(ui, key);
                 // A card that the keyboard has lifted is put down by a press.
@@ -488,6 +499,11 @@ impl<O: Order> Board<O> {
             }
             DragPhase::End => {
                 self.pressed.take();
+                // The click that may follow comes at once.
+                let me = self.me.clone();
+                ui.after(node, Duration::ZERO, move |_, _| {
+                    me.upgrade().into_iter().for_each(|me| me.has_moved.set(false));
+                });
                 if self.is_in_hand(key) {
                     self.follow(ui, Some(event.pos));
                     self.put_down(ui, true);
@@ -637,7 +653,7 @@ impl<O: Order> Lasting for Board<O> {
         self.value.go_on(ui, self, &next.value, false);
         if has_others {
             // What is lifted is one of the cards that were.
-            self.lift.take();
+            self.forget_lift();
             self.now.replace(tidy(self.value.get().columns(), self.count(), self.cards.borrow().len()));
             old.iter().filter(|was| self.card(&was.key).is_some()).for_each(|was| was.home.set(None));
         }
@@ -655,11 +671,7 @@ impl<O: Order> Lasting for Board<O> {
 
 impl<O: Order> Show<O> for Board<O> {
     fn show(&self, ui: &mut Ui, order: O) {
-        if let Some(lift) = self.lift.take()
-            && let Some((_, card)) = self.card(&lift.key)
-        {
-            self.change(&card, |look| (look.lift.aim, look.lean.aim) = (0., 0.));
-        }
+        self.forget_lift();
         self.now.replace(tidy(order.columns(), self.count(), self.cards.borrow().len()));
         self.arrange(ui, false);
         self.say(ui);
@@ -882,13 +894,13 @@ impl Theme {
             .min_w(width)
             .rounded(self.radius + INSET)
             .bg(panel_color(self, false))
-            .transition(Timing::ease(std::time::Duration::from_millis(160), organza::Curve::Out))
+            .transition(Timing::ease(Duration::from_millis(160), organza::Curve::Out))
             .child(head)
     }
 
     fn board_card<O: Order>(&self, shared: &Local<Rc<Board<O>>>, card: &Card, child: El) -> El {
         let [dragged, opened, sized, left] = [(); 4].map(|()| (shared.clone(), card.key.clone()));
-        let drag = move |ui: &mut Ui, _, event| dragged.0.get().drag(ui, &dragged.1, event);
+        let drag = move |ui: &mut Ui, node, event| dragged.0.get().drag(ui, node, &dragged.1, event);
         let row = div()
             .key(&*card.key)
             .slot(&card.node)
@@ -931,7 +943,7 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use organza::{NodeId, Rect};
+    use organza::{Rect, View};
 
     use super::*;
     use crate::test_support::*;
@@ -1100,6 +1112,49 @@ mod tests {
         tab(&mut film.ui);
         key(&mut film.ui, "enter");
         assert_eq!(log.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_held_card_sinks_when_the_app_gives_other_cards() {
+        let view = View::new(false, |&more: &bool, _: &View<bool>| {
+            let cards = cards().into_iter().chain(more.then(|| BoardCard::new("card 5", div().h(20.))));
+            Theme::light().board(["To do", "Doing", "Done"], cards, layout(), &BoardOptions::default(), |_, _| {})
+        });
+        let mut film = Film::of(view.el());
+        film.rest();
+        let from = drag_from(&mut film, 0);
+        move_to(&mut film.ui, point(from.x, from.y + 20.));
+        film.go(0.5);
+        let shade = |film: &Film| film.ui.paint(card(&film.ui, "card 0")).unwrap().shadows.clone();
+        assert_ne!(shade(&film), shadow(0.).into(), "it is lifted");
+        view.update(&mut film.ui, |more| *more = true);
+        film.go(0.1);
+        release(&mut film.ui, point(from.x, from.y + 20.));
+        film.rest();
+        assert_eq!(shade(&film), shadow(0.).into());
+        assert_eq!(said(&film, 0), "To do, 1 of 5");
+    }
+
+    #[test]
+    fn a_row_that_is_let_go_beside_the_list_takes_no_press_away() {
+        let log = Log::default();
+        let cards = cards().into_iter().map(|card| {
+            let mut opened = logging(&log);
+            card.on_open(move |ui| opened(ui, "open"))
+        });
+        let list = Theme::light().sortable(cards, vec![0, 1, 2, 3, 4], &BoardOptions::default(), |_, _| {});
+        let mut film = Film::of(div().w_full().child(div().w(200.).child(list)));
+        film.rest();
+        let row = card(&film.ui, "card 1");
+        let from = point(20., centre(&film.ui, card(&film.ui, "card 0")).y);
+        press(&mut film.ui, from);
+        move_to(&mut film.ui, point(300., from.y + 5.));
+        release(&mut film.ui, point(300., from.y + 5.));
+        film.rest();
+        film.go(0.);
+        assert_eq!(film.ui.next_wake(), None);
+        click_on(&mut film.ui, row);
+        assert_eq!(log.borrow().len(), 1);
     }
 
     #[test]

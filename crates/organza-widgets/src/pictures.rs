@@ -204,7 +204,7 @@ enum Way {
 #[derive(Clone, Copy)]
 struct Drag {
     from: Point,
-    /// Where the picture and the row of pictures were.
+    /// Where the picture and the row of pictures were when its way was found.
     was: (f32, f32, f32),
     way: Option<Way>,
 }
@@ -217,6 +217,8 @@ struct Viewer {
     held: Cell<usize>,
     look: Cell<Look>,
     drag: Cell<Option<Drag>>,
+    /// Whether the last press became a drag.
+    was_pulled: Cell<bool>,
     root: Slot,
     night: Slot,
     /// Two nodes are enough: of two pictures that are seen at once, one has an even place and the other an odd one.
@@ -508,8 +510,7 @@ impl Viewer {
         let look = self.look.get();
         match e.phase {
             DragPhase::Start => {
-                let was = (look.x.now, look.y.now, look.at.now);
-                self.drag.set(Some(Drag { from: e.pos, was, way: None }));
+                self.drag.set(Some(Drag { from: e.pos, was: (0., 0., 0.), way: None }));
             }
             DragPhase::Move => {
                 let Some(mut drag) = self.drag.get().filter(|_| !self.is_over.get()) else { return };
@@ -518,12 +519,15 @@ impl Viewer {
                     if x.hypot(y) < SLOP {
                         return;
                     }
+                    // It may have glided on since the press.
+                    drag.was = (look.x.now, look.y.now, look.at.now);
                     let along = x.abs() > y.abs() && self.pictures.len() > 1;
                     drag.way = Some(match along {
                         _ if self.zoom() > 1.001 => Way::Over,
                         true => Way::Along,
                         false => Way::Out,
                     });
+                    self.was_pulled.set(true);
                     if drag.way != Some(Way::Along) {
                         self.held.set(self.index.get());
                     }
@@ -701,6 +705,7 @@ impl Theme {
             held: Cell::new(at),
             look: Cell::new(look),
             drag: Cell::new(None),
+            was_pulled: Cell::new(false),
             root: Slot::default(),
             night: Slot::default(),
             shown: Default::default(),
@@ -840,7 +845,9 @@ fn viewer_stage(viewer: &Rc<Viewer>) -> El {
         .child(picture(1))
         .on_drag(move |ui, _, e| dragged.dragged(ui, e))
         .on_press(move |ui, _, e| {
-            if e.count == 2 && !pressed.is_over.get() {
+            // Two quick drags are no double press.
+            let was_pulled = pressed.was_pulled.take();
+            if e.count == 2 && !was_pulled && !pressed.is_over.get() {
                 pressed.zoom_or_not(ui, e.pos);
             }
             false
@@ -1102,6 +1109,41 @@ mod tests {
         assert_eq!(film.ui.overlays().len(), 1);
         drag(&mut film, middle, point(middle.x, middle.y + 140.));
         assert!(film.ui.overlays().is_empty(), "pulled out of the viewer");
+    }
+
+    #[test]
+    fn a_second_drag_goes_on_from_where_the_pictures_are() {
+        let (mut film, pictures) = page(false);
+        click_named(&mut film, "Harbour");
+        film.rest();
+        let middle = only(&film.ui).1.center();
+        let place = |film: &Film| large(&film.ui).iter().find(|(id, _)| *id == pictures[1].image).unwrap().1.center().x;
+        press(&mut film.ui, middle);
+        move_to(&mut film.ui, point(middle.x - 150., middle.y));
+        release(&mut film.ui, point(middle.x - 150., middle.y));
+        film.go(0.);
+        // Elsewhere, or it would be a double press.
+        press(&mut film.ui, point(middle.x, middle.y + 40.));
+        film.go(0.1);
+        let before = place(&film);
+        move_to(&mut film.ui, point(middle.x - 6., middle.y + 40.));
+        let after = place(&film);
+        assert!((after - before).abs() < 8., "from {before} to {after}");
+    }
+
+    #[test]
+    fn two_quick_drags_turn_twice_and_do_not_zoom() {
+        let (mut film, pictures) = page(true);
+        click_named(&mut film, "Harbour");
+        let middle = only(&film.ui).1.center();
+        for next in [1, 2] {
+            press(&mut film.ui, middle);
+            move_to(&mut film.ui, point(middle.x - 150., middle.y));
+            release(&mut film.ui, point(middle.x - 150., middle.y));
+            film.go(0.);
+            assert_eq!(only(&film.ui).0, pictures[next].image);
+        }
+        assert_eq!(only(&film.ui).1.w, 50., "as large as it is");
     }
 
     #[test]

@@ -130,6 +130,8 @@ struct State {
     words: Given<Words>,
     /// The day whose words show.
     at: Cell<Option<usize>>,
+    /// Whether it has not been laid out yet. Then it shows the last weeks.
+    is_new: Cell<bool>,
     root: Slot,
     view: Slot,
     grid: Slot,
@@ -286,6 +288,7 @@ impl Theme {
             days: Given::new(days),
             words: Given::new(Box::new(words)),
             at: Cell::new(None),
+            is_new: Cell::new(true),
             root: Slot::default(),
             view: Slot::default(),
             grid: Slot::default(),
@@ -294,7 +297,7 @@ impl Theme {
         });
         let shared = Local::of(&state);
         let (drawn, moved, left, pressed) = (shared.clone(), shared.clone(), shared.clone(), shared.clone());
-        let (scrolled, keys, focused) = (shared.clone(), shared.clone(), shared.clone());
+        let (scrolled, keys, focused, sized) = (shared.clone(), shared.clone(), shared.clone(), shared.clone());
         let grid = canvas(move |c: &mut Canvas| drawn.get().paint(c))
             .slot(&state.grid)
             .w(width)
@@ -318,7 +321,6 @@ impl Theme {
                     state.mark(ui, day.filter(|_| day != state.at.get()));
                 }
             });
-        let is_new = Cell::new(true);
         let view = div()
             .slot(&state.view)
             .flex_1()
@@ -326,7 +328,7 @@ impl Theme {
             .overflow_x_scroll()
             .on_scroll(move |ui, _| scrolled.get().show(ui))
             .on_scroll_metrics(move |ui, view, _| {
-                if is_new.replace(false) {
+                if sized.get().is_new.replace(false) {
                     ui.scroll_to_x(view, f32::MAX);
                 }
             })
@@ -394,7 +396,7 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use organza::{AccessValue, El, Ui, point};
+    use organza::{AccessValue, El, Ui, View, point, size};
 
     use super::{ActivityOptions, Days, EDGE, MONTHS, NAMES, PITCH};
     use crate::test_support::*;
@@ -495,6 +497,20 @@ mod tests {
         let tip = child(&ui, child(&ui, child(&ui, widget(&ui), 2), 0), 0);
         let (b, day) = (ui.bounds(tip).unwrap(), place(0, 3));
         assert!((b.x + b.w / 2. - day.x).abs() < 0.6 && b.y + b.h < day.y, "{b:?} over {day:?}");
+    }
+
+    #[test]
+    fn it_stays_where_the_user_has_scrolled_it_when_the_page_is_drawn_again() {
+        let page = View::new(0, |_: &i32, _: &View<i32>| grid(365));
+        let mut ui = ui_with(page.el());
+        settle(&mut ui);
+        let view = child(&ui, child(&ui, widget(&ui), 0), 1);
+        ui.scroll_to_x(view, 50.);
+        settle(&mut ui);
+        page.update(&mut ui, |count| *count += 1);
+        ui.set_viewport(size(380., 300.), 1.);
+        settle(&mut ui);
+        assert_eq!(ui.scroll_x(view), Some(50.));
     }
 
     #[test]

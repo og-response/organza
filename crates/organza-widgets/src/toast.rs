@@ -349,6 +349,7 @@ impl Pile {
             DragPhase::Start => {
                 from.set(event.pos.x);
                 message.is_pulled.set(false);
+                message.content.get().into_iter().for_each(|id| ui.stop_timer(id));
             }
             DragPhase::Move => {
                 message.is_pulled.set(message.is_pulled.get() || x.abs() > 4.);
@@ -360,6 +361,12 @@ impl Pile {
             }
             DragPhase::End if x > PULLED => self.dismiss(ui, message),
             DragPhase::End => {
+                // The click that may follow comes at once. The timer of the frame is the time that it stays.
+                let pulled = message.clone();
+                message.content.get().into_iter().for_each(|id| {
+                    let pulled = pulled.clone();
+                    ui.after(id, Duration::ZERO, move |_, _| pulled.is_pulled.set(false));
+                });
                 message.change(|place| place.x.aim = 0.);
                 self.arrange(ui);
             }
@@ -573,8 +580,8 @@ impl ToastTask {
     pub fn end(&self, ui: &mut Ui, toast: Toast) {
         let Some((pile, message)) = self.at.borrow_mut().take() else { return };
         message.is_task.set(false);
-        if message.frame.get().is_none_or(|id| !ui.is_live(id)) {
-            // Its overlay was closed from outside.
+        if message.goes.get() || message.frame.get().is_none_or(|id| !ui.is_live(id)) {
+            // The user has pulled it away, or its overlay was closed from outside.
             return self.toasts.add(ui, toast);
         }
         self.toasts.fill(ui, &pile, &message, toast);
@@ -805,6 +812,43 @@ mod tests {
             let later = now + Duration::from_secs(1);
             run_until(&mut ui, &mut now, later);
         }
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_task_that_ends_while_its_message_is_pulled_away_shows_its_end() {
+        let (mut ui, toasts, start) = started();
+        let mut now = start;
+        let task = toasts.task(&mut ui, "Sending");
+        run_until(&mut ui, &mut now, start + Duration::from_secs(1));
+        let at = centre(&ui, ui.children(ui.overlays()[0])[0]);
+        press(&mut ui, at);
+        move_to(&mut ui, point(at.x + PULLED + 10., at.y));
+        release(&mut ui, point(at.x + PULLED + 10., at.y));
+        let soon = now + Duration::from_millis(50);
+        run_until(&mut ui, &mut now, soon);
+        task.end(&mut ui, Toast::new("Sent").stays());
+        let later = now + Duration::from_secs(1);
+        run_until(&mut ui, &mut now, later);
+        assert_eq!(messages(&ui), ["Sent"]);
+    }
+
+    #[test]
+    fn a_short_pull_that_ends_beside_the_message_leaves_enter_as_it_was() {
+        let (mut ui, toasts, start) = started();
+        let mut now = start;
+        toasts.add(&mut ui, Toast::new("No room").stays());
+        run_until(&mut ui, &mut now, start + Duration::from_secs(1));
+        let at = centre(&ui, ui.children(ui.overlays()[0])[0]);
+        press(&mut ui, at);
+        move_to(&mut ui, point(at.x + PULLED / 2., 5.));
+        release(&mut ui, point(at.x + PULLED / 2., 5.));
+        let later = now + Duration::from_secs(1);
+        run_until(&mut ui, &mut now, later);
+        assert_eq!((messages(&ui).len(), ui.next_wake()), (1, None));
+        key(&mut ui, "enter");
+        let later = now + Duration::from_secs(1);
+        run_until(&mut ui, &mut now, later);
         assert!(ui.overlays().is_empty());
     }
 
