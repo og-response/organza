@@ -10,6 +10,7 @@ mod drawn;
 mod services;
 
 use super::*;
+use crate::messages::WM_TITLE_MENU;
 use crate::testing::{
     Place, in_own_program, on_hidden_desktop, on_the_users_desktop, passes_in_own_program, plain_window,
 };
@@ -682,7 +683,10 @@ fn the_pointer_leaves_the_page() {
 fn send_of_frame(stage: &Stage, message: u32, place: (f32, f32)) -> isize {
     let mut at = point_in(stage.at(place));
     ClientToScreen(stage.handle(), &mut at);
-    stage.send(message, usize::from(HTMAXBUTTON), argument_of(at))
+    let answer = stage.send(message, usize::from(HTMAXBUTTON), argument_of(at));
+    // As in `move_to`, the real pointer is not there.
+    PeekMessageW(&mut MSG::default(), stage.handle(), WM_NCMOUSELEAVE, WM_NCMOUSELEAVE, PM_REMOVE);
+    answer
 }
 
 #[test]
@@ -886,18 +890,23 @@ fn opens_a_menu(stage: &Stage, ask: impl FnOnce()) -> bool {
     seen.get()
 }
 
+/// Whether a press of the secondary button there asks the system for the menu of the window. On a
+/// hidden desktop it does not open for this, so the live case `chrome` looks at the menu itself.
+fn asks_for_the_menu(stage: &Stage, place: (f32, f32)) -> bool {
+    stage.move_to(place, 0);
+    stage.send(WM_RBUTTONDOWN, 0, stage.at(place));
+    while matches!(stage.window().step(), Rest::Not) {}
+    PeekMessageW(&mut MSG::default(), stage.handle(), WM_TITLE_MENU, WM_TITLE_MENU, PM_REMOVE) != 0
+}
+
 #[test]
 fn the_menu_of_the_window_opens_by_its_keys_and_by_a_press_on_the_bar() {
     on_hidden_desktop(|| {
         for decorations in [true, false] {
             let stage = Stage::new(WindowOptions { activate: true, decorations, ..options() });
             assert!(opens_a_menu(&stage, || stage.press_as(WM_SYSKEYDOWN, VK_SPACE, 0x39, &[VK_MENU])));
-            let press = |place| {
-                stage.move_to(place, 0);
-                stage.send(WM_RBUTTONDOWN, 0, stage.at(place));
-            };
-            assert_eq!(opens_a_menu(&stage, || press(BAR)), !decorations);
-            assert!(!opens_a_menu(&stage, || press(INPUT)));
+            assert_eq!(asks_for_the_menu(&stage, BAR), !decorations);
+            assert!(!asks_for_the_menu(&stage, INPUT));
         }
     });
 }
