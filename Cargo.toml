@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/organza", "crates/organza-desktop", "crates/organza-files", "crates/organza-linux", "crates/organza-macos", "crates/organza-markdown", "crates/organza-reload", "crates/organza-shaders", "crates/organza-shell", "crates/organza-terminal", "crates/organza-web", "crates/organza-widgets", "crates/organza-windows", "apps/organza-perf", "bench/bamboo"]
+members = ["crates/organza", "crates/organza-desktop", "crates/organza-devtools", "crates/organza-files", "crates/organza-linux", "crates/organza-macos", "crates/organza-markdown", "crates/organza-reload", "crates/organza-shaders", "crates/organza-shell", "crates/organza-terminal", "crates/organza-web", "crates/organza-widgets", "crates/organza-windows", "apps/organza-perf", "bench/bamboo"]
 
 [workspace.package]
 edition = "2024"

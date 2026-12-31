@@ -65,6 +65,10 @@ impl Canvas for Watched {
         Ok(taken)
     }
 
+    fn capture(&mut self, ui: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
+        self.renderer.capture(ui, width, height)
+    }
+
     fn trim(&mut self, how: Trim) {
         self.log.borrow_mut().trims.push(how);
         self.renderer.trim(how);
