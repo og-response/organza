@@ -606,6 +606,11 @@ subclass! {
         program::ask_to_quit();
     }
 
+    /// The close button and Close in the menu ask first.
+    override "windowShouldClose:" fn window_should_close(&self, _window: &NSWindow) -> bool {
+        self.may_close()
+    }
+
     override "windowWillClose:" fn window_will_close(&self, _notification: &NSNotification) {
         self.run_closing();
         self.state().gone.set(true);
@@ -948,6 +953,16 @@ impl OrganzaView {
         }
     }
 
+    /// Asks the app whether the window may close. One whose page is in use has no say.
+    pub(crate) fn may_close(&self) -> bool {
+        if !self.is_open() {
+            return true;
+        }
+        let mut may = true;
+        self.settled(self.update(|st| may = st.app.may_close(&mut st.ui)));
+        may
+    }
+
     /// Runs `App::closing` once. Later calls to [`crate::on_main`] are dropped. The
     /// flag is set only when `closing` ran, so a call skipped because the
     /// state was borrowed can still run.
@@ -1044,7 +1059,8 @@ impl OrganzaView {
                     window.toggle_full_screen(None);
                 }
                 WindowCommand::ToggleMaximize => window.zoom(None),
-                WindowCommand::Close => window.close(),
+                WindowCommand::Close if self.may_close() => window.close(),
+                WindowCommand::Close => {}
                 WindowCommand::ToFront => crate::mac::to_front(&window),
                 WindowCommand::Move => {
                     // The system keeps the release of the button for itself.
@@ -1623,6 +1639,24 @@ mod tests {
         assert!(!view.perform_key_equivalent(&other));
         view.key_down(&other);
         assert_eq!(*asked.borrow(), ["w", "m", "t"], "each key once");
+    }
+
+    #[test]
+    fn an_app_may_keep_its_window_open_until_it_was_told_that_it_closes() {
+        struct Unsaved(Rc<Cell<bool>>);
+        impl App for Unsaved {
+            fn may_close(&mut self, _ui: &mut Ui) -> bool {
+                !self.0.get()
+            }
+        }
+        let unsaved = Rc::new(Cell::new(true));
+        let view = view_with(page(), Box::new(Unsaved(unsaved.clone())));
+        assert!(!view.may_close());
+        unsaved.set(false);
+        assert!(view.may_close());
+        unsaved.set(true);
+        view.run_closing();
+        assert!(view.may_close());
     }
 
     /// The messages that the input system sends while a user types, with no window.

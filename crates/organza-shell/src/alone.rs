@@ -14,7 +14,7 @@ impl Shell {
         for job in queue::take(window) {
             self.run_job(job);
         }
-        if self.take_commands().contains(&WindowCommand::Close) {
+        if self.take_commands().contains(&WindowCommand::Close) && self.may_close() {
             self.close();
             queue::close(window);
         }

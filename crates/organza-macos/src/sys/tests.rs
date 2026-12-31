@@ -29,7 +29,7 @@ use super::{MainThreadMarker, Retained, Sel, Weak, autoreleasepool, messages, se
 use crate::ios;
 use crate::line_text;
 #[cfg(target_os = "macos")]
-use crate::{access_element, menu, notifications, view};
+use crate::{access_element, menu, notifications, program, view};
 
 /// `struct objc_method`, which only the runtime looks into.
 #[repr(C)]
@@ -205,6 +205,7 @@ fn define_classes() {
     view::OrganzaView::class();
     access_element::OrganzaAccessElement::class();
     notifications::OrganzaNotices::class();
+    program::OrganzaProgram::class();
 }
 
 #[test]
@@ -218,6 +219,7 @@ fn every_message_has_the_types_that_the_system_has_for_it() {
         access_element::ELEMENT_SENT,
         super::user_notifications::USER_NOTIFICATIONS,
         notifications::NOTICES_SENT,
+        program::PROGRAM_SENT,
     ];
     #[cfg(target_os = "ios")]
     let own = [super::uikit::UIKIT, ios::OWN, ios::access::ELEMENT_SENT];
@@ -287,6 +289,7 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
         "CAMetalDisplayLinkDelegate",
     ];
     check_methods::<view::OrganzaView>(view::VIEW_METHODS, &protocols);
+    check_methods::<program::OrganzaProgram>(program::PROGRAM_METHODS, &["NSApplicationDelegate"]);
     check_methods::<access_element::OrganzaAccessElement>(access_element::ELEMENT_METHODS, &[]);
     check_methods::<line_text::OrganzaLineText>(line_text::LINE_TEXT_METHODS, &[]);
     define_classes();
