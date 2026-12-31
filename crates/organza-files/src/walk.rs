@@ -15,8 +15,8 @@ use crate::system;
 
 /// The largest file that a lane takes. A larger one is copied by the walk itself, which says how far it is.
 const SMALL: u64 = 1 << 20;
-/// The most files that wait for a lane. The walk goes no further ahead than that.
-const AHEAD: usize = 1024;
+/// The most files that wait for a lane, and the most folders that wait for theirs. The walk goes no further ahead than that.
+pub(crate) const AHEAD: usize = 1024;
 
 /// A copy that runs.
 pub(crate) struct Job<'a> {
@@ -99,7 +99,13 @@ impl Walk<'_> {
             }
             // Last, since what is put into a folder changes its time, and it may be one that takes nothing in.
             match self.lanes {
-                Some(_) => self.folders.push(file),
+                Some(_) => {
+                    self.folders.push(file);
+                    // So a tree of any size takes no more memory than so many folders.
+                    if self.folders.len() == AHEAD {
+                        self.finish()?;
+                    }
+                }
                 None => keep_facts(&file)?,
             }
         } else if facts.is_symlink() {
@@ -129,9 +135,10 @@ impl Walk<'_> {
         if self.job.goes_on(0) { Ok(()) } else { Err(ErrorKind::Interrupted.into()) }
     }
 
+    /// Waits for the lanes, and gives the folders that are whole by then their facts.
     fn finish(&mut self) -> io::Result<()> {
         self.hear(0)?;
-        self.folders.iter().try_for_each(keep_facts)
+        self.folders.drain(..).try_for_each(|folder| keep_facts(&folder))
     }
 }
 
@@ -316,6 +323,30 @@ mod tests {
         assert!(told.is_sorted() && told.last() == Some(&(size as u64)));
         for path in [to.join("3"), to.join("3/5")] {
             assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), old);
+        }
+    }
+
+    #[test]
+    fn a_tree_with_more_folders_than_may_wait_keeps_all_their_dates() {
+        let dir = Scratch::new();
+        let (from, to) = (dir.0.join("tree"), dir.0.join("copy"));
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        for folder in 0..AHEAD / 2 {
+            let folder = from.join(folder.to_string());
+            for inner in ["a", "b"] {
+                fs::create_dir_all(folder.join(inner)).unwrap();
+                fs::write(folder.join(inner).join("file"), inner).unwrap();
+                set_date(&folder.join(inner), old);
+            }
+            set_date(&folder, old);
+        }
+        set_date(&from, old);
+        let facts = fs::symlink_metadata(&from).unwrap();
+        copy_in(LANES, File { from: from.clone(), to: to.clone(), facts }, &mut |_| true).unwrap();
+        let there = files(&to);
+        assert_eq!(there, files(&from));
+        for (path, _) in there.iter().filter(|(path, _)| !path.ends_with("file")) {
+            assert_eq!(fs::metadata(to.join(path)).unwrap().modified().unwrap(), old, "{}", path.display());
         }
     }
 

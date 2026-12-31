@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use super::sys::*;
-use crate::walk::{Job, side_by_side};
+use crate::walk::{AHEAD, Job, side_by_side};
 
 /// Opens a file, a folder or, unless it is followed, a link for no more than `access`.
 fn open_for(path: &Path, access: u32, follow: bool) -> io::Result<File> {
@@ -182,20 +182,31 @@ pub(crate) fn remove(path: &Path, facts: &Metadata) -> io::Result<()> {
 
 /// Waits until the copy at `path` is on its disk. Only an administrator may ask that of the whole disk at once.
 pub(crate) fn settle(path: &Path) -> io::Result<()> {
-    let mut files = Vec::new();
-    find_files(path, &mut files)?;
-    side_by_side(super::lanes(path, path), &files, |(path, facts)| settle_file(path, facts))
+    let (lanes, mut files) = (super::lanes(path, path), Vec::new());
+    settle_all(lanes, path, &mut files)?;
+    settle_files(lanes, &mut files)
 }
 
-fn find_files(path: &Path, files: &mut Vec<(PathBuf, Metadata)>) -> io::Result<()> {
+/// Waits for the files in `path`, but may leave some in `files`. It takes no more than so many together, to hold a tree of
+/// any size.
+fn settle_all(lanes: usize, path: &Path, files: &mut Vec<(PathBuf, Metadata)>) -> io::Result<()> {
     let facts = fs::symlink_metadata(path)?;
     if facts.is_dir() {
         for file in fs::read_dir(path)? {
-            find_files(&file?.path(), files)?;
+            settle_all(lanes, &file?.path(), files)?;
         }
     } else if facts.is_file() {
         files.push((path.into(), facts));
+        if files.len() == AHEAD {
+            settle_files(lanes, files)?;
+        }
     }
+    Ok(())
+}
+
+fn settle_files(lanes: usize, files: &mut Vec<(PathBuf, Metadata)>) -> io::Result<()> {
+    side_by_side(lanes, files, |(path, facts)| settle_file(path, facts))?;
+    files.clear();
     Ok(())
 }
 
