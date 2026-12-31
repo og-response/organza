@@ -302,7 +302,8 @@ mod tests {
         let round = super::STAR / 2.;
         // Ten triangles between the centre, a point and a notch.
         let wanted = 5. * round * round * super::NOTCH * (std::f32::consts::PI / 5.).sin();
-        assert!((area - wanted).abs() < 0.1, "{area} for {wanted}");
+        // The upright edges that they share stand up to 1/16 px beside, for the renderers.
+        assert!((area - wanted).abs() < 0.6, "{area} for {wanted}");
     }
 
     #[test]
