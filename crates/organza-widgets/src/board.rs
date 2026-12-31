@@ -371,14 +371,14 @@ impl<O: Order> Board<O> {
             }
         }
         ui.set_opacity(hole, if place.is_some() { 1. } else { 0. });
-        if let Some((_, home, size)) = place {
-            ui.set_style(hole, |s| {
-                s.inset.left = LengthPercentageAuto::Length(home.x);
-                s.inset.top = LengthPercentageAuto::Length(home.y);
-                s.size.width = Dimension::Length(size.w);
-                s.size.height = Dimension::Length(size.h);
-            });
-        }
+        // Without a card it is nowhere, or a view around would scroll as far as the last place was.
+        let (home, size) = place.map_or_else(Default::default, |(_, home, size)| (home, size));
+        ui.set_style(hole, |s| {
+            s.inset.left = LengthPercentageAuto::Length(home.x);
+            s.inset.top = LengthPercentageAuto::Length(home.y);
+            s.size.width = Dimension::Length(size.w);
+            s.size.height = Dimension::Length(size.h);
+        });
     }
 
     /// Says where each card is: the counts of the columns, and the words for screen readers.
@@ -434,6 +434,13 @@ impl<O: Order> Board<O> {
         let is_other = tidy(self.value.get().columns(), self.count(), self.cards.borrow().len()) != *self.now.borrow();
         if is_other && self.value.put(order.clone()) {
             self.value.tell(ui, &self.on_change, order);
+        }
+    }
+
+    /// Puts the card down that the keyboard has lifted, as the focus goes elsewhere.
+    fn leave(&self, ui: &mut Ui, key: &str) {
+        if self.lift.borrow().as_ref().is_some_and(|lift| lift.key == key && lift.hand.is_none()) {
+            self.put_down(ui, true);
         }
     }
 
@@ -547,7 +554,9 @@ impl<O: Order> Board<O> {
                 if is_lifted {
                     self.put_down(ui, true)
                 } else {
-                    self.lift(ui, &current, None)
+                    self.lift(ui, &current, None);
+                    // A press may have given it the focus. From now on the focus shows, and its end is heard of.
+                    card.node.get().into_iter().for_each(|node| ui.focus_visible(node));
                 }
                 return true;
             }
@@ -811,6 +820,10 @@ impl Theme {
             .access_hidden()
             .ignore_pointer()
             .absolute()
+            .left(0.)
+            .top(0.)
+            .w(0.)
+            .h(0.)
             .rounded(self.radius + 2.)
             .border(1.5)
             .border_color(self.focus.opacity(0.45))
@@ -874,7 +887,7 @@ impl Theme {
     }
 
     fn board_card<O: Order>(&self, shared: &Local<Rc<Board<O>>>, card: &Card, child: El) -> El {
-        let [dragged, opened, sized] = [(); 3].map(|()| (shared.clone(), card.key.clone()));
+        let [dragged, opened, sized, left] = [(); 4].map(|()| (shared.clone(), card.key.clone()));
         let drag = move |ui: &mut Ui, _, event| dragged.0.get().drag(ui, &dragged.1, event);
         let row = div()
             .key(&*card.key)
@@ -890,6 +903,11 @@ impl Theme {
             .shadows(shadow(0.))
             .focusable()
             .focus_ring(self.focus, 2., 1.)
+            .on_focus_visible(move |ui, _, on| {
+                if !on {
+                    left.0.get().leave(ui, &left.1);
+                }
+            })
             .on_click(move |ui, _| {
                 let board = opened.0.get();
                 if let Some((_, card)) = board.card(&opened.1).filter(|_| !board.has_moved.take())
@@ -1116,6 +1134,13 @@ mod tests {
         assert_eq!(focused(&film).as_deref(), Some("card 0"));
         tab(&mut film.ui);
         assert_eq!(focused(&film).as_deref(), Some("card 0"), "it is the only stop of Tab");
+        film.rest();
+        ["space", "left", "home"].iter().for_each(|name| _ = key(&mut film.ui, name));
+        assert_eq!(said(&film, 0), "Lifted, To do, 1 of 4");
+        film.ui.blur();
+        film.rest();
+        assert_eq!(value.get(), [vec![0, 1, 2, 4], vec![3], vec![]], "it is put down when the focus goes elsewhere");
+        assert_eq!((said(&film, 0).as_str(), log.borrow().len()), ("To do, 1 of 4", 2));
     }
 
     #[test]

@@ -123,9 +123,9 @@ impl Zone {
         let (words, ink) = self.words();
         ui.set_text(node, &words);
         ui.set_text_color(node, ink);
-        ui.set_style(node, |s| s.display = if words.is_empty() { Display::None } else { Display::Flex });
+        ui.set_style(node, |s| s.display = if words.is_empty() { Display::None } else { Display::Block });
         if let Some(root) = self.root.get() {
-            ui.set_access(root, |a| a.help = Some(words));
+            ui.set_access(root, |a| a.help = Some(words).filter(|words| !words.is_empty()));
         }
     }
 
@@ -416,13 +416,13 @@ impl Show<FileState> for Shown {
         if let Some(root) = row.root.get() {
             ui.set_access(root, |a| a.value = AccessValue::Text(words));
         }
-        let show = |ui: &mut Ui, slot: &Slot, on: bool| {
+        let show = |ui: &mut Ui, slot: &Slot, on: Option<Display>| {
             if let Some(id) = slot.get() {
-                ui.set_style(id, |s| s.display = if on { Display::Flex } else { Display::None });
+                ui.set_style(id, |s| s.display = on.unwrap_or(Display::None));
             }
         };
-        show(ui, &row.sign, row.tone().is_some());
-        show(ui, &row.again, matches!(state, FileState::Failed(_)));
+        show(ui, &row.sign, row.tone().map(|_| Display::Block));
+        show(ui, &row.again, matches!(state, FileState::Failed(_)).then_some(Display::Flex));
         row.sign.get().into_iter().for_each(|id| ui.repaint(id));
         let (share, is_seen) = bar_of(&state);
         let aim = |spring: &Cell<Spring>, aim: f32| {
@@ -491,6 +491,7 @@ impl Theme {
             .slot(&zone.root)
             .role(Role::Button)
             .access_label(&*options.title)
+            .when(!options.words.is_empty(), |zone| zone.access_help(&*options.words))
             .relative()
             .w_full()
             .min_h(HEIGHT)

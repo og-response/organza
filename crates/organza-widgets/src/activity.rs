@@ -154,8 +154,13 @@ impl State {
             ui.set_access(root, |a| a.value = value);
         }
         let (Some(tip), Some(says)) = (self.tip.get(), self.says.get()) else { return };
-        let Some((place, words)) = shown else { return ui.set_style(tip, |s| s.display = Display::None) };
-        ui.set_text(says, &words);
+        ui.set_text(says, shown.as_ref().map_or("", |(_, words)| words));
+        let Some((place, _)) = shown else {
+            return ui.set_style(tip, |s| {
+                s.display = Display::None;
+                (s.inset.left, s.inset.bottom) = (LengthPercentageAuto::Auto, LengthPercentageAuto::Auto);
+            });
+        };
         let past = self.view.get().and_then(|view| ui.scroll_x(view)).unwrap_or(0.);
         let length = LengthPercentageAuto::Length;
         ui.set_style(tip, |s| {
@@ -190,6 +195,8 @@ impl State {
         };
         self.reveal(ui, to);
         self.mark(ui, Some(to));
+        // A press may have given it the focus. From now on the focus shows, and the words go with it.
+        self.root.get().into_iter().for_each(|id| ui.focus_visible(id));
         true
     }
 

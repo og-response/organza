@@ -161,8 +161,9 @@ mod keyboard_tests {
 
     use crate::test_support::*;
     use crate::{
-        CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout, DockOptions, DockPanel, Series,
-        SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
+        ActivityOptions, BoardCard, BoardOptions, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout,
+        DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, RangeOptions, Series, SettingsOptions,
+        SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
     };
 
     #[test]
@@ -251,11 +252,24 @@ mod keyboard_tests {
             .child(theme.endless_row([theme.button("One")], 0.))
             .child(theme.busy_card(theme.button("Two"), false))
             .child(theme.confetti(theme.button("Three"), 0))
+            .child(theme.range_calendar(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.date_range_picker(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.range_slider((0.2, 0.8), &RangeOptions::default(), |v| v.to_string(), |_, _| {}))
+            .child(theme.activity_grid(Date::MIN, [1; 9], &ActivityOptions::default(), |_, _| String::new()))
+            .child(theme.file_drop(&FileDropOptions::default(), |_, _| {}))
+            .child(theme.file_row("A", 1, FileState::Done, &FileRowOptions::default(), |_, _| {}))
+            .child(
+                theme
+                    .board(["A"], [BoardCard::new("B", div())], vec![vec![0]], &BoardOptions::default(), |_, _| {})
+                    .h(90.),
+            )
+            .child(theme.sortable([BoardCard::new("A", div())], vec![0], &BoardOptions::default(), |_, _| {}))
+            .child(theme.dark_switch("Dark", false, |_, _| {}))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..62 {
+                for _ in 0..74 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

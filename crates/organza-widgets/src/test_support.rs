@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use organza::scene::Instance;
 use organza::text::FakeText;
-use organza::{El, Event, Icon, IconId, Key, NodeId, Point, Ui, div, icons, point, size};
+use organza::{El, Event, Icon, IconId, Image, ImageId, Key, NodeId, Point, Ui, div, icons, point, size};
 
-/// A window of 400 by 300 with `root` as its page, laid out once. It has the icon that [`an_icon`] names.
+/// A window of 400 by 300 with `root` as its page, laid out once. It has the icon that [`an_icon`]
+/// names, and the image of [`an_image`].
 pub(crate) fn ui_with(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., div().size_full().child(root));
     add_icon(&mut ui);
+    add_image(&mut ui);
     ui.prepare();
     ui
 }
@@ -43,6 +45,16 @@ fn add_icon(ui: &mut Ui) -> IconId {
 /// The icon that each window of [`ui_with`] has: ids count from the first icon of a window.
 pub(crate) fn an_icon() -> IconId {
     add_icon(&mut Ui::new(Box::new(FakeText::default()), size(1., 1.), 1., div()))
+}
+
+/// Gives the window an image of two pixels. The first one of any window has the same id.
+pub(crate) fn add_image(ui: &mut Ui) -> ImageId {
+    ui.add_image(Image::new(2, 1, vec![255; 8]).expect("a valid image"))
+}
+
+/// The image that each window of [`ui_with`] has.
+pub(crate) fn an_image() -> ImageId {
+    add_image(&mut Ui::new(Box::new(FakeText::default()), size(1., 1.), 1., div()))
 }
 
 /// The first child of the page, which is the widget under test.

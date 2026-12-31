@@ -233,8 +233,8 @@ impl<P: Pick> Month<P> {
     /// Moves the stop of Tab to `date`, or to the nearest day that is free, and gives it the focus.
     fn go(&self, ui: &mut Ui, date: Date) {
         let date = self.options.get().nearest(date);
-        self.over.set(date);
-        if self.at.replace(date) != date {
+        let reaches = self.over.replace(date) != date && self.begun.get().is_some();
+        if self.at.replace(date) != date || reaches {
             self.draw(ui);
         }
         if let Some(node) = self.node(date) {
@@ -936,6 +936,20 @@ mod tests {
         key(&mut ui, "down");
         key(&mut ui, "enter");
         assert_eq!(log.borrow().as_slice(), [(date(2027, 1, 6), date(2027, 1, 13))]);
+    }
+
+    #[test]
+    fn the_keys_take_a_range_back_from_the_pointer() {
+        let mut ui = january(&Log::default());
+        let first = middle(&ui, "5 January 2027");
+        click(&mut ui, first);
+        key(&mut ui, "home");
+        assert_eq!(marked(&ui), ["4 January 2027", "5 January 2027"]);
+        let far = middle(&ui, "20 January 2027");
+        move_to(&mut ui, far);
+        assert_eq!(marked(&ui).len(), 16);
+        key(&mut ui, "home");
+        assert_eq!(marked(&ui), ["4 January 2027", "5 January 2027"], "also when the day of the keys stays");
     }
 
     #[test]

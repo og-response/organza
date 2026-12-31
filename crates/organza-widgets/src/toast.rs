@@ -537,7 +537,7 @@ impl ToastTask {
         }
         let is_hidden = ui.style(node).is_some_and(|s| s.display == Display::None);
         if is_hidden != words.is_empty() {
-            let display = if words.is_empty() { Display::None } else { Display::Flex };
+            let display = if words.is_empty() { Display::None } else { Display::Block };
             ui.set_style(node, |s| s.display = display);
             pile.arrange(ui);
         }
