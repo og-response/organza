@@ -444,6 +444,10 @@ class Case:
             if self.app and self.app.poll() is not None:
                 raise Failed(f"the program ended with {self.app.returncode}")
             found = self.system.windows(pids) if pids else []
+            if sys.platform == "darwin" and self.what.get("title_bar") is False:
+                # macOS does not tell another program that the page begins at the top of the window.
+                for window in found:
+                    window.page = (0, 0)
             # Without a name it is the window that came first, which has the smallest number on each of the systems.
             found.sort(key=lambda window: int(window.id))
             found = [window for window in found if title is None or window.title == title]
