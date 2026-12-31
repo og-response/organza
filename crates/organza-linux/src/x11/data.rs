@@ -48,7 +48,7 @@ struct Drag {
     has_files: bool,
     /// Whether they were asked for, and came.
     is_asked: bool,
-    files: Option<Vec<PathBuf>>,
+    files: Option<Rc<[PathBuf]>>,
     at: Point,
     /// The user let them go before they came.
     is_dropped: bool,
@@ -329,7 +329,7 @@ impl State {
         let took = if property == 0 { None } else { self.take_property(property)? };
         let files = took.map_or(Vec::new(), |(_, list)| uris::files(&String::from_utf8_lossy(&list)));
         if let Some(drag) = &mut self.data.drag {
-            drag.files = Some(files);
+            drag.files = Some(files.into());
             if drag.is_dropped { self.drop_files() } else { self.show_drag() }
         }
         Ok(())
@@ -344,7 +344,7 @@ impl State {
     fn drop_files(&mut self) {
         let Some(Drag { from, version, files, at, .. }) = self.data.drag.take() else { return };
         let is_taken = files.is_some();
-        self.events.extend(files.map(|files| Event::FilesDropped(at, files)));
+        self.events.extend(files.map(|files| Event::FilesDropped(at, files.to_vec())));
         if version >= 2 {
             let action = if is_taken { self.atoms.xdnd_copy } else { 0 };
             let end = message(from, self.atoms.xdnd_finished, [self.window, is_taken.into(), action, 0, 0]);

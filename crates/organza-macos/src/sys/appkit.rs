@@ -327,7 +327,7 @@ messages! {
         /// Handles events until the application ends.
         call run() = "run";
         /// The window of the last press stays behind the others, where it would come to the front once the button is
-        /// up.
+        /// up. Its view says with `shouldDelayWindowOrderingForEvent:` that this waits.
         call leave_windows_in_order() = "preventWindowOrdering";
     }
 

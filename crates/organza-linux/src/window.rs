@@ -137,7 +137,7 @@ pub enum Event {
     /// The keyboard came to the window or left it.
     Focus(bool),
     /// Files are held over this place, let go there, or left the window. Those of [`Host::drag_out`] need no names.
-    FilesOver(Point, Vec<PathBuf>),
+    FilesOver(Point, Rc<[PathBuf]>),
     FilesDropped(Point, Vec<PathBuf>),
     FilesLeft,
     /// The drag of [`Host::drag_out`] is over.

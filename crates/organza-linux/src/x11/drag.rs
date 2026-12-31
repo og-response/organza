@@ -149,7 +149,7 @@ impl State {
         }
         self.hold_over(taker);
         match home {
-            Some(at) => self.events.push_back(Event::FilesOver(at, Vec::new())),
+            Some(at) => self.events.push_back(Event::FilesOver(at, Rc::default())),
             None if was_home => self.events.push_back(Event::FilesLeft),
             None => {}
         }

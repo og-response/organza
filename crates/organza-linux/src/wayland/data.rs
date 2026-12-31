@@ -68,7 +68,7 @@ struct Out {
 /// The files of a drag. The program that they come from writes their names while the window goes on.
 enum Files {
     Coming { pipe: PipeReader, list: Vec<u8>, until: Instant },
-    Here(Vec<PathBuf>),
+    Here(Rc<[PathBuf]>),
 }
 
 impl Files {
@@ -91,7 +91,7 @@ impl Files {
     /// Nothing more comes.
     fn end(&mut self) -> bool {
         if let Files::Coming { list, .. } = self {
-            *self = Files::Here(uris::files(&String::from_utf8_lossy(list)));
+            *self = Files::Here(uris::files(&String::from_utf8_lossy(list)).into());
         }
         true
     }
@@ -284,7 +284,7 @@ impl State {
                 let form = offer.form(&FILES[..1]).filter(|_| is_here);
                 // The page knows its own files.
                 let files = if data.out.as_ref().is_some_and(|out| out.is_held) {
-                    form.map(|_| Files::Here(Vec::new()))
+                    form.map(|_| Files::Here(Rc::default()))
                 } else {
                     let coming = |pipe| Files::Coming { pipe, list: Vec::new(), until: Instant::now() + PATIENCE };
                     form.and_then(|form| offer.receive(form).ok()).map(coming)
@@ -339,7 +339,7 @@ impl State {
         if !is_dropped {
             return self.events.push_back(Event::FilesOver(*at, files.clone()));
         }
-        self.events.push_back(Event::FilesDropped(*at, files.clone()));
+        self.events.push_back(Event::FilesDropped(*at, files.to_vec()));
         if let Some(Drag { offer, .. }) = self.data.drag.take() {
             if offer.proxy.version() >= 3 {
                 offer.proxy.send(p::data_offer::FINISH, &[]);

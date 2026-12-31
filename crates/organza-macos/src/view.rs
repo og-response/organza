@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::iter;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::press;
@@ -191,7 +192,7 @@ pub(crate) struct ViewState {
     /// What the system is told about the access tree.
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
-    files: RefCell<Vec<PathBuf>>,
+    files: RefCell<Rc<[PathBuf]>>,
     /// The press of the button that is down, from which the page can move the window.
     pressed: RefCell<Option<Retained<NSEvent>>>,
     /// Whether the pointer is over a window that covers this one, while a drag runs that can go on there.
@@ -246,6 +247,13 @@ subclass! {
 
     override "acceptsFirstMouse:" fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
         true
+    }
+
+    /// Files can be dragged from this window to one that covers it, so a press on them does not bring it to the front.
+    /// A click does once the button is up.
+    override "shouldDelayWindowOrderingForEvent:" fn delays_window_ordering(&self, event: &NSEvent) -> bool {
+        let pos = self.position(event);
+        self.read_ui(|ui| ui.can_drag_out_from(pos)) == Some(true)
     }
 
     /// The page says what moves the window. The system's own title bar, when it is not drawn, does not take the
@@ -529,7 +537,9 @@ subclass! {
     // the files; a drop hands their paths to the page in the order given.
 
     override "draggingEntered:" fn dragging_entered(&self, sender: &NSDraggingInfo) -> NSDragOperation {
-        self.state().files.replace(files_on(&sender.pasteboard()));
+        // The page knows its own files.
+        let files = if self.state().is_dragging_out.get() { Vec::new() } else { files_on(&sender.pasteboard()) };
+        self.state().files.replace(files.into());
         self.files_at(sender)
     }
 
@@ -546,7 +556,7 @@ subclass! {
         let pos = self.drag_position(sender);
         let files = self.state().files.take();
         let mut took = false;
-        self.act(|ui| took = ui.files_drop(pos, files));
+        self.act(|ui| took = ui.files_drop(pos, files.to_vec()));
         took
     }
 
