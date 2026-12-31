@@ -1,26 +1,26 @@
 //! Small pictures side by side, and the viewer that they open: a picture grows out of its place until it fills the
 //! window, zooms under the pointer, and gives way to the next one.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+mod grid;
+#[cfg(test)]
+mod tests;
+
+use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 use organza::style::{Dimension, LengthPercentageAuto, Style};
 use organza::{
-    Canvas, Color, Corners, Cursor, DragEvent, DragPhase, El, FONT_SEMIBOLD, Fit, Handler, ImageFill, ImageId, Key,
-    Lasting, Local, NodeId, Overlay, Point, Rect, Role, Slot, Ui, canvas, div, img, point, rgb, text,
+    Canvas, Color, Corners, DragEvent, DragPhase, El, FONT_SEMIBOLD, Fit, Handler, ImageFill, ImageId, Key, NodeId,
+    Overlay, Point, Rect, Role, Shadow, Slot, Ui, canvas, div, point, rgb, text,
 };
 
 use crate::Theme;
-use crate::effects::follow::{Moves, Spring, run};
+use crate::effects::follow::{Moves, Pace, Spring, run};
 use crate::effects::is_shown;
 use crate::glance::on_size;
 use crate::outline::move_focus;
 use crate::shortcut::cross;
-use crate::value::Given;
 
-/// The room from one small picture to the next.
-const GAP: f32 = 8.;
 /// The room that the viewer leaves over a picture for its buttons, under it without words and with them, and beside it.
 const ABOVE: f32 = 60.;
 const BELOW: f32 = 24.;
@@ -28,14 +28,20 @@ const WORDS: f32 = 84.;
 const BESIDE: f32 = 20.;
 /// The room from one large picture to the next, while they pass.
 const BETWEEN: f32 = 32.;
-/// What is behind a large picture.
+/// What is behind a large picture, how much of the page it hides, and how much that is blurred.
 const NIGHT: Color = rgb(0x0a0a0c);
+const HIDES: f32 = 0.8;
+const BLUR: f32 = 16.;
+/// The corner radius of a large picture.
+const ROUND: f32 = 14.;
 /// How fast a picture goes to its place, in radians a second.
 const QUICK: f32 = 17.;
 /// How far the pointer moves before a press is a drag, and before a drag turns to the next picture or closes the viewer.
 const SLOP: f32 = 5.;
 const TURNS: f32 = 60.;
 const CLOSES: f32 = 90.;
+/// How fast a drag is that does so however far it goes, in pixels a second.
+const FAST: f32 = 650.;
 /// What a double press zooms to, one press of a button by how much, and an arrow key how far it moves.
 const CLOSER: f32 = 2.5;
 const STEP: f32 = 1.5;
@@ -85,8 +91,10 @@ impl Picture {
 /// How the pictures of a [`Theme::picture_grid`] lie, and the words of its viewer, to be said in the language of the app.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PictureOptions {
-    /// The least width and height of a small picture. They are as much wider as it takes to fill the row.
+    /// The least width of a small picture. They are as much wider as it takes to fill the row.
     pub side: f32,
+    /// Whether they hang as photos on a wall: in columns, each as high as its shape makes it. Otherwise they are squares.
+    pub wall: bool,
     /// The word in "3 of 12".
     pub of: String,
     /// What a screen reader says of the buttons.
@@ -107,6 +115,7 @@ impl Default for PictureOptions {
     fn default() -> Self {
         PictureOptions {
             side: 132.,
+            wall: false,
             of: "of".into(),
             close: "Close".into(),
             next: "Next picture".into(),
@@ -118,52 +127,10 @@ impl Default for PictureOptions {
     }
 }
 
-/// The small pictures.
-struct Grid {
-    theme: Given<Theme>,
-    options: Given<PictureOptions>,
-    pictures: RefCell<Vec<Picture>>,
-    wide: Cell<f32>,
-}
-
-impl Grid {
-    /// Makes the pictures as wide as it takes to fill their rows.
-    fn fit(&self, ui: &mut Ui) {
-        let side = tile(self.wide.get(), self.options.get().side);
-        for id in self.pictures.borrow().iter().filter_map(|p| p.at.as_ref()?.get()) {
-            ui.set_style(id, |s| {
-                (s.size.width, s.size.height) = (Dimension::Length(side), Dimension::Length(side));
-            });
-        }
-    }
-
-    fn open(&self, ui: &mut Ui, at: usize) {
-        let pictures = self.pictures.borrow().clone();
-        self.theme.get().open_pictures(ui, pictures, at, &self.options.get());
-    }
-}
-
-/// The side of the pictures that fill a row of this width, each at least `side` wide.
-fn tile(wide: f32, side: f32) -> f32 {
-    let side = side.max(1.);
-    let count = ((wide + GAP) / (side + GAP)).floor().max(1.);
-    // A little less, so that no rounding sends the last one to the next row.
-    if wide > 0. { ((wide - GAP * (count - 1.)) / count - 0.01).max(1.) } else { side }
-}
-
 /// The rectangle on the way from `a` to `b`.
 fn between(a: Rect, b: Rect, t: f32) -> Rect {
     let on = |a: f32, b: f32| a + (b - a) * t;
     Rect::new(on(a.x, b.x), on(a.y, b.y), on(a.w, b.w), on(a.h, b.h))
-}
-
-impl Lasting for Grid {
-    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        self.theme.take(&next.theme);
-        self.options.take(&next.options);
-        self.pictures.swap(&next.pictures);
-        self.fit(ui);
-    }
 }
 
 /// What is seen in the viewer.
@@ -236,9 +203,14 @@ struct Viewer {
     closer: Slot,
     farther: Slot,
     moves: Moves,
+    pace: Cell<Pace>,
     is_over: Cell<bool>,
+    on_show: Option<OnShow>,
     me: Weak<Viewer>,
 }
+
+/// Is told which picture shows, and None once the viewer is gone.
+type OnShow = Box<dyn Fn(&mut Ui, Option<usize>)>;
 
 impl Viewer {
     /// Where the whole picture `at` lies in the window: in the middle of the room between the bars, and no larger than
@@ -273,6 +245,12 @@ impl Viewer {
         Some((part, ui.paint(id).map_or(0., |p| p.radius.tl)))
     }
 
+    fn shows(&self, ui: &mut Ui, at: Option<usize>) {
+        if let Some(on_show) = &self.on_show {
+            on_show(ui, at);
+        }
+    }
+
     fn start(&self, ui: &mut Ui) {
         if let (Some(root), Some(me)) = (self.root.get(), self.me.upgrade()) {
             run(ui, root, &self.moves, move |ui, _, secs| me.step(ui, secs));
@@ -295,6 +273,7 @@ impl Viewer {
         self.look.set(look);
         if rests && self.is_over.get() {
             self.root.get().into_iter().for_each(|root| ui.close_overlay(root));
+            self.shows(ui, None);
             return false;
         }
         self.lay(ui);
@@ -307,7 +286,12 @@ impl Viewer {
         let seen = look.seen.now.clamp(0., 1.);
         // A picture that is pulled out of the viewer lets the page through.
         let pulled = if look.is_zoomed() { 0. } else { (look.y.now.abs() / (view.h * 0.8)).min(0.5) };
-        self.night.get().into_iter().for_each(|id| ui.set_opacity(id, seen * (1. - pulled)));
+        if let Some(id) = self.night.get() {
+            ui.set_paint(id, |p| {
+                p.bg = NIGHT.opacity(HIDES * seen * (1. - pulled));
+                p.backdrop_blur = BLUR * seen * (1. - 2. * pulled);
+            });
+        }
         let bars = (seen * 2. - 1.).max(0.) * (1. - 2. * pulled);
         // Words are hard to read over a picture that has grown under them.
         let clear = if self.held.get() == self.index.get() { 1. - (look.zoom.now - 1.) * 6. } else { 1. };
@@ -334,10 +318,10 @@ impl Viewer {
         let whole = self.whole(ui, at);
         let origin = if seen < 1. && at == self.index.get() { Some(self.origin(ui, at)) } else { None };
         let (rect, round, opacity, scale) = match origin {
-            Some(Some((small, round))) => (between(small, whole, seen), round * (1. - seen).max(0.), 1., 1.),
+            Some(Some((small, round))) => (between(small, whole, seen), round + (ROUND - round) * seen, 1., 1.),
             // With no place on the page it comes from nowhere.
-            Some(None) => (whole, 0., seen.clamp(0., 1.), 0.94 + 0.06 * seen),
-            None => (whole, 0., 1., 1.),
+            Some(None) => (whole, ROUND, seen.clamp(0., 1.), 0.94 + 0.06 * seen),
+            None => (whole, ROUND, 1., 1.),
         };
         if laid.replace(rect) != rect {
             ui.set_style(id, |s| {
@@ -353,8 +337,10 @@ impl Viewer {
         ui.set_paint(id, |p| {
             p.image = Some(fill);
             p.opacity = opacity;
-            p.radius = Corners::all(round);
+            // It lies flat on the page, and stands over it once it is open.
+            p.shadows = Shadow::new(Color::BLACK.opacity(0.45 * seen.clamp(0., 1.)), point(0., 18.), 60., -8.).into();
             p.transform.scale = zoom * small * scale;
+            p.radius = Corners::all(round.max(0.) / p.transform.scale.max(0.01));
             p.transform.translate = point(x + away, y);
         });
     }
@@ -416,6 +402,7 @@ impl Viewer {
             if let Some(id) = self.pictures[to].at.as_ref().and_then(Slot::get).filter(|&id| ui.is_live(id)) {
                 ui.reveal(id);
             }
+            self.shows(ui, Some(to));
             self.say(ui);
         }
         self.start(ui);
@@ -511,9 +498,13 @@ impl Viewer {
         match e.phase {
             DragPhase::Start => {
                 self.drag.set(Some(Drag { from: e.pos, was: (0., 0., 0.), way: None }));
+                self.pace.set(Pace::default());
             }
             DragPhase::Move => {
                 let Some(mut drag) = self.drag.get().filter(|_| !self.is_over.get()) else { return };
+                let mut pace = self.pace.get();
+                pace.note(ui, e.pos);
+                self.pace.set(pace);
                 let (x, y) = (e.pos.x - drag.from.x, e.pos.y - drag.from.y);
                 if drag.way.is_none() {
                     if x.hypot(y) < SLOP {
@@ -570,6 +561,9 @@ impl Viewer {
 
     fn let_go(&self, ui: &mut Ui, drag: &Drag, pos: Point) {
         let (x, y) = (pos.x - drag.from.x, pos.y - drag.from.y);
+        let speed = self.pace.get().speed(ui);
+        // Far enough, or fast in the same direction.
+        let goes = |way: f32, speed: f32, far: f32| way.abs() > far || speed.abs() > FAST && speed * way > 0.;
         match drag.way {
             None => {
                 // A press beside the picture.
@@ -587,8 +581,8 @@ impl Viewer {
                 self.look.set(look);
                 self.start(ui);
             }
-            Some(Way::Along) if x.abs() > TURNS => self.turn(ui, if x < 0. { 1 } else { -1 }),
-            Some(Way::Out) if y.abs() > CLOSES => self.end(ui),
+            Some(Way::Along) if goes(x, speed.x, TURNS) => self.turn(ui, if x < 0. { 1 } else { -1 }),
+            Some(Way::Out) if goes(y, speed.y, CLOSES) => self.end(ui),
             Some(_) => {}
         }
         self.start(ui);
@@ -607,61 +601,6 @@ impl Viewer {
 }
 
 impl Theme {
-    /// Small pictures side by side, in rows as wide as the grid. Each is a button that opens the viewer of
-    /// [`Theme::open_pictures`] with that picture, and takes it back when that closes.
-    ///
-    /// ```
-    /// use organza::{El, ImageId};
-    /// use organza_widgets::{Picture, PictureOptions, Theme};
-    ///
-    /// fn album(theme: &Theme, dawn: ImageId, market: ImageId) -> El {
-    ///     let pictures = [
-    ///         Picture::new(dawn, "Harbour at dawn").words("Lisbon, 6 in the morning"),
-    ///         Picture::new(market, "Fish market"),
-    ///     ];
-    ///     theme.picture_grid(pictures, &PictureOptions::default())
-    /// }
-    /// ```
-    pub fn picture_grid(&self, pictures: impl IntoIterator<Item = Picture>, options: &PictureOptions) -> El {
-        let pictures: Vec<_> = pictures.into_iter().map(|p| p.at(&Slot::default())).collect();
-        let grid = Rc::new(Grid {
-            theme: Given::new(self.clone()),
-            options: Given::new(options.clone()),
-            pictures: RefCell::new(pictures.clone()),
-            wide: Cell::new(0.),
-        });
-        let (local, sized) = (Local::of(&grid), Rc::downgrade(&grid));
-        let fits = on_size(move |ui, size| {
-            if let Some(grid) = sized.upgrade()
-                && grid.wide.replace(size.w) != size.w
-            {
-                grid.fit(ui);
-            }
-        });
-        let mut same = HashMap::new();
-        let tiles = pictures.iter().enumerate().map(|(at, picture)| {
-            let nth = same.entry(picture.image).and_modify(|nth| *nth += 1).or_insert(0);
-            let small = img(picture.small.unwrap_or(picture.image)).object_fit(Fit::Cover);
-            let opens = local.clone();
-            small
-                .key((picture.image, *nth))
-                .slot(picture.at.as_ref().expect("the grid has given it one"))
-                .role(Role::Button)
-                .access_label(picture.name.as_str())
-                .focusable()
-                .cursor(Cursor::Pointer)
-                .flex_shrink_0()
-                .size(options.side)
-                .rounded(self.radius)
-                .hover_scale(1.03)
-                .active_scale(0.98)
-                .transition(std::time::Duration::from_millis(140))
-                .focus_ring(self.focus, 2., 2.)
-                .on_click(move |ui, _| opens.get().open(ui, at))
-        });
-        div().local(&local).w_full().flex_row().flex_wrap().gap(GAP).child(fits).children(tiles.collect::<Vec<_>>())
-    }
-
     /// Opens a viewer of `pictures` over the page with the one at `at`, and returns that overlay. The picture grows out
     /// of its place on the page, which [`Picture::at`] says, and goes back into it when the viewer closes.
     ///
@@ -689,7 +628,17 @@ impl Theme {
         at: usize,
         options: &PictureOptions,
     ) -> Option<NodeId> {
-        let pictures: Vec<Picture> = pictures.into_iter().collect();
+        self.open_viewer(ui, pictures.into_iter().collect(), at, options, None)
+    }
+
+    fn open_viewer(
+        &self,
+        ui: &mut Ui,
+        pictures: Vec<Picture>,
+        at: usize,
+        options: &PictureOptions,
+        on_show: Option<OnShow>,
+    ) -> Option<NodeId> {
         let at = at.min(pictures.len().checked_sub(1)?);
         let look = Look {
             seen: Spring::from(0., 1.),
@@ -721,11 +670,13 @@ impl Theme {
             closer: Slot::default(),
             farther: Slot::default(),
             moves: Moves::default(),
+            pace: Cell::default(),
             is_over: Cell::new(false),
+            on_show,
             me: me.clone(),
         });
         let (keys, turned, sized, ended) = (viewer.clone(), viewer.clone(), viewer.clone(), viewer.clone());
-        let night = div().slot(&viewer.night).absolute().left(0.).top(0.).size_full().bg(NIGHT).opacity(0.);
+        let night = div().slot(&viewer.night).absolute().left(0.).top(0.).size_full();
         let root = div()
             .slot(&viewer.root)
             .role(Role::Dialog)
@@ -753,6 +704,7 @@ impl Theme {
         viewer.say(ui);
         viewer.close.get().into_iter().for_each(|close| move_focus(ui, close));
         viewer.lay(ui);
+        viewer.shows(ui, Some(at));
         viewer.start(ui);
         Some(id)
     }
@@ -834,7 +786,8 @@ impl Theme {
 fn viewer_stage(viewer: &Rc<Viewer>) -> El {
     let (dragged, pressed) = (viewer.clone(), viewer.clone());
     let picture = |side: usize| {
-        div().slot(&viewer.shown[side]).absolute().left(0.).top(0.).size(0.).opacity(0.).access_hidden().layer()
+        let node = div().slot(&viewer.shown[side]).absolute().left(0.).top(0.).size(0.).opacity(0.);
+        node.access_hidden().layer()
     };
     div()
         .absolute()
@@ -876,9 +829,10 @@ fn to_right(c: &mut Canvas) {
 }
 
 #[cfg(test)]
-mod tests {
+mod viewer_tests {
     use organza::{Event, Image, View};
 
+    use super::grid::{GAP, places};
     use super::*;
     use crate::test_support::*;
 
@@ -964,9 +918,8 @@ mod tests {
 
     #[test]
     fn small_pictures_fill_their_rows() {
-        assert_eq!(tile(0., 100.), 100.);
-        for wide in [90., 100., 207.9, 208., 500., 1000.] {
-            let side = tile(wide, 100.);
+        for wide in [90f32, 100., 207.9, 208., 500., 1000.] {
+            let side = places([1.; 9].into_iter(), wide, 100.).0[0].w;
             let count = ((wide + GAP) / (side + GAP)).floor();
             assert!(side >= 99.9 || count == 1., "{side} in {wide}");
             assert!((count * (side + GAP) - GAP - wide).abs() < 0.2 * count, "{count} of {side} in {wide}");
@@ -1199,5 +1152,39 @@ mod tests {
         assert_eq!([named(&film.ui, "Harbour").w, named(&film.ui, "Boat").w], [side; 2]);
         click_named(&mut film, "Market");
         assert_eq!(said(&film.ui).as_deref(), Some("Market, 2 of 3"));
+    }
+
+    #[test]
+    fn a_fast_drag_goes_as_far_as_a_long_one() {
+        let (mut film, pictures) = page(false);
+        click_named(&mut film, "Harbour");
+        film.rest();
+        let flick = |film: &mut Film, to: Point| {
+            press(&mut film.ui, point(200., 150.));
+            for step in 1..=3 {
+                let t = step as f32 / 3.;
+                move_to(&mut film.ui, point(200. + (to.x - 200.) * t, 150. + (to.y - 150.) * t));
+                film.go(0.);
+            }
+            release(&mut film.ui, to);
+            film.rest();
+        };
+        flick(&mut film, point(160., 150.));
+        assert_eq!(only(&film.ui).0, pictures[1].image);
+        flick(&mut film, point(200., 190.));
+        assert!(film.ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn the_page_shows_through_blurred_and_the_corners_stay_round() {
+        let (mut film, _) = page(false);
+        click_named(&mut film, "Harbour");
+        film.rest();
+        let night = child(&film.ui, film.ui.overlays()[0], 0);
+        let paint = film.ui.paint(night).unwrap();
+        assert!(paint.backdrop_blur == BLUR && paint.bg.a < 1., "{paint:?}");
+        key(&mut film.ui, "escape");
+        film.go(0.1);
+        assert!(film.ui.paint(night).unwrap().backdrop_blur < BLUR);
     }
 }

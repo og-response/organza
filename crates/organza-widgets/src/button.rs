@@ -104,6 +104,11 @@ pub(crate) fn ink_on(fill: Color, inks: [Color; 2]) -> Color {
     if contrast(first) >= contrast(second) { first } else { second }
 }
 
+/// The ink of a sign on `fill`: white while that stands out as much as a sign has to, 3 to 1, and black on what is lighter.
+pub(crate) fn sign_on(fill: Color) -> Color {
+    if light(fill) <= 0.3 { Color::WHITE } else { Color::BLACK }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
