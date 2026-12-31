@@ -2,8 +2,8 @@
 //
 //     node crates/organza-web/tests/browser.mjs <folder with the programs> <folder for the pictures> [chrome]
 //
-// The folder has `window.wasm` and `text.wasm`, the examples of organza-desktop. Nothing but Node and Chrome is needed,
-// and a graphics card: without one Chrome runs the page, but its pictures do not show the canvas.
+// The folder has `window.wasm`, `text.wasm` and `glass.wasm`, the examples of organza-desktop. Nothing but Node and
+// Chrome is needed, and a graphics card: without one Chrome runs the page, but its pictures do not show the canvas.
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -309,9 +309,40 @@ try {
   const scripts = await tab.look('text')
   check('the page of scripts has ink', scripts.ink(0, 0, scripts.width, scripts.height) > 5000)
 
+  // A list under a header and a card that blur what is behind them. Between two rows of the list there is
+  // a gap with sharp edges, which is not one under the card.
+  await tab.start('glass', 480, 560, 2)
+  const glass = await tab.look('glass')
+  const jump = (picture, x, from, to) => {
+    let most = 0
+    for (let y = from; y < to; y++) {
+      const [above, below] = [picture.at(x, y), picture.at(x, y + 1)]
+      most = Math.max(most, ...above.map((channel, i) => Math.abs(channel - below[i])))
+    }
+    return most
+  }
+  check('the edges of the list are sharp', jump(glass, 80, 790, 1030) > 60, jump(glass, 80, 790, 1030))
+  check('and blurred under the card', jump(glass, 800, 800, 1025) < 12, jump(glass, 800, 800, 1025))
+  const inked = []
+  for (let x = 40; x < 700; x++) for (let y = 40; y < 130; y++) {
+    const colour = glass.at(x, y)
+    if (Math.max(...colour) - Math.min(...colour) > 120) inked.push(colour)
+  }
+  const [start, end] = [inked[0] ?? [], inked.at(-1) ?? []]
+  check('the heading goes from one colour to another', start[2] > start[0] + 60 && end[0] > end[2] + 60, `${start} to ${end}`)
+  const still = await tab.frames()
+  await wait(1000)
+  check('a page with a blur rests too', await tab.frames() === still, await tab.frames() - still)
+  await tab.mouse('mouseMoved', 200, 300)
+  await tab.mouse('mouseWheel', 200, 300, { deltaX: 0, deltaY: 90 })
+  const moved = await tab.look('glass-scrolled')
+  const header = [300, 150]
+  check('what moves behind a blur shows in it', moved.at(...header).join() !== glass.at(...header).join(),
+    `${glass.at(...header)} to ${moved.at(...header)}`)
+
   check('the console is quiet', tab.lines.length === 0, tab.lines.join('\n') || 'nothing')
   const size = async name => `${name} ${((await stat(join(programs, `${name}.wasm`))).size / 1e6).toFixed(2)} MB`
-  console.log(await size('window'), await size('text'))
+  console.log(await size('window'), await size('text'), await size('glass'))
 } catch (error) {
   failures.push(error.message)
   console.error(error, said.split('\n').slice(-20).join('\n'))

@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use std::{io, ptr};
 
 use organza::scene::{
-    KIND_ARC, KIND_GLYPH, KIND_IMAGE, KIND_INSET_SHADOW, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW,
+    KIND_ARC, KIND_BLUR, KIND_GLYPH, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, LAST_KIND,
 };
 
 use super::gpu::Gpu;
@@ -17,7 +17,7 @@ const fn bit(kind: u32) -> u32 {
 }
 
 /// The set of every kind there is.
-const EVERY: u32 = 0x3ff;
+const EVERY: u32 = (bit(LAST_KIND) << 1) - 1;
 
 /// A shader as it is in `shaders`: the bytecode, and what a test makes it from.
 pub struct Shader {
@@ -29,10 +29,13 @@ pub struct Shader {
     /// Whether it is for calls that do not lie along the pixels.
     #[cfg(test)]
     pub turned: bool,
+    /// Its function in the source.
+    #[cfg(test)]
+    pub entry: &'static CStr,
 }
 
 macro_rules! shader {
-    ($name:literal, $kinds:expr, $turned:literal) => {
+    ($name:literal, $entry:literal, $kinds:expr, $turned:literal) => {
         Shader {
             code: include_bytes!(concat!("../shaders/", $name, ".dxbc")),
             #[cfg(test)]
@@ -40,12 +43,14 @@ macro_rules! shader {
             kinds: $kinds,
             #[cfg(test)]
             turned: $turned,
+            #[cfg(test)]
+            entry: $entry,
         }
     };
 }
 
 /// The vertex shaders: for upright calls and for turned ones.
-pub static VERTEX: [Shader; 2] = [shader!("place", 0, false), shader!("place_turned", 0, true)];
+pub static VERTEX: [Shader; 2] = [shader!("place", c"vs", 0, false), shader!("place_turned", c"vs", 0, true)];
 
 /// The pixel shaders: for upright calls, for turned ones, and then the narrow
 /// ones, which upright calls run on a device whose pixels the CPU shades.
@@ -54,13 +59,21 @@ pub static VERTEX: [Shader; 2] = [shader!("place", 0, false), shader!("place_tur
 /// can lose at each change of the shader: with one for all calls a discrete GPU drew a page of 49
 /// of them in a quarter of the time.
 pub static PIXEL: [Shader; 6] = [
-    shader!("every", EVERY, false),
-    shader!("turned", EVERY, true),
-    shader!("text", bit(KIND_QUAD) | bit(KIND_GLYPH), false),
-    shader!("shadow", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SHADOW), false),
-    shader!("line", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SEGMENT) | bit(KIND_POLY4) | bit(KIND_ARC), false),
-    shader!("image", bit(KIND_IMAGE), false),
+    shader!("every", c"ps", EVERY, false),
+    shader!("turned", c"ps", EVERY, true),
+    shader!("text", c"ps", bit(KIND_QUAD) | bit(KIND_GLYPH), false),
+    shader!("shadow", c"ps", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SHADOW), false),
+    shader!(
+        "line",
+        c"ps",
+        bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SEGMENT) | bit(KIND_POLY4) | bit(KIND_ARC),
+        false
+    ),
+    shader!("image", c"ps", IMAGES, false),
 ];
+
+/// The vertex shader and the pixel shader of a step of a blur.
+pub static STEP: [Shader; 2] = [shader!("place_step", c"vs_step", 0, false), shader!("step", c"ps_step", 0, false)];
 
 /// The indices in [`PIXEL`] of the shader for upright calls and of that for turned ones.
 pub const EVERYTHING: usize = 0;
@@ -68,12 +81,12 @@ pub const TURNED: usize = 1;
 /// The index of the first narrow shader.
 const NARROW: usize = 2;
 
-/// The bit of images, which a call of its own draws.
-pub const IMAGES: u32 = bit(KIND_IMAGE);
+/// The bits of images and of blurred pictures, each of which a call of its own draws.
+pub const IMAGES: u32 = bit(KIND_IMAGE) | bit(KIND_BLUR);
 
 /// The bit of a kind, or every bit for one that this crate does not know.
 pub fn kind_bit(kind: u32) -> u32 {
-    if kind <= KIND_INSET_SHADOW { bit(kind) } else { EVERY }
+    if kind <= LAST_KIND { bit(kind) } else { EVERY }
 }
 
 /// The index in [`PIXEL`] of the shader that draws `kinds` in an upright call, when the
@@ -106,26 +119,9 @@ const FIELDS: [(&CStr, u32, u32); 7] = [
 impl Pipelines {
     /// Makes the shaders of `gpu`, and binds to its context what no frame changes.
     pub fn new(gpu: &Gpu) -> io::Result<Pipelines> {
-        let device = &gpu.device;
-        let mut vertex = Vec::with_capacity(VERTEX.len());
-        for Shader { code, .. } in &VERTEX {
-            // SAFETY: the bytecode is as long as said.
-            vertex.push(unsafe {
-                Com::made("CreateVertexShader", |out| {
-                    device.CreateVertexShader(code.as_ptr().cast(), code.len(), ptr::null_mut(), out)
-                })
-            }?);
-        }
+        let vertex = VERTEX.iter().map(|shader| gpu.vertex_shader(shader.code)).collect::<io::Result<_>>()?;
         let shaders = &PIXEL[..if gpu.software { PIXEL.len() } else { NARROW }];
-        let mut pixel = Vec::with_capacity(shaders.len());
-        for Shader { code, .. } in shaders {
-            // SAFETY: as above.
-            pixel.push(unsafe {
-                Com::made("CreatePixelShader", |out| {
-                    device.CreatePixelShader(code.as_ptr().cast(), code.len(), ptr::null_mut(), out)
-                })
-            }?);
-        }
+        let pixel = shaders.iter().map(|shader| gpu.pixel_shader(shader.code)).collect::<io::Result<_>>()?;
         let pipelines = Pipelines {
             vertex,
             pixel,

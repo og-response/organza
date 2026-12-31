@@ -63,13 +63,13 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | --- | --- | --- | --- |
 | Shadows | yes: blur and spread, several on a box, inset | yes | W: `organza/src/el.rs:948`, `organza/src/shadow.rs:18`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
 | Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `organza/src/el.rs:690`. G: `gpui/src/color.rs:865` |
-| Backdrop blur of an element | no (README says so) | not found in the sources. There is a window-level blur | W: `README.md:82`. G: `gpui/src/platform.rs:3013`, `:3028` |
+| Backdrop blur of an element | yes | not found in the sources. There is a window-level blur | W: `organza/src/el.rs:1036`, `organza-shell/src/blur.rs`. G: `gpui/src/platform.rs:3013`, `:3028` |
 | Opacity | yes | yes | W: `organza/src/el.rs:669`, `organza/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
 | Transforms of an element | yes: scale, translate and rotate | not found for elements. Only for SVG and paths | W: `organza/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
 | Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `organza/src/el.rs:695`, `:726`, `:743`, `:879` |
 | Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `organza/src/timing.rs:343`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
 | Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `organza/src/canvas.rs:18`, `organza/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
-| Gradient text, text shadow | no (README says so) | not found in the sources | W: `README.md:83` |
+| Gradient text, text shadow | partly: a linear gradient of two colours, no shadow | not found in the sources | W: `organza/src/el.rs:1024` |
 
 ## Layers and caching
 

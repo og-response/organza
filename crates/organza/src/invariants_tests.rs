@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::scene::Cmd;
+use crate::scene::{Cmd, DrawItem, Instance, KIND_BLUR, KIND_SHADOW};
 use crate::tree::{LayerKind, NONE};
 use crate::*;
 
@@ -216,7 +216,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
         let l = l as u32;
         let mut at = 0;
         for cmd in &layer.cmds {
-            if let Cmd::Draw { start, len, .. } = *cmd {
+            if let Some((start, len)) = drawn_by(cmd) {
                 assert_eq!(start, at, "ENC-1: draw calls of layer {l} are not contiguous");
                 assert!(len > 0, "ENC-1: an empty draw call in layer {l}");
                 at += len;
@@ -274,7 +274,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
             "PLAN-1: a draw call reaches past its layer"
         );
         assert!(
-            item.len > 0 && item.opacity > 0. && item.opacity <= 1.0 + 1e-6 && item.zoom.is_finite() && item.zoom > 0.,
+            (item.len > 0 || item.blur.is_some())
+                && item.opacity > 0.
+                && item.opacity <= 1.0 + 1e-6
+                && item.zoom.is_finite()
+                && item.zoom > 0.,
             "PLAN-1: a draw call has a bad len, opacity or zoom: {item:?}"
         );
         assert!(
@@ -288,6 +292,30 @@ pub(crate) fn check_invariants(ui: &Ui) {
         );
     }
 
+    // PLAN-2: a call that asks for a blur is followed by the one that draws it, with nothing but shadows between them.
+    let mut asked: Option<&DrawItem> = None;
+    for item in ui.plan() {
+        let drawn = &ui.layers[item.layer as usize].instances[item.start as usize..][..item.len as usize];
+        match (item.blur, asked.take()) {
+            (Some(radius), None) => {
+                assert!(item.len == 0 && radius > 0. && radius.is_finite(), "PLAN-2: a blur begins with {item:?}");
+                assert!(!item.clip.is_empty() && item.image.is_none(), "PLAN-2: a bad blur: {item:?}");
+                asked = Some(item);
+            }
+            (Some(_), Some(first)) => assert!(
+                item.len == 1 && drawn[0].kind == KIND_BLUR && (item.blur, item.clip) == (first.blur, first.clip),
+                "PLAN-2: {first:?} is not drawn by {item:?}"
+            ),
+            (None, Some(first)) => {
+                let is_shadow = |i: &Instance| i.kind == KIND_SHADOW;
+                assert!(drawn.iter().all(is_shadow), "PLAN-2: {item:?} is between a blur and its picture");
+                asked = Some(first);
+            }
+            (None, None) => assert!(drawn.iter().all(|i| i.kind != KIND_BLUR), "PLAN-2: a blur nobody asked for"),
+        }
+    }
+    assert!(asked.is_none(), "PLAN-2: a blur is not drawn: {asked:?}");
+
     // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         let (s, p) = (n.layout.size, n.layout.location);
@@ -296,6 +324,15 @@ pub(crate) fn check_invariants(ui: &Ui) {
             "LAY-1: node {i} has a layout that is not finite"
         );
         assert!(s.width >= 0. && s.height >= 0., "LAY-1: node {i} has a negative size {s:?}");
+    }
+}
+
+/// The first instance that a command draws, and how many.
+fn drawn_by(cmd: &Cmd) -> Option<(u32, u32)> {
+    match *cmd {
+        Cmd::Draw { start, len, .. } => Some((start, len)),
+        Cmd::Blurred { at } => Some((at, 1)),
+        _ => None,
     }
 }
 
@@ -308,7 +345,8 @@ fn check_turns(ui: &Ui, l: u32, skip_root: bool) {
     let mut drawn = 0;
     for cmd in &layer.cmds {
         match *cmd {
-            Cmd::Draw { start, len, .. } => drawn = start + len,
+            Cmd::Draw { .. } | Cmd::Blurred { .. } => drawn = drawn_by(cmd).map_or(drawn, |(start, len)| start + len),
+            Cmd::Blur { .. } => {}
             Cmd::TurnStart { node, .. } => {
                 assert!(open.is_none(), "ENC-9: node {node} turns inside the own paint of another in layer {l}");
                 open = Some((node, drawn));
@@ -378,8 +416,8 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     if node.copyable {
         assert!(!node.fades && !node.turns, "ENC-4: node {n} is copyable and has draw calls of its own");
         let own = node.inst_start..node.inst_start + node.inst_len;
-        let image = |cmd: &Cmd| matches!(cmd, Cmd::Draw { start, image: Some(_), .. } if own.contains(start));
-        assert!(!layer.cmds.iter().any(image), "ENC-4: node {n} is copyable and draws an image");
+        let apart = |cmd: &Cmd| matches!(cmd, Cmd::Draw { start: at, image: Some(_), .. } | Cmd::Blur { at } | Cmd::Blurred { at } if own.contains(at));
+        assert!(!layer.cmds.iter().any(apart), "ENC-4: node {n} is copyable and draws an image or a blur");
         assert!(node.own_layer == NONE || node.own_layer == l, "ENC-4: node {n} is copyable and roots a child layer");
         for &c in &node.children {
             let ch = &ui.nodes[c as usize];
@@ -468,6 +506,16 @@ mod probe {
             }),
             ("paint.gradient", |u, _, _, c, v| {
                 u.set_paint(c, |p| p.gradient = Some(Gradient { angle: v, from: Color::BLACK, to: Color::WHITE }))
+            }),
+            ("paint.text_gradient", |u, _, _, c, v| {
+                u.set_paint(c, |p| p.text_gradient = Some(Gradient { angle: v, from: Color::BLACK, to: Color::WHITE }))
+            }),
+            ("paint.backdrop_blur", |u, _, _, c, v| u.set_paint(c, |p| p.backdrop_blur = v)),
+            ("append.backdrop_blur", |u, a, _, _, v| {
+                u.append(a, div().w(9.).h(9.).backdrop_blur(v));
+            }),
+            ("append.text_gradient", |u, a, _, _, v| {
+                u.append(a, text("x y z").text_gradient(v, Color::BLACK, Color::WHITE));
             }),
             ("hover.scale", |u, _, _, c, v| u.set_hover(c, |h| h.scale = Some(v))),
             ("append.text_size", |u, a, _, _, v| {

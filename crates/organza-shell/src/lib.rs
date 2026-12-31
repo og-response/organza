@@ -17,6 +17,7 @@ mod alone;
 mod around;
 pub mod atlas;
 pub mod batch;
+pub mod blur;
 pub mod calls;
 pub mod covering;
 pub mod damage;

@@ -308,7 +308,8 @@ impl Look for Paint {
     }
 
     fn print(&self) -> u64 {
-        let Paint { bg, border_color, radius, shadows, ring, gradient, image, text_color, opacity, transform } = self;
+        let Paint { bg, border_color, radius, shadows, ring, gradient, image, .. } = self;
+        let Paint { text_color, text_gradient, backdrop_blur, opacity, transform, .. } = self;
         let mut print = Print::default();
         print.color(*bg);
         print.color(*border_color);
@@ -339,6 +340,14 @@ impl Look for Paint {
         if let Some(color) = text_color {
             print.word(9);
             print.color(*color);
+        }
+        if let Some(Gradient { angle, from, to }) = text_gradient {
+            print.floats(10., *angle);
+            print.color(*from);
+            print.color(*to);
+        }
+        if *backdrop_blur != 0. {
+            print.floats(11., *backdrop_blur);
         }
         let Transform { scale, translate, rotate } = *transform;
         print.floats(*opacity, scale);

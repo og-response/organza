@@ -18,6 +18,8 @@ struct Instance {
 
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
+//    The call of a blurred picture has the device pixel at its corner in place of the atlas, and in c.x
+//    how many of its pixels one of the target is wide.
 // c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
 //    and the depth number of the call, past those of every call before it (see `depth_of`).
 // cut: the cut of a turned call, in layer coordinates, as its corners.
@@ -206,7 +208,7 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         // The edges do not lie along the pixels, so the smoothed half of one is
         // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
         float2 pad = float2(px);
-        if (i.kind == 1 || i.kind == 8) {
+        if (i.kind == 1 || i.kind == 8 || i.kind == 10) {
             pad = 0.5 * box.zw / max(i.data.zw, float2(1.0));
         } else if (i.kind >= 2 && i.kind <= 5) {
             pad = float2(0.0);
@@ -336,6 +338,22 @@ float4 faded(uint colour, constant Uniforms& u) {
     return unpack_unorm4x8_to_float(colour) * u.c.z;
 }
 
+// The colour of a gradient at `q` from the centre of its box.
+// The gradient line is as long as CSS's: it runs through the centre along dir.
+static inline float4 gradient_color(VOut in, float2 q, float4 in_color, constant Uniforms& u) {
+    float a = in.border;
+    float2 dir = float2(sin(a), -cos(a));
+    float len = abs(in.size.x * sin(a)) + abs(in.size.y * cos(a));
+    float t = clamp(dot(q, dir) / max(len, 1e-4) + 0.5, 0.0, 1.0);
+    return mix(in_color, faded(in.border_color, u), t);
+}
+
+// How much of the pixel at `q` from the centre a box with rounded corners covers.
+static inline float box_coverage(VOut in, float2 q, float scale) {
+    float d = rounded_box(q, in.size * 0.5, corner_radius(q, in.radii)) * scale;
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
 // The colour of a pixel of an instance. A pixel the instance does not cover is
 // clear, which blending leaves as it is. The shader never discards one: that
 // alone makes every pixel slower on Apple's GPUs.
@@ -367,17 +385,21 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         return picture.sample(s, uv) * (coverage * in_color.a);
     }
     if (has(6) && kind == 6) {
-        // The gradient line is as long as CSS's: it runs through the centre along dir.
-        float2 half_gradient = in.size * 0.5;
-        float2 q = in.local - half_gradient;
-        float a = in.border;
-        float2 dir = float2(sin(a), -cos(a));
-        float len = abs(in.size.x * sin(a)) + abs(in.size.y * cos(a));
-        float t = clamp(dot(q, dir) / max(len, 1e-4) + 0.5, 0.0, 1.0);
-        float r = corner_radius(q, in.radii);
-        float d = rounded_box(q, half_gradient, r) * in_scale;
-        float coverage = clamp(0.5 - d, 0.0, 1.0);
-        return mix(in_color, faded(in.border_color, u), t) * coverage;
+        float2 q = in.local - in.size * 0.5;
+        return gradient_color(in, q, in_color, u) * box_coverage(in, q, in_scale);
+    }
+    if (has(10) && kind == 10) {
+        // A letter whose colour is that of a gradient over its box.
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        return gradient_color(in, in.local - in.size * 0.5, in_color, u) * atlas.sample(s, in.uv).r;
+    }
+    if (has(11) && kind == 11) {
+        // What is behind the box, blurred.
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float coverage = box_coverage(in, in.local - in.size * 0.5, in_scale);
+        float2 whole = float2(picture.get_width(), picture.get_height());
+        // By the place on the screen: what is behind lies flat there, however the box is turned.
+        return picture.sample(s, (in.pos.xy - u.b.yz) * u.c.x / whole) * (coverage * in_color.a);
     }
     if (has(9) && kind == 9) {
         float coverage = inset_shadow(in, in_scale);
@@ -477,4 +499,40 @@ static inline float cut_coverage(VOut in, constant Uniforms& u) {
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
                    texture2d<float> emoji [[texture(2)]], constant Uniforms& u [[buffer(1)]]) {
     return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
+}
+
+// A step of a blur, which writes the pixels at the corner of its target: see `StepNumbers` in organza-shell's blur.rs.
+// The numbers are the size of the part that is read, how many of its pixels one written is wide, and how many pairs there
+// are; the axis, and the weight of the middle; and for each two pairs how far from the middle the two
+// places of a pair are, and the weight of each.
+struct StepOut {
+    float4 pos [[position]];
+};
+
+vertex StepOut vs_step(uint vid [[vertex_id]]) {
+    // One triangle, whose half with the square corner is the target.
+    float2 at = float2(float(vid & 1), float(vid >> 1)) * 4.0 - 1.0;
+    return { float4(at, 0.0, 1.0) };
+}
+
+// The picture that is read, at the pixel `p` of it. Past its edges it goes on as in a mirror.
+static inline float4 read_at(texture2d<float> picture, float2 size, float2 p) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 inside = clamp(size - abs(size - abs(p)), 0.5, size - 0.5);
+    return picture.sample(s, inside / float2(picture.get_width(), picture.get_height()));
+}
+
+fragment float4 fs_step(StepOut in [[stage_in]], texture2d<float> picture [[texture(0)]],
+                        constant float4* numbers [[buffer(0)]]) {
+    float2 size = numbers[0].xy;
+    float2 p = in.pos.xy * numbers[0].z;
+    float2 axis = numbers[1].xy;
+    float4 color = read_at(picture, size, p) * numbers[1].z;
+    int pairs = int(numbers[0].w);
+    for (int k = 0; k < pairs; k++) {
+        float4 two = numbers[2 + k / 2];
+        float2 pair = k % 2 == 0 ? two.xy : two.zw;
+        color += (read_at(picture, size, p + axis * pair.x) + read_at(picture, size, p - axis * pair.x)) * pair.y;
+    }
+    return color;
 }

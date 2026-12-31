@@ -34,7 +34,7 @@ jobs:
           node-version: 24
       - run: cargo clippy -p organza-web -p organza-desktop -p organza-terminal --target wasm32-wasip1 --locked
       - if: ${{ !cancelled() }}
-        run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
+        run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --example glass --locked
       - if: ${{ !cancelled() }}
         run: node crates/organza-web/tests/browser.mjs target/wasm32-wasip1/ship/examples "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v7

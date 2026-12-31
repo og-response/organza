@@ -2,7 +2,9 @@
 
 use std::ptr;
 
-use organza::scene::{KIND_ARC, KIND_GLYPH, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
+use organza::scene::{
+    KIND_ARC, KIND_BLUR, KIND_GLYPH, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, LAST_KIND,
+};
 use organza_shell::layers::INSTANCE_SIZE;
 
 use super::gpu::{Format, Gpu, Owned, Texture};
@@ -14,7 +16,7 @@ const fn bit(kind: u32) -> u32 {
 }
 
 /// The set of every kind there is.
-const EVERY: u32 = 0x3ff;
+const EVERY: u32 = (bit(LAST_KIND) << 1) - 1;
 
 /// A shader as it is in `shaders`: the SPIR-V, and what a test makes it from.
 pub struct Shader {
@@ -51,8 +53,11 @@ pub static FRAGMENT: [Shader; 6] = [
     shader!("text", c"shape", bit(KIND_QUAD) | bit(KIND_GLYPH)),
     shader!("shadow", c"shape", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SHADOW)),
     shader!("line", c"shape", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SEGMENT) | bit(KIND_POLY4) | bit(KIND_ARC)),
-    shader!("image", c"shape", bit(KIND_IMAGE)),
+    shader!("image", c"shape", IMAGES),
 ];
+
+/// The shaders of a step of a blur.
+pub static STEP: [Shader; 2] = [shader!("place_step", c"place_step", EVERY), shader!("step", c"blur_step", EVERY)];
 
 /// The indices in [`FRAGMENT`] of the shader for upright calls and of that for turned ones.
 pub const EVERYTHING: usize = 0;
@@ -60,8 +65,8 @@ pub const TURNED: usize = 1;
 /// The index of the first narrow shader.
 const NARROW: usize = 2;
 
-/// The bit of images, which a call of its own draws.
-pub const IMAGES: u32 = bit(KIND_IMAGE);
+/// The bits of images and of blurred pictures, each of which a call of its own draws.
+pub const IMAGES: u32 = bit(KIND_IMAGE) | bit(KIND_BLUR);
 
 /// The index in [`FRAGMENT`] of the shader that draws `kinds` in an upright call: the
 /// first narrow one with all of them, or the one with every kind.
@@ -94,6 +99,8 @@ pub struct Pipelines {
     pub passes: Passes,
     /// One for each of [`FRAGMENT`], made when it is needed first.
     made: [Option<Owned<vk::Pipeline>>; FRAGMENT.len()],
+    /// That of a step of a blur.
+    step: Option<Owned<vk::Pipeline>>,
 }
 
 /// The fields of an instance.
@@ -139,7 +146,16 @@ impl Pipelines {
             |table| table.destroy_pipeline_layout,
         )?;
         let passes = Passes::new(gpu, format, vk::LAYOUT_TRANSFER_SRC)?;
-        Ok(Pipelines { gpu: gpu.clone(), _sampler: sampler, atlases, images, layout, passes, made: Default::default() })
+        Ok(Pipelines {
+            gpu: gpu.clone(),
+            _sampler: sampler,
+            atlases,
+            images,
+            layout,
+            passes,
+            made: Default::default(),
+            step: None,
+        })
     }
 
     pub fn layout(&self) -> vk::PipelineLayout {
@@ -152,8 +168,19 @@ impl Pipelines {
             return Ok(pipeline.raw());
         }
         let vertex = &VERTEX[usize::from(index == TURNED)];
-        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), [vertex, &FRAGMENT[index]])?;
+        let shaders = [vertex, &FRAGMENT[index]];
+        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, true)?;
         Ok(self.made[index].insert(pipeline).raw())
+    }
+
+    /// The pipeline of a step of a blur, for passes that go with `pass`.
+    pub fn step(&mut self, pass: vk::RenderPass) -> Result<vk::Pipeline, Failed> {
+        if let Some(pipeline) = &self.step {
+            return Ok(pipeline.raw());
+        }
+        let [vertex, fragment] = &STEP;
+        let pipeline = pipeline(&self.gpu, self.layout.raw(), pass, [vertex, fragment], false)?;
+        Ok(self.step.insert(pipeline).raw())
     }
 }
 
@@ -171,12 +198,14 @@ fn module(gpu: &Gpu, shader: &Shader) -> Result<Owned<vk::ShaderModule>, Failed>
     )
 }
 
-/// The pipeline of two shaders, for passes that go with `pass`.
+/// The pipeline of two shaders, for passes that go with `pass`: one that lays instances over what is there, or one
+/// that reads none and replaces it.
 fn pipeline(
     gpu: &Gpu,
     layout: vk::PipelineLayout,
     pass: vk::RenderPass,
     shaders: [&Shader; 2],
+    has_instances: bool,
 ) -> Result<Owned<vk::Pipeline>, Failed> {
     let modules = [module(gpu, shaders[0])?, module(gpu, shaders[1])?];
     let stage = |index: usize, stage: u32| vk::StageInfo {
@@ -194,9 +223,9 @@ fn pipeline(
     }
     let input = vk::VertexInputInfo {
         kind: kind::VERTEX_INPUT,
-        binding_count: 1,
+        binding_count: has_instances.into(),
         bindings: &binding,
-        attribute_count: fields.len() as u32,
+        attribute_count: if has_instances { fields.len() as u32 } else { 0 },
         attributes: fields.as_ptr(),
         ..Default::default()
     };
@@ -207,7 +236,7 @@ fn pipeline(
     let samples = vk::SamplesInfo { kind: kind::SAMPLES, samples: vk::ONE_SAMPLE, ..Default::default() };
     // Lays premultiplied colours over what is there.
     let over = vk::BlendTarget {
-        enable: 1,
+        enable: has_instances.into(),
         source: vk::BLEND_ONE,
         target: vk::BLEND_ONE_MINUS_SRC_ALPHA,
         source_alpha: vk::BLEND_ONE,
@@ -264,59 +293,21 @@ fn sampler(gpu: &Gpu) -> Result<Owned<vk::Sampler>, Failed> {
 impl Passes {
     /// The passes for targets of `format`, which are in the layout `after` before and after each.
     pub fn new(gpu: &Gpu, format: Format, after: u32) -> Result<Passes, Failed> {
-        let pass = |load: u32, before: u32| {
-            let target = vk::Attachment {
-                format: format.id(),
-                samples: vk::ONE_SAMPLE,
-                load,
-                store: vk::STORE_KEEP,
-                stencil_load: vk::LOAD_ANY,
-                stencil_store: vk::STORE_ANY,
-                before,
-                after,
-                ..Default::default()
-            };
-            let colour = vk::AttachmentReference { index: 0, layout: vk::LAYOUT_COLOUR_TARGET };
-            let subpass = vk::Subpass { colour_count: 1, colours: &colour, ..Default::default() };
-            // The target was copied from before, and is after.
-            let drawn = vk::ACCESS_COLOUR_READ | vk::ACCESS_COLOUR_WRITE;
-            let dependencies = [
-                vk::Dependency {
-                    from: vk::EXTERNAL,
-                    to: 0,
-                    from_stages: vk::STAGE_TRANSFER | vk::STAGE_COLOUR_OUTPUT,
-                    to_stages: vk::STAGE_COLOUR_OUTPUT,
-                    from_access: vk::ACCESS_COLOUR_WRITE,
-                    to_access: drawn,
-                    flags: 0,
-                },
-                vk::Dependency {
-                    from: 0,
-                    to: vk::EXTERNAL,
-                    from_stages: vk::STAGE_COLOUR_OUTPUT,
-                    to_stages: vk::STAGE_TRANSFER,
-                    from_access: drawn,
-                    to_access: vk::ACCESS_TRANSFER_READ,
-                    flags: 0,
-                },
-            ];
-            let info = vk::RenderPassInfo {
-                kind: kind::RENDER_PASS,
-                attachment_count: 1,
-                attachments: &target,
-                subpass_count: 1,
-                subpasses: &subpass,
-                dependency_count: dependencies.len() as u32,
-                dependencies: dependencies.as_ptr(),
-                ..Default::default()
-            };
-            // SAFETY: the description is whole, and all it points at outlives the call.
-            gpu.own(
-                "vkCreateRenderPass",
-                |table, device, out| unsafe { (table.create_render_pass)(device, &info, ptr::null(), out) },
-                |table| table.destroy_render_pass,
-            )
+        // The target was copied from before, and is after.
+        let drawn = vk::ACCESS_COLOUR_READ | vk::ACCESS_COLOUR_WRITE;
+        let before = vk::Dependency {
+            from_stages: vk::STAGE_TRANSFER | vk::STAGE_COLOUR_OUTPUT,
+            from_access: vk::ACCESS_COLOUR_WRITE,
+            to_access: drawn,
+            ..BEFORE
         };
+        let then = vk::Dependency {
+            to_stages: vk::STAGE_TRANSFER,
+            from_access: drawn,
+            to_access: vk::ACCESS_TRANSFER_READ,
+            ..THEN
+        };
+        let pass = |load: u32, layout: u32| pass(gpu, format, load, [layout, after], [before, then]);
         Ok(Passes { keep: pass(vk::LOAD_KEEP, after)?, clear: pass(vk::LOAD_CLEAR, vk::LAYOUT_UNDEFINED)? })
     }
 
@@ -327,23 +318,110 @@ impl Passes {
         view: vk::ImageView,
         size: (usize, usize),
     ) -> Result<Owned<vk::Framebuffer>, Failed> {
-        let info = vk::FramebufferInfo {
-            kind: kind::FRAMEBUFFER,
-            pass: self.clear.raw(),
-            count: 1,
-            views: &view,
-            width: size.0 as u32,
-            height: size.1 as u32,
-            layers: 1,
-            ..Default::default()
-        };
-        // SAFETY: the description is whole, and the view is one of the device's.
-        gpu.own(
-            "vkCreateFramebuffer",
-            |table, device, out| unsafe { (table.create_framebuffer)(device, &info, ptr::null(), out) },
-            |table| table.destroy_framebuffer,
-        )
+        framebuffer(gpu, self.clear.raw(), view, size)
     }
+}
+
+/// What a pass that draws waits for, and what waits for it.
+const BEFORE: vk::Dependency = vk::Dependency {
+    from: vk::EXTERNAL,
+    to: 0,
+    from_stages: 0,
+    to_stages: vk::STAGE_COLOUR_OUTPUT,
+    from_access: 0,
+    to_access: 0,
+    flags: 0,
+};
+const THEN: vk::Dependency = vk::Dependency {
+    from: 0,
+    to: vk::EXTERNAL,
+    from_stages: vk::STAGE_COLOUR_OUTPUT,
+    to_stages: 0,
+    from_access: 0,
+    to_access: 0,
+    flags: 0,
+};
+
+/// The pass of a step of a blur. It writes every pixel that is read later into a texture of `format` that
+/// shaders have read, and will read.
+pub fn step_pass(gpu: &Gpu, format: Format) -> Result<Owned<vk::RenderPass>, Failed> {
+    let before = vk::Dependency {
+        from_stages: vk::STAGE_FRAGMENT | vk::STAGE_COLOUR_OUTPUT | vk::STAGE_TRANSFER,
+        from_access: vk::ACCESS_COLOUR_WRITE | vk::ACCESS_TRANSFER_WRITE,
+        to_access: vk::ACCESS_COLOUR_WRITE,
+        ..BEFORE
+    };
+    let then = vk::Dependency {
+        to_stages: vk::STAGE_FRAGMENT,
+        from_access: vk::ACCESS_COLOUR_WRITE,
+        to_access: vk::ACCESS_SHADER_READ,
+        ..THEN
+    };
+    pass(gpu, format, vk::LOAD_ANY, [vk::LAYOUT_UNDEFINED, vk::LAYOUT_SHADER_READ], [before, then])
+}
+
+/// A pass that draws into a target of `format`, which has the first of `layouts` before and the second after.
+fn pass(
+    gpu: &Gpu,
+    format: Format,
+    load: u32,
+    layouts: [u32; 2],
+    dependencies: [vk::Dependency; 2],
+) -> Result<Owned<vk::RenderPass>, Failed> {
+    let target = vk::Attachment {
+        format: format.id(),
+        samples: vk::ONE_SAMPLE,
+        load,
+        store: vk::STORE_KEEP,
+        stencil_load: vk::LOAD_ANY,
+        stencil_store: vk::STORE_ANY,
+        before: layouts[0],
+        after: layouts[1],
+        ..Default::default()
+    };
+    let colour = vk::AttachmentReference { index: 0, layout: vk::LAYOUT_COLOUR_TARGET };
+    let subpass = vk::Subpass { colour_count: 1, colours: &colour, ..Default::default() };
+    let info = vk::RenderPassInfo {
+        kind: kind::RENDER_PASS,
+        attachment_count: 1,
+        attachments: &target,
+        subpass_count: 1,
+        subpasses: &subpass,
+        dependency_count: dependencies.len() as u32,
+        dependencies: dependencies.as_ptr(),
+        ..Default::default()
+    };
+    // SAFETY: the description is whole, and all it points at outlives the call.
+    gpu.own(
+        "vkCreateRenderPass",
+        |table, device, out| unsafe { (table.create_render_pass)(device, &info, ptr::null(), out) },
+        |table| table.destroy_render_pass,
+    )
+}
+
+/// What a pass that goes with `pass` draws through into the picture of `size` that `view` sees.
+pub fn framebuffer(
+    gpu: &Gpu,
+    pass: vk::RenderPass,
+    view: vk::ImageView,
+    size: (usize, usize),
+) -> Result<Owned<vk::Framebuffer>, Failed> {
+    let info = vk::FramebufferInfo {
+        kind: kind::FRAMEBUFFER,
+        pass,
+        count: 1,
+        views: &view,
+        width: size.0 as u32,
+        height: size.1 as u32,
+        layers: 1,
+        ..Default::default()
+    };
+    // SAFETY: the description is whole, and the view is one of the device's.
+    gpu.own(
+        "vkCreateFramebuffer",
+        |table, device, out| unsafe { (table.create_framebuffer)(device, &info, ptr::null(), out) },
+        |table| table.destroy_framebuffer,
+    )
 }
 
 /// The descriptor sets of one layout: what a draw call reads its textures through.

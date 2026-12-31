@@ -17,6 +17,7 @@ mod alloc;
 mod atlas;
 mod bitmap;
 mod blocks;
+mod blur;
 #[cfg(target_os = "macos")]
 mod clipboard;
 mod coretext;

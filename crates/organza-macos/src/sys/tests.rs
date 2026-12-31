@@ -401,6 +401,8 @@ const SDK: &[(&str, i128)] = &[
     ("MTLBlendFactorOneMinusSourceAlpha", 5),
     ("MTLDataTypeUInt", 33),
     ("MTLCompareFunctionGreater", 4),
+    ("MTLLoadActionDontCare", 0),
+    ("MTLLoadActionLoad", 1),
     ("MTLLoadActionClear", 2),
     ("MTLStoreActionDontCare", 0),
     ("MTLStoreActionStore", 1),

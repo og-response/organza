@@ -13,6 +13,7 @@
 //!   [`Ui::layer_changes`] says changed, and one texture per image.
 //! - `calls`: the numbers of every draw call, in one buffer that is written when one of them changes.
 //! - `painter`: a frame. It binds the target, clears it, and makes one draw call for each item of the plan.
+//! - `blur`: what blurs the picture behind a box, in the middle of a frame.
 //! - `screen`: the swap chain of a window.
 //!
 //! The vertex shader cuts each box to its clips, as their edges lie along the pixels: no
@@ -32,6 +33,7 @@
 //! window may wait for the display.
 
 mod arriving;
+mod blur;
 mod calls;
 pub(crate) mod gpu;
 mod layers;
@@ -292,7 +294,7 @@ impl Renderer {
         painter.gpu.check_size(size)?;
         let texture = painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
         let view = painter.gpu.target(&texture)?;
-        let target = Target { view: &view, size, clear: self.clear, damage: None };
+        let target = Target { view: &view, texture: &texture, size, clear: self.clear, damage: None };
         painter.draw(ui, [&self.mask, &self.colour], &target)?;
         painter.gpu.read(&texture, [0, 0, size.0, size.1])
     }
@@ -321,7 +323,8 @@ impl Renderer {
         };
         let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, Some(1)).draw);
         let damage = damage(offscreen.partial.as_ref(), draw.as_deref());
-        let target = Target { view: &offscreen.view, size, clear: self.clear, damage };
+        let (view, texture) = (&offscreen.view, &offscreen.texture);
+        let target = Target { view, texture, size, clear: self.clear, damage };
         painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.offscreen = Some(offscreen);
         painter.gpu.finish()
@@ -383,10 +386,10 @@ impl Window {
         let Changes { copy, draw, new } = changes.unwrap_or_default();
         screen.take_from_last(&painter.gpu, &copy)?;
         let damage = damage(self.partial.as_ref(), draw.as_deref());
-        let drawn = painter.draw(ui, atlases, &Target { view: &view, size, clear, damage });
+        let texture = Texture::of_window(screen.buffer(0)?);
+        let drawn = painter.draw(ui, atlases, &Target { view: &view, texture: &texture, size, clear, damage });
         #[cfg(test)]
         {
-            let texture = Texture::of_window(screen.buffer(0)?);
             // A device that is gone reads nothing. Showing the frame has to find that, as it does outside of tests.
             self.last = painter.gpu.read(&texture, [0, 0, size.0, size.1]).ok();
         }

@@ -63,8 +63,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Tools for a running app** (`organza-devtools`): an inspector, and an MCP server by which an AI agent reads the page,
   clicks, types and takes pictures.
 - **Paint**: colours, borders, rounded corners, shadows (several on one element, and
-  inset ones), linear gradients, opacity and transforms
-  (move, scale and rotate).
+  inset ones), linear gradients on boxes and on text, a blur of what is behind an
+  element (frosted glass), opacity and transforms (move, scale and rotate).
 - **States**: hover, pressed and focus paints, the text colour among them, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
   and wheel handlers on any node. Keys that no node uses reach the app.
@@ -108,8 +108,6 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 - Linux: the window, on Wayland and X11, runs in CI with a software GPU, and was not yet
   tried on a desktop with a real GPU.
-- Backdrop blur.
-- Gradient text.
 
 ## Speed
 
