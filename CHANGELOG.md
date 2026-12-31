@@ -237,6 +237,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   with all that belongs to them, moved between disks and put in the Trash or the Recycle Bin, and nothing is ever
   written over. `Moved` says whether the original is gone, and `clear_unfinished` removes the copies of a program that
   was killed.
+- `copy` and `relocate` in `organza-files` copy the small files of a folder several at a time on Windows and Linux, unless
+  a disk has a head to move. On Windows `relocate` also waits for them side by side.
 - `delete` in `organza-files`: a file or a folder removed for good, with all that is in it. It says what is gone and what
   could not be removed, goes on with the rest, and stops when it is told to. It follows no link, also not one that
   another program puts in the place of a folder while it runs, so nothing outside of the folder is removed.

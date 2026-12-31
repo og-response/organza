@@ -32,7 +32,7 @@ fn from_mounts(table: &[u8]) -> Vec<Disk> {
 }
 
 /// The table writes a space, a tab, a line end and a `\` as a `\` with three digits.
-fn unwritten(path: &[u8]) -> Vec<u8> {
+pub(super) fn unwritten(path: &[u8]) -> Vec<u8> {
     let (mut out, mut at) = (Vec::with_capacity(path.len()), 0);
     while at < path.len() {
         let digits = path.get(at + 1..at + 4).filter(|_| path[at] == b'\\');
