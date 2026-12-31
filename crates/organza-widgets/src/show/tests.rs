@@ -7,7 +7,7 @@ use std::rc::Rc;
 use organza::scene::KIND_QUAD;
 use organza::style::{Dimension, Display, Overflow};
 use organza::{
-    AccessNode, AccessValue, El, Event, Key, NodeId, Point, Rect, Role, Slot, Ui, View, div, point, rgb, text,
+    AccessNode, AccessValue, El, Event, Key, NodeId, Overlay, Point, Rect, Role, Slot, Ui, View, div, point, rgb, text,
 };
 
 use crate::test_support::*;
@@ -192,11 +192,11 @@ fn a_row_at_rest_is_moved_by_hand() {
         let mut film = Film::with_motion(div().w(400.).flex_col().child(row), reduced);
         film.go(0.5);
         assert!(film.rests());
-        assert_eq!((left(&film, "One"), left(&film, "Two")), (0., 182.), "side by side");
+        assert_eq!((left(&film, "One"), left(&film, "Two")), (6., 188.), "side by side");
         film.point_at(200., 10.);
         film.ui.dispatch(Event::Scroll { pos: point(200., 10.), delta: point(50., 5.) });
         film.go(0.5);
-        assert!(near(left(&film, "Two"), 132.) && film.rests(), "{}", left(&film, "Two"));
+        assert!(near(left(&film, "Two"), 138.) && film.rests(), "{}", left(&film, "Two"));
     }
 }
 
@@ -213,7 +213,7 @@ fn a_row_at_rest_that_gets_another_width_has_its_items_in_it() {
             film.go(0.);
             for name in NEWS {
                 let at = film.at(name);
-                let seen = (at.x + at.w).min(wide) - at.x.max(0.);
+                let seen = (at.x + at.w).min(wide - 6.) - at.x.max(6.);
                 let id = film.named(name).unwrap().id;
                 let shows = film.ui.paint(film.ui.parent(id).unwrap()).unwrap().opacity;
                 assert!(near(shows * 96., seen.clamp(0., 96.)), "{name} at {at:?} in {wide} shows by {shows}");
@@ -248,41 +248,61 @@ fn a_row_at_rest_whose_items_get_another_width_is_put_anew() {
     }
 }
 
+/// The box that cuts the items of a row. Each of them is a layer of its own.
+fn cuts(film: &Film, item: &str) -> Rect {
+    let mut at = film.named(item).unwrap().id;
+    while film.ui.style(at).unwrap().overflow.x != Overflow::Hidden {
+        at = film.ui.parent(at).unwrap();
+    }
+    film.ui.bounds(at).unwrap()
+}
+
 #[test]
 fn an_item_with_the_focus_has_its_whole_ring_in_view() {
     for (speed, reduced) in [(60., false), (60., true), (0., false)] {
         let row = theme().endless_row(NEWS.map(|name| theme().button(name).w(150.)), speed);
-        let below = theme().button("Below");
-        let page = div().size_full().p(10.).flex_col().child(div().w(300.).flex_col().child(row)).child(below);
+        let page = div().size_full().p(10.).flex_col().child(div().w(300.).flex_col().child(row));
         let mut film = Film::with_motion(page, reduced);
-        let (one, below) = (film.at("One"), film.at("Below"));
-        assert!(one.y == 10. && near(below.y, 10. + one.h), "the room for the ring takes none of the page: {below:?}");
         film.go(1.);
         for name in NEWS {
             film.ui.focus_next();
             film.go(1.5);
-            // Each item is a layer of its own, which the box around all of them cuts.
-            let item = film.at(name);
-            let mut cut = film.named(name).unwrap().id;
-            while film.ui.style(cut).unwrap().overflow.x != Overflow::Hidden {
-                cut = film.ui.parent(cut).unwrap();
-            }
-            let cut = film.ui.bounds(cut).unwrap();
+            let (item, cut) = (film.at(name), cuts(&film, name));
             assert!(film.shows(theme().focus), "{name}");
             let sides = cut.x <= item.x - 4. && item.x + item.w + 4. <= cut.x + cut.w;
             let ends = cut.y <= item.y - 4. && item.y + item.h + 4. <= cut.y + cut.h;
             assert!(sides && ends, "{name} at {item:?} in {cut:?}");
-            assert!(item.x >= 9.5 && item.x + item.w <= 310.5, "{name} at {item:?}");
         }
     }
 }
 
 #[test]
-fn the_room_for_the_ring_of_an_item_is_nothing_to_scroll_to() {
-    let page = Slot::default();
-    let row = theme().endless_row(NEWS.map(|name| theme().button(name)), 0.);
-    let film = Film::of(div().slot(&page).h(56.).overflow_y_scroll().flex_col().child(div().h(20.)).child(row));
-    assert_eq!(film.ui.max_scroll(page.get().unwrap()), Some(0.));
+fn a_row_leaves_the_place_around_it_to_others() {
+    let (log, place) = (Log::default(), Slot::default());
+    let button = |name: &'static str| {
+        let log = log.clone();
+        theme().button(name).on_click(move |_, _| log.borrow_mut().push(name))
+    };
+    let row = theme().endless_row(NEWS.map(|name| theme().button(name).w(150.)), 0.);
+    let middle = div().flex_row().child(button("Left"));
+    let middle = middle.child(div().slot(&place).w(200.).flex_col().child(row)).child(button("Right"));
+    let page = div().flex_col().items_start().child(button("Above").w(300.)).child(middle);
+    let mut film = Film::of(page.child(button("Below").w(300.)));
+    let r = film.ui.bounds(place.get().unwrap()).unwrap();
+    film.ui.dispatch(Event::Scroll { pos: point(r.x + 50., r.y + 20.), delta: point(40., 0.) });
+    film.go(0.5);
+    let (x, y) = (r.x + 100., r.y + r.h / 2.);
+    for by_key in [false, true] {
+        if by_key {
+            film.ui.focus_visible(film.named("Two").unwrap().id);
+            film.go(0.5);
+        }
+        assert_eq!(cuts(&film, "Two"), r, "nothing is drawn beside the row");
+        for at in [point(x, r.y - 1.), point(x, r.y + r.h + 1.), point(r.x - 1., y), point(r.x + r.w + 1., y)] {
+            film.click(at);
+        }
+        assert_eq!(std::mem::take(&mut *log.borrow_mut()), ["Above", "Below", "Left", "Right"]);
+    }
 }
 
 #[test]
@@ -556,6 +576,54 @@ fn a_button_turned_off_or_hidden_while_it_is_held_confirms_nothing() {
         film.press(at);
         film.go(1.2);
         assert_eq!(count.get(), 1, "it can be held again");
+    }
+}
+
+#[test]
+fn a_release_over_a_button_that_was_off_for_a_moment_is_no_press() {
+    for reduced in [false, true] {
+        let (mut film, count, at) = held(reduced);
+        let id = film.named("Delete").unwrap().id;
+        film.press(at);
+        film.go(0.3);
+        film.ui.set_disabled(id, true);
+        film.go(0.3);
+        film.ui.set_disabled(id, false);
+        film.go(0.1);
+        film.release(at);
+        film.go(0.5);
+        assert!(!fills(&film) && film.rests(), "nobody presses it");
+        film.click(at);
+        film.go(2.);
+        assert_eq!(count.get(), 0, "a short press is none, reduced: {reduced}");
+        assert!(film.ui.access_press(id));
+        film.go(1.1);
+        assert!(film.ui.access_press(id));
+        assert_eq!(count.get(), 1, "one of a screen reader still is");
+    }
+}
+
+/// No click comes of such a release, and the next one is a press by a screen reader.
+#[test]
+fn a_press_that_ends_over_a_button_that_is_off_or_covered_leaves_nothing() {
+    for covered in [false, true] {
+        let (mut film, count, at) = held(false);
+        let id = film.named("Delete").unwrap().id;
+        film.press(at);
+        film.go(0.3);
+        let overlay = Overlay { modal: true, ..Default::default() };
+        let over = covered.then(|| film.ui.open_overlay(div().size_full(), overlay));
+        film.ui.set_disabled(id, !covered);
+        film.go(0.1);
+        film.release(at);
+        film.ui.set_disabled(id, false);
+        over.into_iter().for_each(|over| film.ui.close_overlay(over));
+        film.go(1.);
+        assert!(film.rests() && !fills(&film));
+        assert!(film.ui.access_press(id));
+        film.go(1.1);
+        assert!(film.ui.access_press(id));
+        assert_eq!(count.get(), 1, "covered: {covered}");
     }
 }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use organza::{Canvas, Corners, Cursor, El, Key, Lasting, Local, Rect, Role, Slot, Ui, canvas, div, point, text};
 
-use super::has_focus;
+use super::holds;
 use crate::Theme;
 use crate::callback::Callback;
 use crate::effects::follow::{Moves, Spring, run};
@@ -232,7 +232,8 @@ impl Lasting for Bar {
             self.stop_at(ui, self.stop.get().min(last));
         }
         // An icon that was taken away with the focus does not say that it has left.
-        if self.on[FOCUS].get() && !self.items.get().iter().filter_map(Slot::get).any(|item| has_focus(ui, item)) {
+        let focused = |item| holds(ui, item, ui.focused());
+        if self.on[FOCUS].get() && !self.items.get().iter().filter_map(Slot::get).any(focused) {
             self.turn(ui, FOCUS, None);
         }
         self.named.set(None);

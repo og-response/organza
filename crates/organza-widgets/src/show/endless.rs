@@ -4,10 +4,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::style::{Contain, LengthPercentageAuto, Rect};
 use organza::{El, Lasting, Local, Slot, Ui, div, point};
 
-use super::{has_focus, roll};
+use super::{holds, roll};
 use crate::Theme;
 use crate::effects::follow::{Moves, Spring};
 use crate::glance::on_width;
@@ -17,7 +16,7 @@ use crate::value::Given;
 const GAP: f32 = 32.;
 /// An item fades as less than this much of it is in view, or as less than all of a narrow one.
 const FADE: f32 = 96.;
-/// How far the row is seen around its items, so that the focus ring of one is not cut.
+/// The room around the items in the row, so that the focus ring of one is not cut.
 const RING: f32 = 6.;
 
 /// Who has the row stand still: the pointer on it, or the keyboard's focus in it.
@@ -162,7 +161,7 @@ impl Lasting for Row {
         self.items.take(&next.items);
         self.speed.set(next.speed.get());
         // An item that was taken away with the focus does not say that it has left.
-        if self.held[FOCUS].get() && !self.view.get().is_some_and(|view| has_focus(ui, view)) {
+        if self.held[FOCUS].get() && !self.view.get().is_some_and(|view| holds(ui, view, ui.focused())) {
             self.hold(ui, FOCUS, false);
         }
         self.play(ui);
@@ -175,8 +174,8 @@ impl Theme {
     /// slows down and stands while the pointer is on it, and stands at once while the keyboard's focus is in it. An item
     /// that gets the focus comes into view. A wheel that goes sideways moves it by hand. No item is there twice, so a screen
     /// reader says each of them once, and buttons in it work. An item fades as it leaves at the edge. The row is as wide as
-    /// its place. While it goes it asks for frames, so have one on a page at most. Out of view and with reduced motion it
-    /// stands still, and with speed 0.
+    /// its place, and has 6 px of room around its items for the focus ring of one. While it goes it asks for frames, so
+    /// have one on a page at most. Out of view and with reduced motion it stands still, and with speed 0.
     ///
     /// ```
     /// use organza::text;
@@ -221,29 +220,17 @@ impl Theme {
         let items: Vec<El> = items.collect();
         let items = div().relative().flex_row().flex_shrink_0().items_center().gap(GAP).children(items).child(sized());
         // A box that cuts may get as low as nothing in a full column, so it is in one that keeps its height.
-        let cut = div()
-            .slot(&view)
-            .flex_row()
-            .flex_shrink_0()
-            .p(RING)
-            .style(|s| {
-                let out = LengthPercentageAuto::Length(-RING);
-                s.margin = Rect { left: out, right: out, top: out, bottom: out };
-            })
-            .overflow_hidden()
-            .child(items)
-            .animate_own(Duration::ZERO, move |ui, _, _| {
-                // The first frame shows the items where they are in the next one.
-                ui.layout();
-                started.get().put(ui);
-                started.get().play(ui);
-            });
+        let cut = div().slot(&view).flex_row().flex_shrink_0().p(RING).overflow_hidden().child(items);
+        let cut = cut.animate_own(Duration::ZERO, move |ui, _, _| {
+            // The first frame shows the items where they are in the next one.
+            ui.layout();
+            started.get().put(ui);
+            started.get().play(ui);
+        });
         div()
             .local(&row)
             .flex_col()
             .min_w_0()
-            // What is seen around the items is nothing to scroll to.
-            .style(|s| s.contain = Contain::PAINT)
             .child(cut)
             .child(sized())
             .on_hover(move |ui, _, inside| {

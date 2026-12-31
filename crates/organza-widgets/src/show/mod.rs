@@ -32,9 +32,8 @@ const LOOK: Duration = Duration::from_secs(1);
 /// it goes on.
 type Step = Rc<dyn Fn(&mut Ui, NodeId, Option<f32>) -> bool>;
 
-/// Whether the focus is on the node, or on one in it.
-fn has_focus(ui: &Ui, id: NodeId) -> bool {
-    let mut at = ui.focused();
+/// Whether `at` is the node `id`, or one in it.
+fn holds(ui: &Ui, id: NodeId, mut at: Option<NodeId>) -> bool {
     while at.is_some_and(|at| at != id) {
         at = at.and_then(|at| ui.parent(at));
     }

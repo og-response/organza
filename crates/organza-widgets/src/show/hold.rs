@@ -10,6 +10,7 @@ use organza::{
     div, text,
 };
 
+use super::holds;
 use crate::Theme;
 use crate::button::{PADDING, ink_on};
 use crate::callback::Callback;
@@ -121,11 +122,10 @@ impl Hold {
         });
     }
 
-    /// Whether the app has disabled or hidden the button since it was pressed. It is then empty again, and no click comes.
+    /// Whether the app has disabled or hidden the button since it was pressed. It is then empty again.
     fn is_off(self: &Rc<Self>, ui: &mut Ui) -> bool {
         let off = self.root.get().is_none_or(|root| ui.disabled(root) || !is_shown(ui, root));
         if off {
-            self.clicks.set(false);
             self.stop(ui);
         }
         off
@@ -182,8 +182,8 @@ impl Hold {
     }
 
     /// One step of a press by the pointer, which is on the button when `inside`.
-    fn drag(self: &Rc<Self>, ui: &mut Ui, phase: DragPhase, inside: bool) {
-        match phase {
+    fn drag(self: &Rc<Self>, ui: &mut Ui, event: &DragEvent, inside: bool) {
+        match event.phase {
             DragPhase::Start => {
                 self.clicks.set(true);
                 self.begin(ui, State::Held);
@@ -193,9 +193,9 @@ impl Hold {
                 if self.state.get() == State::Held {
                     self.stop(ui);
                 }
-                if phase == DragPhase::End && !inside {
-                    // A release beside the button is no click.
-                    self.clicks.set(false);
+                if event.phase == DragPhase::End {
+                    // No click comes of a release beside the button, or while it is off, hidden or under something else.
+                    self.clicks.set(self.root.get().is_some_and(|root| holds(ui, root, ui.hit_test(event.pos))));
                 }
             }
         }
@@ -280,7 +280,7 @@ impl Theme {
             .on_drag(move |ui, id, event: DragEvent| {
                 let size = ui.layout_size(id).unwrap_or_default();
                 let inside = Rect::new(0., 0., size.w, size.h).contains(event.local);
-                drag.get().drag(ui, event.phase, inside);
+                drag.get().drag(ui, &event, inside);
             })
             .on_key(move |ui, _, key| {
                 let hold = keys.get();

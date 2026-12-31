@@ -299,7 +299,7 @@ pub fn page(ui: &mut Ui) {
         .bg(theme.background)
         .flex_col()
         .px(44.)
-        .pt(74.)
+        .pt(62.)
         .pb(18.)
         .gap(20.)
         .child(theme.endless_row(news, 36.))
