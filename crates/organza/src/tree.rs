@@ -1008,6 +1008,8 @@ pub struct Ui {
     pub(crate) glass_nodes: Vec<NodeId>,
     /// Whether the platform draws the glass.
     pub(crate) native_glass: bool,
+    /// Whether the glass is dark, when the page said so.
+    pub(crate) dark_glass: Option<bool>,
     /// The window around the page: its zoom, and what the page asks of it.
     pub(crate) window: crate::window::Window,
     /// The parts of the page that follow from a state.
@@ -1104,6 +1106,7 @@ impl Ui {
             moving: Vec::new(),
             glass_nodes: Vec::new(),
             native_glass: false,
+            dark_glass: None,
             window: Default::default(),
             views: Default::default(),
         };

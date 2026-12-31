@@ -9,7 +9,8 @@ use organza_shell::partial::Copy;
 use super::gpu::{Gpu, Loss, Signal, Texture, adapter};
 use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
-use crate::sys::{Handle, Hwnd};
+use crate::sys::dcomp::*;
+use crate::sys::{Handle, Hwnd, IUnknown};
 
 /// The buffers of a window that has `ahead` frames wait for the display: one more is shown.
 pub fn buffers(ahead: u32) -> u32 {
@@ -25,8 +26,56 @@ pub enum Shown {
     Covered,
 }
 
+/// Shows a swap chain in a window over what the compositor has behind it, until it is dropped.
+struct Composed {
+    device: Com<IDCompositionDevice>,
+    target: Com<IDCompositionTarget>,
+}
+
+impl Composed {
+    fn new(gpu: &Gpu, hwnd: Hwnd, chain: &IDXGISwapChain1) -> Result<Composed, Failed> {
+        let dxgi = gpu.device.cast::<IDXGIDevice>()?;
+        // SAFETY: the device and the window are alive, each call writes the interface that is asked for, and the
+        // visual and the target hold what they are given.
+        unsafe {
+            let device = Com::<IDCompositionDevice>::made("DCompositionCreateDevice", |out| {
+                DCompositionCreateDevice(&raw const *dxgi, &IDCompositionDevice::IID, out.cast())
+            })?;
+            let target = Com::made("CreateTargetForHwnd", |out| device.CreateTargetForHwnd(hwnd, 1, out))?;
+            let visual = Com::<IDCompositionVisual>::made("CreateVisual", |out| device.CreateVisual(out))?;
+            let content: *const IUnknown = ptr::from_ref(chain).cast();
+            visual.SetContent(content).ok("SetContent")?;
+            let composed = Composed { device, target };
+            composed.show(&raw const *visual)?;
+            Ok(composed)
+        }
+    }
+
+    /// Shows `visual`, which is alive or null, for nothing.
+    ///
+    /// # Safety
+    ///
+    /// `visual` is as said.
+    unsafe fn show(&self, visual: *const IDCompositionVisual) -> Result<(), Failed> {
+        // SAFETY: the caller vouches for the visual, and the other call takes nothing.
+        unsafe {
+            self.target.SetRoot(visual).ok("SetRoot")?;
+            self.device.Commit().ok("Commit")
+        }
+    }
+}
+
+impl Drop for Composed {
+    fn drop(&mut self) {
+        // SAFETY: a target takes no visual. When the call fails, the compositor lets go with the device.
+        let _ = unsafe { self.show(ptr::null()) };
+    }
+}
+
 /// The swap chain of one window.
 pub struct Screen {
+    /// What shows the swap chain, when the window is seen through. It goes before the swap chain.
+    composed: Option<Composed>,
     /// What `chain` draws into: the buffer that is not shown. Made on the first frame of a size.
     target: Option<Com<ID3D11RenderTargetView>>,
     chain: Com<IDXGISwapChain2>,
@@ -46,8 +95,8 @@ pub struct Screen {
 impl Screen {
     /// The swap chain of `hwnd`, with buffers of `size`, which is not zero. With
     /// `keeps` a buffer has the pixels that it was last drawn with. No more than
-    /// `ahead` frames wait for the display.
-    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool, ahead: u32) -> io::Result<Screen> {
+    /// `ahead` frames wait for the display. With `glass` the window is seen through where a buffer is.
+    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool, ahead: u32, glass: bool) -> io::Result<Screen> {
         let (adapter, _) = adapter(&gpu.device)?;
         // SAFETY: the adapter came from a factory, which is its parent.
         let factory = unsafe {
@@ -62,18 +111,25 @@ impl Screen {
             samples: ONE_SAMPLE,
             usage: USAGE_RENDER_TARGET_OUTPUT,
             buffers: buffers(ahead),
-            scaling: SCALING_NONE,
+            scaling: if glass { SCALING_STRETCH } else { SCALING_NONE },
             effect: if keeps { SWAP_EFFECT_FLIP_SEQUENTIAL } else { SWAP_EFFECT_FLIP_DISCARD },
-            alpha: ALPHA_MODE_IGNORE,
+            alpha: if glass { ALPHA_MODE_PREMULTIPLIED } else { ALPHA_MODE_IGNORE },
             flags,
         };
         let device: *const _ = &raw const **gpu.device;
         // SAFETY: the device and the window are alive, and the description is whole.
         let chain = unsafe {
-            Com::made("CreateSwapChainForHwnd", |out| {
-                factory.CreateSwapChainForHwnd(device, hwnd, &desc, ptr::null(), ptr::null_mut(), out)
-            })
+            if glass {
+                Com::made("CreateSwapChainForComposition", |out| {
+                    factory.CreateSwapChainForComposition(device, &desc, ptr::null_mut(), out)
+                })
+            } else {
+                Com::made("CreateSwapChainForHwnd", |out| {
+                    factory.CreateSwapChainForHwnd(device, hwnd, &desc, ptr::null(), ptr::null_mut(), out)
+                })
+            }
         }?;
+        let composed = if glass { Some(Composed::new(gpu, hwnd, &chain)?) } else { None };
         let chain = chain.cast::<IDXGISwapChain2>()?;
         // SAFETY: the swap chain was made with the flag that both calls need, and the second gives a handle to close.
         let ready = unsafe {
@@ -82,7 +138,24 @@ impl Screen {
             Signal(chain.GetFrameLatencyWaitableObject())
         };
         let (loss, covered, around) = (gpu.loss(), Cell::new(false), Cell::new(None));
-        Ok(Screen { target: None, chain, factory, ready, loss, size, buffers: buffers(ahead), covered, around, flags })
+        Ok(Screen {
+            composed,
+            target: None,
+            chain,
+            factory,
+            ready,
+            loss,
+            size,
+            buffers: buffers(ahead),
+            covered,
+            around,
+            flags,
+        })
+    }
+
+    /// Whether what is behind the window shows through where a frame has no colour.
+    pub fn is_seen_through(&self) -> bool {
+        self.composed.is_some()
     }
 
     /// What is signalled when the window takes another frame.
@@ -164,11 +237,12 @@ impl Screen {
     /// differs from the last frame shown, and is empty when anything may.
     ///
     /// The system may show the window with a new size before it has the frame of that size.
-    /// What the last frame does not reach has the colour `around` then, and would be black without it.
+    /// What the last frame does not reach has the colour `around` then, and would be black without it. A window that
+    /// is seen through shows its glass there.
     pub fn show(&self, changed: &[Rect], around: [f32; 4]) -> Result<Shown, Failed> {
         // The buffers take a colour out of range as the nearest one, and this call takes none.
         let around = around.map(|part| part.clamp(0., 1.));
-        if self.around.replace(Some(around)) != Some(around) {
+        if self.composed.is_none() && self.around.replace(Some(around)) != Some(around) {
             // SAFETY: the call reads four numbers. The next frame brings the colour with it.
             unsafe { self.chain.SetBackgroundColor(&around) }.ok("SetBackgroundColor")?;
         }

@@ -3216,7 +3216,9 @@ scroll area scrolls down only. For a sideways or two-way scroll, put
 
 `El::glass` puts the system's own material behind a node. On macOS 26 and newer
 `Glass::Panel` is Liquid Glass, and on an older macOS the sidebar material.
-`Glass::Window` is the back of the window, which shows what is behind the window, blurred.
+`Glass::Window` is the back of the window, which shows what is behind the window, blurred. Windows 11 has
+a material for the whole window from version 22H2 on, acrylic, and shows it for both.
+`Ui::has_glass` says whether the system has any.
 
 ```rust
 use organza::{El, Glass, div, rgba};
@@ -3228,16 +3230,20 @@ fn page(sidebar: El, main: El) -> El {
 ```
 
 The buttons, fields and text on it are still drawn by Organza. The background, gradient
-and shadow of a glass node are drawn only where the system has no glass: on Windows,
+and shadow of a glass node are drawn only where the system has no glass: on an older Windows,
 on Linux and without a window. Know these limits:
 
 - The glass is under the whole page. It does not blur what Organza draws, which
   [`backdrop_blur`](#frosted-glass) does, and a background that another node paints there covers it. Put the page's colour in `WindowOptions::clear`.
-- Each glass node is one view of the system. Use it for a few large panels, not for rows.
+- On Windows the material lies behind the whole window as soon as one node has glass. A panel has no edge of its own there,
+  so give it a child with a thin colour. The system shows a plain colour instead while another window is in use, or
+  when the user turned transparency off.
+- On macOS each glass node is one view of the system. Use it for a few large panels, not for rows.
 - The corners are one radius, the largest of the four. A scroll container does not cut the glass.
-- It is light or dark by the brightness of `WindowOptions::clear`, once, when the window opens.
+- It is light or dark by the brightness of `WindowOptions::clear`. A page that changes its look while the window is open
+  says so with `Ui::set_dark_glass`.
 
-`cargo run -p organza-macos --example glass` shows both.
+`cargo run -p organza-desktop --example system_glass` shows both.
 
 ## Lists
 

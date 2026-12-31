@@ -505,6 +505,11 @@ pub(crate) const DWMWA_CLOAKED: u32 = 14;
 pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 /// The number that dark mode had before Windows 10 2004.
 pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
+/// The material behind the window, from Windows 11 22H2 on.
+pub(crate) const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+pub(crate) const DWMSBT_NONE: i32 = 1;
+/// What is behind the window, blurred: acrylic.
+pub(crate) const DWMSBT_TRANSIENTWINDOW: i32 = 3;
 pub(crate) const SPI_GETHIGHCONTRAST: u32 = 0x0042;
 pub(crate) const HCF_HIGHCONTRASTON: u32 = 1;
 /// `HKEY_CURRENT_USER`.

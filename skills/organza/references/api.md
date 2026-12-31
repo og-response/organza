@@ -293,6 +293,9 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
 - `.tab_index(&self, id: NodeId) -> Option<i16>` The place of the node in Tab order.
 - `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
+- `.has_glass(&self) -> bool` Whether the system puts glass behind this page: on macOS, and on Windows 11 from version 22H2 on.
+- `.set_dark_glass(&mut self, dark: bool)` Makes the glass dark or light, to go with a page that has its own look.
+- `.dark_glass(&self) -> Option<bool>` What `Ui::set_dark_glass` was told last.
 - `.glass_panels(&self) -> Vec<GlassPanel>` The glass nodes that are shown, from the back to the front: the window's back first, and a panel before the ones inside it.
 - `.add_icon(&mut self, icon: Icon) -> IconId` Adds an icon and returns its id.
 - `.add_image(&mut self, image: Image) -> ImageId` Adds an image and returns its id.

@@ -4,7 +4,7 @@
 //! A window without decorations keeps the system's styles, so it is animated,
 //! snapped and minimized as any other. Only its page is as large as the whole
 //! window ([`page_of`]), and the system still draws its shadow because one pixel
-//! of the border is said to reach into the page ([`keep_shadow`]).
+//! of the border is said to reach into the page ([`reach_in`]).
 
 use std::ptr;
 
@@ -143,10 +143,13 @@ fn hides_a_taskbar(edge: u32, screen: RECT) -> bool {
     SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0
 }
 
-/// Gives a window without decorations the shadow and the round corners of one that has them.
-pub(crate) fn keep_shadow(window: Hwnd) {
+/// Lets the border of the system reach into the page. With `glass` it is all of the page, so that the material of
+/// the border is behind it. Else a window without decorations has one pixel of it, which gives it the shadow and
+/// the round corners of one that has them.
+pub(crate) fn reach_in(window: Hwnd, glass: bool, decorations: bool) {
+    let all = if glass { -1 } else { i32::from(!decorations) };
     // Without the compositor there are no shadows, and nothing to report.
-    let _ = DwmExtendFrameIntoClientArea(window, &MARGINS { left: 1, right: 1, top: 1, bottom: 1 });
+    let _ = DwmExtendFrameIntoClientArea(window, &MARGINS { left: all, right: all, top: all, bottom: all });
 }
 
 #[cfg(test)]

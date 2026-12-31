@@ -338,6 +338,91 @@ fn the_buffers_follow_the_size_of_the_window() {
     }
 }
 
+/// A page of 200 by 130 points with a box on it, which has `glass` below it or a colour.
+fn glass_page(slot: &Slot) -> Ui {
+    let card = div().absolute().left(20.).top(20.).size(60.).bg(rgb(0x3060c0));
+    let page = div().size_full().slot(slot).bg(rgb(0xf0f0f0)).child(card);
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), 1., div().size_full().child(page));
+    ui.set_native_glass(true);
+    ui
+}
+
+/// Puts glass behind the page of [`glass_page`], or takes it away.
+fn set_glass(ui: &mut Ui, slot: &Slot, on: bool) {
+    let old = slot.get().unwrap();
+    let card = div().absolute().left(20.).top(20.).size(60.).bg(rgb(0x3060c0));
+    let page = div().size_full().slot(slot).bg(rgb(0xf0f0f0)).child(card);
+    let host = ui.parent(old).unwrap();
+    ui.remove(old);
+    ui.append(host, if on { page.glass(Glass::Window) } else { page });
+    ui.prepare();
+}
+
+#[test]
+fn a_page_with_glass_leaves_what_it_does_not_cover_to_the_system() {
+    for (software, redraw) in ON_WINDOWS {
+        let window = TestWindow::new(200, 130);
+        let mut renderer = window_renderer(&window, software, redraw);
+        renderer.resize(200, 130).unwrap();
+        let slot = Slot::default();
+        let mut ui = glass_page(&slot);
+        for glass in [false, true, true, false, true] {
+            set_glass(&mut ui, &slot, glass);
+            for _ in 0..3 {
+                show(&mut renderer, &ui);
+                let screen = renderer.window.as_ref().unwrap().screen.as_ref().unwrap();
+                assert_eq!(screen.is_seen_through(), glass, "software {software}, {redraw:?}");
+                let around = if glass { [0; 4] } else { [0xf0, 0xf0, 0xf0, 255] };
+                assert_eq!(pixel(last(&renderer), 200, 150, 100), around);
+                assert_eq!(pixel(last(&renderer), 200, 50, 50), [0xc0, 0x60, 0x30, 255]);
+            }
+        }
+        // The buffers of a page with glass follow the size of the window too.
+        window.place(260, 170);
+        renderer.resize(260, 170).unwrap();
+        ui.set_viewport(size(260., 170.), 1.);
+        ui.prepare();
+        show(&mut renderer, &ui);
+        assert_eq!(pixel(last(&renderer), 260, 250, 160), [0; 4]);
+    }
+}
+
+#[test]
+fn a_page_with_glass_goes_on_after_its_device_is_lost() {
+    let window = TestWindow::new(200, 130);
+    let mut renderer = window_renderer(&window, true, WAYS[0]);
+    renderer.resize(200, 130).unwrap();
+    let slot = Slot::default();
+    let mut ui = glass_page(&slot);
+    set_glass(&mut ui, &slot, true);
+    show(&mut renderer, &ui);
+    renderer.start_over().unwrap();
+    ui.prepare();
+    show(&mut renderer, &ui);
+    assert!(renderer.window.as_ref().unwrap().screen.as_ref().unwrap().is_seen_through());
+    assert_eq!(pixel(last(&renderer), 200, 150, 100), [0; 4]);
+}
+
+#[test]
+#[ignore = "needs a desktop with a compositor"]
+fn the_compositor_shows_a_page_with_glass() {
+    let window = TestWindow::new(200, 130);
+    let mut renderer = window_renderer(&window, true, WAYS[0]);
+    renderer.resize(200, 130).unwrap();
+    let slot = Slot::default();
+    let mut ui = glass_page(&slot);
+    for glass in [true, false, true] {
+        set_glass(&mut ui, &slot, glass);
+        for _ in 0..3 {
+            show(&mut renderer, &ui);
+        }
+        let composed = window.composed(200, 130);
+        assert_eq!(pixel(&composed, 200, 50, 50), [0xc0, 0x60, 0x30, 255], "the box, with glass {glass}");
+        let page = pixel(&composed, 200, 150, 100);
+        assert_eq!(page == [0xf0, 0xf0, 0xf0, 255], !glass, "{page:?} around it, with glass {glass}");
+    }
+}
+
 #[test]
 fn a_window_goes_on_after_its_device_is_lost() {
     for (software, redraw) in ON_WINDOWS {

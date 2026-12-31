@@ -5,6 +5,7 @@
 //!   objects of Organza's own.
 //! - [`faces`]: COM objects of Organza's own that have several interfaces.
 //! - [`d3d`]: Direct3D and DXGI.
+//! - [`dcomp`]: DirectComposition.
 //! - [`dwrite`]: DirectWrite.
 //! - [`wic`]: WIC, which decodes pictures, scales them and writes PNG.
 //! - [`library`]: functions found at their first call.
@@ -28,6 +29,7 @@
 
 pub mod com;
 pub mod d3d;
+pub mod dcomp;
 pub mod dwrite;
 pub mod faces;
 pub mod library;

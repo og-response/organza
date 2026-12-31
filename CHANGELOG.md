@@ -6,6 +6,8 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- `El::glass` shows the system's glass on Windows 11 too, from version 22H2 on. `Ui::has_glass` says whether the system has any,
+  and `Ui::set_dark_glass` makes it dark or light while the window is open, also on macOS.
 - What lies under a large opaque box is no longer drawn on Linux and Windows. Where the CPU shades the pixels, the frame is also cut
   at such boxes: a scrolled 2560×1600 page of cards took 20 ms of CPU time instead of 28, and 32 instead of 82 with shadows
   under the cards.

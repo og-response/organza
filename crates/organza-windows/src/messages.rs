@@ -297,7 +297,7 @@ impl Window {
             }
             WM_ENTERIDLE if !MENU.get().is_null() => self.go_on_idle(),
             WM_SETTINGCHANGE => {
-                if theme::follow(window) {
+                if theme::follow(window, self.glass.get()) {
                     self.tell(Event::Redraw);
                 }
                 return None;

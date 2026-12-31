@@ -512,6 +512,8 @@ messages! {
         call set_autoresizing_mask(mask: NSAutoresizingMaskOptions) = "setAutoresizingMask:";
         /// The look of the view, or `None` for that of the view around it.
         call set_appearance(look: Option<&NSAppearance>) = "setAppearance:";
+        #[cfg(test)]
+        call effective_appearance() -> Retained<NSAppearance> = "effectiveAppearance";
         call layer() -> Option<Retained<CALayer>> = "layer";
         call set_layer(layer: Option<&CALayer>) = "setLayer:";
         call set_wants_layer(wants: bool) = "setWantsLayer:";

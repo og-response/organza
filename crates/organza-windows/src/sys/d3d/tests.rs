@@ -43,6 +43,25 @@ fn texture(device: &ID3D11Device) -> Answer<Com<ID3D11Texture2D>> {
 }
 
 #[test]
+fn a_tree_of_the_compositor_takes_pictures() -> Answer {
+    use crate::sys::dcomp::*;
+    let dxgi = device()?.0.cast::<IDXGIDevice>()?;
+    // SAFETY: each call writes the interface that is asked for, and the visuals live until the end.
+    unsafe {
+        let device = Com::<IDCompositionDevice>::made("DCompositionCreateDevice", |out| {
+            DCompositionCreateDevice(&raw const *dxgi, &IDCompositionDevice::IID, out.cast())
+        })?;
+        let visual = || Com::<IDCompositionVisual>::made("CreateVisual", |out| device.CreateVisual(out));
+        let (above, below) = (visual()?, visual()?);
+        below.AddVisual(&raw const *above, 1, ptr::null()).ok("AddVisual")?;
+        below.SetOffsetX(2.).ok("SetOffsetX")?;
+        below.SetCompositeMode(0).ok("SetCompositeMode")?;
+        below.RemoveAllVisuals().ok("RemoveAllVisuals")?;
+        device.Commit().ok("Commit")
+    }
+}
+
+#[test]
 fn the_structs_are_as_large_as_the_systems_compiler_makes_them() {
     let sizes = [
         size_of::<BufferDesc>(),

@@ -1,0 +1,16 @@
+{
+  "package": "organza-desktop",
+  "example": "system_glass",
+  "args": ["--bare"],
+  "steps": [
+    { "click": [100, 32] },
+    { "picture": "dark" },
+    { "picture": "dark-on-the-desktop", "screen": true },
+    { "click": [100, 72] },
+    { "picture": "light", "differs": "dark" },
+    { "click": [100, 150] },
+    { "picture": "without", "differs": "light" },
+    { "click": [100, 110] },
+    { "picture": "light-again", "differs": "without" }
+  ]
+}

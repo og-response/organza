@@ -37,9 +37,10 @@ impl El {
     /// gradient, shadow and [`El::backdrop_blur`] of the node itself are for the platforms with no
     /// glass, and are not drawn where the system has it.
     ///
-    /// Each glass node is one view of the system, so use it for the few large
-    /// panels of a window and not for rows or buttons. It is not cut by the
-    /// scroll containers around it.
+    /// On Windows the material lies behind the whole window as soon as one node has
+    /// glass: what no node covers shows it too. On macOS each glass node is one view of the system,
+    /// so use it for the few large panels of a window and not for rows or
+    /// buttons. It is not cut by the scroll containers around it.
     pub fn glass(mut self, glass: Glass) -> Self {
         self.0.handlers.get_or_insert_default().glass = Some(glass);
         self
@@ -55,6 +56,25 @@ impl Ui {
             self.mark_all_for_encode();
             self.request_frame();
         }
+    }
+
+    /// Whether the system puts glass behind this page: on macOS, and on Windows 11 from version 22H2 on.
+    /// A page can look another way without it, or not offer it. See [`El::glass`].
+    pub fn has_glass(&self) -> bool {
+        self.native_glass
+    }
+
+    /// Makes the glass dark or light, to go with a page that has its own look. Without it the brightness
+    /// of [`crate::WindowOptions::clear`] says which. Call it again when the page changes its look.
+    pub fn set_dark_glass(&mut self, dark: bool) {
+        if self.dark_glass.replace(dark) != Some(dark) && self.native_glass {
+            self.request_frame();
+        }
+    }
+
+    /// What [`Ui::set_dark_glass`] was told last. The platform asks before it shows a frame.
+    pub fn dark_glass(&self) -> Option<bool> {
+        self.dark_glass
     }
 
     /// The glass nodes that are shown, from the back to the front: the window's
@@ -124,6 +144,19 @@ mod tests {
         assert_eq!((panels[0].id, panels[0].glass), (id, Glass::Panel));
         assert_eq!(panels[0].rect, Rect::new(10., 10., 120., 80.));
         assert_eq!(panels[0].radius.tl, 12.);
+    }
+
+    #[test]
+    fn a_page_says_how_its_glass_looks_and_is_drawn_again_when_that_changes() {
+        let mut ui = page(&Slot::default());
+        assert_eq!((ui.has_glass(), ui.dark_glass()), (false, None));
+        ui.set_native_glass(true);
+        for (dark, again) in [(true, true), (true, false), (false, true)] {
+            ui.prepare();
+            ui.set_dark_glass(dark);
+            assert_eq!((ui.has_glass(), ui.dark_glass()), (true, Some(dark)));
+            assert_eq!(ui.wants_frame(), again);
+        }
     }
 
     #[test]

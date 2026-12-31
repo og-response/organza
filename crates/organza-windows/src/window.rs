@@ -43,6 +43,7 @@ use crate::cover;
 use crate::display;
 use crate::file_dialog;
 use crate::files;
+use crate::glass;
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
@@ -182,6 +183,8 @@ pub(crate) struct Window {
     /// The name of the window, from when it has a page.
     id: Cell<Option<WindowId>>,
     pub(crate) border: Border,
+    /// Whether the glass behind it is dark, while it has glass.
+    pub(crate) glass: Cell<Option<bool>>,
     pub(crate) keyboard: Keyboard,
     pub(crate) method: InputMethod,
     /// What the page was not told yet.
@@ -229,6 +232,7 @@ impl Window {
             handle: Cell::new(ptr::null_mut()),
             id: Cell::new(None),
             border,
+            glass: Cell::new(None),
             keyboard: Keyboard::default(),
             method: InputMethod::default(),
             events: RefCell::default(),
@@ -439,6 +443,8 @@ impl access::Page for Window {
 struct Live {
     canvas: Box<dyn Canvas>,
     shell: Shell,
+    /// Whether the colour below the page is dark, and so its glass when the page does not say.
+    dark: bool,
     /// When the last frame was drawn. The system is asked for the next one after that.
     drawn: Instant,
     /// The wait before a refused frame is tried again.
@@ -723,8 +729,18 @@ impl Live {
         }
     }
 
+    /// Puts the glass behind the window that the page of the next frame has.
+    fn follow_glass(&mut self, window: &Window) {
+        let ui = self.shell.ui();
+        let glass = (!ui.glass_panels().is_empty()).then(|| ui.dark_glass().unwrap_or(self.dark));
+        if window.glass.replace(glass) != glass {
+            glass::show(window.handle(), glass, window.border.decorations);
+        }
+    }
+
     /// Presents the page. A frame the window could not take is asked for again.
     fn draw(&mut self, window: &Window, now: Instant) -> Rest {
+        self.follow_glass(window);
         match self.canvas.present(self.shell.ui()) {
             Ok(true) => {
                 self.retry = RETRY;
@@ -776,9 +792,9 @@ impl Opened {
             SetWindowPos(handle, ptr::null_mut(), 0, 0, width, height, flags);
         }
         if !options.decorations {
-            border::keep_shadow(handle);
+            border::reach_in(handle, false, false);
         }
-        theme::follow(handle);
+        theme::follow(handle, None);
         let icon = options.icon.as_ref().and_then(|icon| report(Icon::new(icon)));
         for size in [ICON_SMALL, ICON_BIG] {
             if let Some(icon) = &icon {
@@ -810,6 +826,7 @@ impl Opened {
         ui.set_clipboard(Box::new(SystemClipboard::of(handle)));
         ui.set_window_maximized(IsZoomed(handle) != 0);
         ui.set_drags_out(true);
+        ui.set_native_glass(glass::is_there(handle));
         let app = build(&mut ui);
         let id = ui.window_id();
         window.id.set(Some(id));
@@ -822,8 +839,19 @@ impl Opened {
         let (now, retry) = (Instant::now(), RETRY);
         let display = ptr::null_mut();
         let notices = Notices::default();
-        let mut live =
-            Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display, notices };
+        let dark = theme::is_dark(options.clear);
+        let mut live = Live {
+            canvas,
+            shell,
+            dark,
+            drawn: now,
+            retry,
+            composing: false,
+            looked: now,
+            look_at: None,
+            display,
+            notices,
+        };
         live.follow_display(window);
         window.live.replace(Some(live));
         program::join(&self.window, id);

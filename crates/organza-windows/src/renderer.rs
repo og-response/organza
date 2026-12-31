@@ -78,6 +78,8 @@ struct Window {
     /// The buffers, which the first frame makes.
     screen: Option<Screen>,
     partial: Option<Partial>,
+    /// Whether the page has the system's glass behind it.
+    glass: bool,
     /// The pixels of the last frame.
     #[cfg(test)]
     last: Option<Vec<u8>>,
@@ -144,6 +146,7 @@ impl Renderer {
             size: (0, 0),
             screen: None,
             partial: None,
+            glass: false,
             #[cfg(test)]
             last: None,
         });
@@ -197,7 +200,7 @@ impl Renderer {
         // The first frame makes the buffers. After that they follow the size at once.
         match (&window.screen, self.painter.now()) {
             (Some(_), Some(painter)) if window.is_open() => {
-                let answer = window.fit(&painter.gpu, self.redraw);
+                let answer = window.fit(&painter.gpu, self.redraw, window.glass);
                 // The next frame makes buffers of this size on another device.
                 if answer.is_err() && painter.gpu.is_lost() { self.start_over() } else { answer }
             }
@@ -349,8 +352,12 @@ impl Window {
         }
     }
 
-    /// Gives the buffers the size of the window, which is open, or makes them.
-    fn fit(&mut self, gpu: &Gpu, redraw: Redraw) -> io::Result<()> {
+    /// Gives the buffers the size of the window, which is open, or makes them. Those of a page with `glass` are others.
+    fn fit(&mut self, gpu: &Gpu, redraw: Redraw, glass: bool) -> io::Result<()> {
+        if std::mem::replace(&mut self.glass, glass) != glass && self.screen.take().is_some() {
+            // A window takes one swap chain at a time, and the last one goes once the GPU is done with it.
+            gpu.finish()?;
+        }
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
         }
@@ -358,7 +365,11 @@ impl Window {
         self.partial = redraw.follow(buffers(ahead) as usize, How::best(gpu.software, true));
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
-            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some(), ahead)?),
+            None => {
+                let made = |glass| Screen::new(gpu, self.hwnd, self.size, self.partial.is_some(), ahead, glass);
+                // A system that composes no such buffers shows the page over its colour, as without glass.
+                self.screen = Some(if glass { made(true).or_else(|_| made(false))? } else { made(false)? });
+            }
         }
         Ok(())
     }
@@ -373,11 +384,12 @@ impl Window {
         (clear, state): (Color, [u64; 2]),
         redraw: Redraw,
     ) -> io::Result<bool> {
-        self.fit(&painter.gpu, redraw)?;
+        self.fit(&painter.gpu, redraw, !ui.glass_panels().is_empty())?;
         let Some(screen) = &mut self.screen else { return Ok(false) };
         if !screen.is_seen()? {
             return Ok(false);
         }
+        let clear = if screen.is_seen_through() { Color::TRANSPARENT } else { clear };
         let view = screen.target(&painter.gpu)?;
         let size = (screen.size.0 as usize, screen.size.1 as usize);
         // The buffers take turns, so each holds the frame that was drawn as many frames ago as there are.

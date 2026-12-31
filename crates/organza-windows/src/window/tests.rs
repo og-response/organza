@@ -462,6 +462,37 @@ fn a_window_follows_the_look_of_the_system_while_it_is_open() {
 }
 
 #[test]
+fn a_window_has_the_glass_of_its_page_as_dark_as_the_page_says() {
+    let name = "window::tests::a_window_has_the_glass_of_its_page_as_dark_as_the_page_says";
+    passes_in_own_program(name, Place::Desktop, || {
+        for options in [options(), bare()] {
+            let stage = Stage::new(WindowOptions { clear: organza::rgb(0x101010), ..options });
+            let system = dark_appearance();
+            let glass = || stage.window().glass.get();
+            assert_eq!((glass(), stage.has_a_dark_title()), (None, system));
+            if !stage.ask(|ui| ui.has_glass()) {
+                continue;
+            }
+            let back = div().absolute().size_full().glass(organza::Glass::Window);
+            let back = stage.ask(|ui| ui.append(ui.root(), back)).expect("the root is there");
+            stage.settle();
+            assert_eq!((glass(), stage.has_a_dark_title()), (Some(true), true), "as the colour below the page");
+            for dark in [false, true, !system] {
+                stage.ask(|ui| ui.set_dark_glass(dark));
+                stage.settle();
+                assert_eq!((glass(), stage.has_a_dark_title()), (Some(dark), dark));
+            }
+            stage.send(WM_SETTINGCHANGE, 0, 0);
+            stage.settle();
+            assert_eq!(stage.has_a_dark_title(), !system, "the page says how it looks, and not the system");
+            stage.ask(|ui| ui.remove(back));
+            stage.settle();
+            assert_eq!((glass(), stage.has_a_dark_title()), (None, system));
+        }
+    });
+}
+
+#[test]
 fn only_a_window_that_asks_for_it_is_activated() {
     on_hidden_desktop(|| {
         for maximized in [false, true] {

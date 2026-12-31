@@ -18,23 +18,30 @@ struct Pane {
 
 /// The glass views of a window.
 #[derive(Default)]
-pub(crate) struct Panes(Vec<Pane>);
+pub(crate) struct Panes {
+    panes: Vec<Pane>,
+    /// The look of the views.
+    dark: bool,
+}
 
 impl Panes {
     /// Makes, moves and drops views until there is one for each of `panels`,
     /// all under `page`, in that order from the back. A panel that did not change touches no view. `dark`
-    /// is the look of a new one.
+    /// is the look of all of them.
     pub(crate) fn sync(&mut self, mtm: MainThreadMarker, page: &NSView, panels: &[GlassPanel], dark: bool) {
-        self.0.retain(|pane| {
+        self.panes.retain(|pane| {
             let stays = panels.iter().any(|p| p.id == pane.panel.id && p.glass == pane.panel.glass);
             if !stays {
                 pane.view.remove_from_superview();
             }
             stays
         });
+        if std::mem::replace(&mut self.dark, dark) != dark {
+            self.panes.iter().for_each(|pane| look(&pane.view, dark));
+        }
         let mut made = false;
         for panel in panels {
-            match self.0.iter_mut().find(|pane| pane.panel.id == panel.id) {
+            match self.panes.iter_mut().find(|pane| pane.panel.id == panel.id) {
                 Some(pane) if pane.panel == *panel => {}
                 Some(pane) => {
                     place(&pane.view, page, panel);
@@ -44,7 +51,7 @@ impl Panes {
                     let view = material(mtm, panel.glass, dark);
                     place(&view, page, panel);
                     made = true;
-                    self.0.push(Pane { panel: *panel, view });
+                    self.panes.push(Pane { panel: *panel, view });
                 }
             }
         }
@@ -54,7 +61,7 @@ impl Panes {
         let Some(parent) = page.superview() else { return };
         // Each goes right under the page, over the one before it.
         for panel in panels {
-            if let Some(pane) = self.0.iter().find(|pane| pane.panel.id == panel.id) {
+            if let Some(pane) = self.panes.iter().find(|pane| pane.panel.id == panel.id) {
                 parent.add_subview_at(&pane.view, NSWindowOrderingMode::Below, Some(page));
             }
         }
@@ -75,9 +82,14 @@ fn material(mtm: MainThreadMarker, glass: Glass, dark: bool) -> Retained<NSView>
         view.set_wants_layer(true);
         Retained::from(&**view)
     };
+    look(&view, dark);
+    view
+}
+
+/// Makes the material dark or light.
+fn look(view: &NSView, dark: bool) {
     let look = if dark { appkit::dark_look() } else { appkit::light_look() };
     view.set_appearance(NSAppearance::named(look).as_deref());
-    view
 }
 
 /// Puts `view` where `panel` is drawn in `page`, with its corners.
@@ -122,7 +134,7 @@ mod tests {
 
         let mut panes = Panes::default();
         panes.sync(mtm, &page, &[back, side], true);
-        let [below, above] = &panes.0[..] else { panic!("one view for each panel") };
+        let [below, above] = &panes.panes[..] else { panic!("one view for each panel") };
         // The page counts from the bottom here: it is a plain view, not Organza's flipped one.
         assert_eq!(above.view.frame(), CGRect::new(10., 20., 80., 50.));
         assert!(below.view.downcast_ref::<NSVisualEffectView>().is_some());
@@ -137,7 +149,11 @@ mod tests {
         let moved = GlassPanel { rect: Rect::new(30., 20., 80., 50.), ..side };
         panes.sync(mtm, &page, &[moved], true);
         assert_eq!(order(&around), [kept, is(&page)], "the panel keeps its view, and the other one goes");
-        assert_eq!(panes.0[0].view.frame(), CGRect::new(30., 20., 80., 50.));
+        assert_eq!(panes.panes[0].view.frame(), CGRect::new(30., 20., 80., 50.));
+        let look = |view: &NSView| view.effective_appearance().name().to_string();
+        assert!(look(&panes.panes[0].view).contains("Dark"));
+        panes.sync(mtm, &page, &[moved], false);
+        assert!(!look(&panes.panes[0].view).contains("Dark"), "the view that is there becomes light");
         panes.sync(mtm, &page, &[], true);
         assert_eq!(order(&around), [is(&page)]);
     }
