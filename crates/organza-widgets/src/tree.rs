@@ -343,14 +343,14 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
-        if !this.go_on(self, new) {
+        if !this.go_on(self, new, next) {
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
         Callback::go_on_any(&this.on_open, &new.on_open);
         let at = this.take(new.items.take());
         if this.theme.go_on(&new.theme) {
-            rows::renew(&**self, ui, next);
+            rows::renew(self, ui, next);
         }
         self.show(ui, at);
     }
@@ -361,6 +361,10 @@ impl Listed for State {
 
     fn rows(&self) -> &Rows<Parts> {
         &self.rows
+    }
+
+    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
+        self.source.others(ui, self)
     }
 
     fn make(&self) -> (El, Parts) {
@@ -564,6 +568,59 @@ mod tests {
             view.update(&mut ui, |now| *now = theme);
             settle(&mut ui);
             assert_eq!(scrolled(&ui), Some(y));
+        }
+    }
+
+    #[test]
+    fn a_tree_on_the_page_and_in_a_dialog_shows_each_change_in_both() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let tree = many_in(theme, "a");
+            held.replace(Some(tree.clone()));
+            div().flex_col().child(tree.el().h(150.))
+        });
+        let mut ui = ui_with(view.el());
+        let tree = || last.borrow().clone().expect("a tree");
+        let root = ui.root();
+        ui.append(root, div().flex_col().child(tree().el().h(140.)));
+        settle(&mut ui);
+        let lists: Vec<_> = ui.access_tree().into_iter().filter(|n| n.role == Role::List).map(|n| n.id).collect();
+        for (list, y) in lists.iter().zip([140., 100.]) {
+            ui.scroll_to(*list, y);
+        }
+        settle(&mut ui);
+        tree().select(&mut ui, Some(70));
+        // The rows are made anew in other colours. Each list stays where it is.
+        view.update(&mut ui, |now| *now = Theme::dark());
+        settle(&mut ui);
+        assert_eq!(lists.iter().map(|&list| ui.scroll_y(list).unwrap()).collect::<Vec<_>>(), [140., 100.]);
+        let chosen = nodes(&ui).into_iter().filter(|n| n.selected).map(|n| ui.paint(n.id).unwrap().bg);
+        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed; 2]);
+        ui.set_viewport(organza::size(300., 280.), 1.);
+        tree().set_items(&mut ui, items());
+        settle(&mut ui);
+        let twice = |ui: &Ui, rows: &[&str]| {
+            let seen: Vec<_> =
+                nodes(ui).into_iter().map(|n| if n.selected { format!(">{}", n.label) } else { n.label }).collect();
+            let both: Vec<_> = rows.iter().flat_map(|&row| [row, row]).collect();
+            assert_eq!(seen, both);
+        };
+        twice(&ui, &["src", "ui", "main.rs", "tests", "README.md"]);
+        tree().select(&mut ui, Some(7));
+        settle(&mut ui);
+        twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
+        // The user closes the folder in one of them.
+        for (list, rows) in lists.iter().zip([["src", "ui", "main.rs", ">tests", "README.md"]; 2]) {
+            ui.focus(*list);
+            key(&mut ui, "left");
+            key(&mut ui, "left");
+            settle(&mut ui);
+            twice(&ui, &rows);
+            key(&mut ui, "right");
+            key(&mut ui, "right");
+            settle(&mut ui);
+            twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
         }
     }
 

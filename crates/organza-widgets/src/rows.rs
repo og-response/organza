@@ -10,7 +10,7 @@ use crate::Theme;
 use crate::value::Given;
 
 /// A widget that shows rows. Its nodes keep it alive.
-pub(crate) trait Listed: 'static {
+pub(crate) trait Listed: Sized + 'static {
     /// The parts of a row that change from item to item.
     type Parts: 'static;
     fn rows(&self) -> &Rows<Self::Parts>;
@@ -24,6 +24,10 @@ pub(crate) trait Listed: 'static {
     fn fill(&self, ui: &mut Ui, parts: &Self::Parts, index: usize);
     /// The row `index` was pressed, `count` times in a row.
     fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, count: u32);
+    /// The same list in other places of the page. What changes in this one changes there too.
+    fn others(&self, _: &Ui) -> Vec<Rc<Self>> {
+        Vec::new()
+    }
 }
 
 /// A row that is a node. It shows one item after another as the view scrolls.
@@ -67,6 +71,8 @@ pub(crate) struct Rows<P> {
     pub view: Slot,
     body: Slot,
     grid: RefCell<Option<VirtualGrid<Row<P>>>>,
+    /// Whether the view is scrolled to where the list was on the page before.
+    is_placed: Cell<bool>,
     shape: GridShape,
     listing: Rc<Listing>,
     look: Given<Look>,
@@ -85,6 +91,7 @@ impl<P: 'static> Rows<P> {
             view: Slot::default(),
             body: Slot::default(),
             grid: RefCell::new(None),
+            is_placed: Cell::new(false),
             shape: GridShape::rows(height).padding(inset, inset, inset),
             listing,
             look: Given::new(Look {
@@ -132,6 +139,26 @@ impl<P: 'static> Rows<P> {
         })
     }
 
+    /// Has every row filled again at the next update.
+    fn count_again(&self) {
+        if let Ok(mut grid) = self.grid.try_borrow_mut()
+            && let Some(grid) = grid.as_mut()
+        {
+            grid.set_count(self.count());
+        }
+    }
+
+    /// Fills the row `before` no more, and the row `at` from now on.
+    fn mark_other(&self, ui: &mut Ui, before: Option<usize>, at: Option<usize>) {
+        let Ok(grid) = self.grid.try_borrow() else { return };
+        let Some(grid) = grid.as_ref() else { return };
+        for (index, on) in [(before, false), (at, true)] {
+            if let Some(cell) = index.and_then(|index| grid.cell(index)) {
+                self.mark(ui, cell.node, on);
+            }
+        }
+    }
+
     /// Fills `row` or not, by whether it is the chosen one.
     fn mark(&self, ui: &mut Ui, row: organza::NodeId, on: bool) {
         let Look { chosen, hover, .. } = *self.look.get();
@@ -161,16 +188,17 @@ pub(crate) fn view<L: Listed>(list: &L, now: impl Fn() -> Rc<L> + Clone + 'stati
 
 /// Brings the rows in line with the scroll, the size of the view and the items.
 pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
+    // A view that waits to be drawn may show the list again, and does so before the rows are borrowed.
+    ui.layout();
     let rows = list.rows();
     let (Some(view), Some(body)) = (rows.view.get(), rows.body.get()) else { return };
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return };
-    let is_new = grid.is_none();
-    let grid = grid.get_or_insert_with(|| {
-        let mut grid = VirtualGrid::new(body, rows.shape);
+    let grid = grid.get_or_insert_with(|| VirtualGrid::new(body, rows.shape));
+    // The app may have changed the list in another window, which cannot reach these rows.
+    if grid.count() != rows.count() {
         grid.set_count(rows.count());
-        grid
-    });
-    if is_new {
+    }
+    if !rows.is_placed.replace(true) {
         // The list may have been on a page before.
         match (rows.listing.scroll.get(), rows.at()) {
             (Some(to), _) if to != Point::default() => {
@@ -206,37 +234,36 @@ pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Opti
     let rows = list.rows();
     rows.listing.count.set(count);
     rows.listing.at.set(at.filter(|&at| at < count));
-    if let Ok(mut grid) = rows.grid.try_borrow_mut()
-        && let Some(grid) = grid.as_mut()
-    {
-        grid.set_count(count);
-    }
-    update(list, ui);
+    let others = list.others(ui);
+    let lists = || std::iter::once(list).chain(&others);
+    lists().for_each(|list| list.rows().count_again());
+    lists().for_each(|list| update(list, ui));
 }
 
-/// Has the rows made anew in the look of `next`. An update or a reset has to follow.
-pub(crate) fn renew<L: Listed>(list: &L, ui: &mut Ui, next: &L) {
-    let rows = list.rows();
-    rows.look.take(&next.rows().look);
-    if let (Some(body), Ok(mut grid)) = (rows.body.get(), rows.grid.try_borrow_mut())
-        && grid.take().is_some()
-    {
-        ui.clear_children(body);
+/// Has the rows made anew in the look of `next`. A reset has to follow.
+pub(crate) fn renew<L: Listed>(list: &Rc<L>, ui: &mut Ui, next: &L) {
+    for list in std::iter::once(list).chain(&list.others(ui)) {
+        let rows = list.rows();
+        rows.look.take(&next.rows().look);
+        if let (Some(body), Ok(mut grid)) = (rows.body.get(), rows.grid.try_borrow_mut())
+            && grid.take().is_some()
+        {
+            ui.clear_children(body);
+        }
     }
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
 pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) -> bool {
+    // As in `update`.
+    ui.layout();
     let rows = list.rows();
     let at = at.filter(|&at| at < rows.count());
     let before = rows.listing.at.replace(at);
+    rows.mark_other(ui, before, at);
+    list.others(ui).iter().for_each(|other| other.rows().mark_other(ui, before, at));
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return before != at };
     if let Some(grid) = grid.as_mut() {
-        for (index, on) in [(before, false), (at, true)] {
-            if let Some(cell) = index.and_then(|index| grid.cell(index)) {
-                rows.mark(ui, cell.node, on);
-            }
-        }
         if let Some(at) = at {
             grid.reveal(ui, at);
         }

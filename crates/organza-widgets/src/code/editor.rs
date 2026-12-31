@@ -326,7 +326,7 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
-        if !this.go_on(self, new) {
+        if !this.go_on(self, new, next) {
             return;
         }
         Callback::go_on_any(&this.on_change, &new.on_change);
@@ -343,6 +343,7 @@ impl Lasting for State {
         }
         if looks {
             self.renew(ui);
+            this.others(ui, self).iter().for_each(|other| other.renew(ui));
         }
         self.refresh(ui, false);
     }
@@ -603,10 +604,13 @@ impl State {
 
     /// Brings the rows in line with the scroll and the size of the view.
     fn update(self: &Rc<Self>, ui: &mut Ui) {
+        // A view that waits to be drawn may show the editor again, and does so before the rows are borrowed.
+        ui.layout();
         // While the rows change, the view tells of its new size once more.
         let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
         if rows.is_none() {
-            if self.input.get().is_none() {
+            let is_new = self.input.get().is_none();
+            if is_new {
                 // What an input method composed on the page before stays as it is.
                 self.buffer().composing = None;
             }
@@ -614,10 +618,16 @@ impl State {
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
                 self.place_input(ui, true);
-                self.scroll_back(ui, rows);
+                if is_new {
+                    self.scroll_back(ui, rows);
+                }
             }
         }
         let Some(rows) = rows.as_mut() else { return };
+        // The app may have changed the code in another window, which cannot reach these rows.
+        if rows.lines.count() != self.source.buffer().len() {
+            self.fit(ui, rows);
+        }
         self.draw(ui, rows);
     }
 
@@ -698,8 +708,17 @@ impl State {
         shown
     }
 
-    /// Shows the code, the selection and the caret as they are now. With `reveal` it scrolls to the caret.
-    fn refresh(self: &Rc<Self>, ui: &mut Ui, reveal: bool) {
+    /// Shows the code, the selection and the caret as they are now, wherever the editor is. With `reveal` it scrolls to the
+    /// caret here.
+    fn refresh(&self, ui: &mut Ui, reveal: bool) {
+        self.show(ui, reveal);
+        self.source.others(ui, self).iter().for_each(|other| other.show(ui, false));
+    }
+
+    /// The same in these nodes alone.
+    fn show(&self, ui: &mut Ui, reveal: bool) {
+        // As in `update`.
+        ui.layout();
         if let Ok(mut rows) = self.rows.try_borrow_mut() {
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);

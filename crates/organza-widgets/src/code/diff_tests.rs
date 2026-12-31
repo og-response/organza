@@ -343,3 +343,49 @@ fn it_goes_on_when_the_page_is_drawn_again() {
     assert_eq!(rows, ["… 3 unchanged lines"]);
     assert!(chosen(&ui).is_empty());
 }
+
+#[test]
+fn one_that_a_view_makes_anew_answers_to_the_handle_of_an_earlier_draw() {
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let held = made.clone();
+    let view = View::new(0, move |_: &i32, _: &View<i32>| {
+        let [before, after] = texts();
+        let diff = Theme::light().diff("rust", before, after).options(options());
+        held.borrow_mut().push(diff.clone());
+        div().size_full().child(diff.el().w(390.).h(280.))
+    });
+    let mut ui = ui_with(view.el());
+    ui.prepare();
+    let first = made.borrow()[0].clone();
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        first.next_change(&mut ui);
+        ui.prepare();
+        seen.push(ui.access_tree().iter().find(|n| n.selected).map(|n| n.label.clone()));
+        view.update(&mut ui, |n| *n += 1);
+        ui.prepare();
+    }
+    assert!(seen.iter().all(Option::is_some) && seen[0] != seen[1], "{seen:?}");
+    let last = made.borrow().last().unwrap().clone();
+    assert!(chosen(&last).is_some() && first.previous_change(&mut ui));
+    assert_eq!(chosen(&first), None, "it is the last one that is shown");
+}
+
+#[test]
+fn one_that_a_view_makes_once_and_draws_again_leaves_the_one_in_its_place_alone() {
+    let diffs: Rc<[std::cell::OnceCell<Diff>; 2]> = Rc::default();
+    let made = diffs.clone();
+    let view = View::new(0, move |&at: &usize, _: &View<usize>| {
+        let [before, after] = texts();
+        let diff = made[at].get_or_init(|| Theme::light().diff("rust", before, after).options(options()));
+        div().size_full().child(diff.el().w(390.).h(280.))
+    });
+    let mut ui = ui_with(view.el());
+    for at in [0, 1, 1] {
+        view.update(&mut ui, |now| *now = at);
+        ui.prepare();
+    }
+    let [first, second] = [0, 1].map(|at| diffs[at].get().expect("a diff").clone());
+    first.next_change(&mut ui);
+    assert!(chosen(&first).is_some() && chosen(&second).is_none());
+}

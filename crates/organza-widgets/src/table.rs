@@ -333,12 +333,18 @@ impl State {
         if column + 1 == self.source.columns.len() { el.flex_1().min_w(width) } else { el.flex_shrink_0().w(width) }
     }
 
-    /// Gives `column` a width, in the titles and in every row that is a node.
+    /// Gives `column` a width.
     fn resize(&self, ui: &mut Ui, column: usize, width: f32) {
         let width = width.round().max(LEAST);
-        if self.source.widths[column].replace(width) == width {
-            return;
+        if self.source.widths[column].replace(width) != width {
+            self.fit(ui, column);
+            self.others(ui).iter().for_each(|other| other.fit(ui, column));
         }
+    }
+
+    /// Gives the title of `column` and its cell in every row that is a node the width that it has now.
+    fn fit(&self, ui: &mut Ui, column: usize) {
+        let width = self.source.widths[column].get();
         let last = column + 1 == self.source.columns.len();
         let set = |ui: &mut Ui, id: NodeId| {
             ui.set_style(id, |s| {
@@ -369,6 +375,7 @@ impl State {
         let down = source.sorted.get().is_some_and(|(at, down)| at == column && !down);
         source.sorted.set(Some((column, down)));
         self.mark_titles(ui);
+        self.others(ui).iter().for_each(|other| other.mark_titles(ui));
         if let Some(on_sort) = &*source.on_sort.borrow() {
             on_sort.call(ui, (column, down));
         }
@@ -432,7 +439,7 @@ impl Lasting for State {
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
         let (this, new) = (&self.source, &next.source);
-        if !this.go_on(self, new) {
+        if !this.go_on(self, new, next) {
             return;
         }
         Callback::go_on_any(&this.on_select, &new.on_select);
@@ -440,7 +447,7 @@ impl Lasting for State {
         Callback::go_on_any(&this.on_sort, &new.on_sort);
         this.cell.take(&new.cell);
         if this.theme.go_on(&new.theme) {
-            rows::renew(&**self, ui, next);
+            rows::renew(self, ui, next);
         }
         rows::reset(self, ui, new.listing.count(), this.listing.at());
     }
@@ -451,6 +458,10 @@ impl Listed for State {
 
     fn rows(&self) -> &Rows<Vec<Slot>> {
         &self.rows
+    }
+
+    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
+        self.source.others(ui, self)
     }
 
     fn body(&self, body: El) -> El {
@@ -488,9 +499,10 @@ impl Listed for State {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::ops::Range;
     use std::rc::Rc;
 
-    use organza::{AccessNode, Event, Key, NodeId, Role, Ui, View, div, point};
+    use organza::{AccessNode, Event, Key, NodeId, Role, Slot, Ui, View, div, point};
 
     use super::{Column, Table};
     use crate::Theme;
@@ -812,6 +824,158 @@ mod tests {
         table.refresh(&mut ui, 1);
         settle(&mut ui);
         assert_eq!(rows(&ui).len(), 1);
+    }
+
+    /// What the rows of the table in `place` say, with `>` before the selected one, and its first title with the width.
+    fn seen_in(ui: &Ui, place: &Slot) -> (String, String, f32) {
+        let place = ui.bounds(place.get().expect("a place")).unwrap();
+        let is_here = |n: &AccessNode| n.bounds.y >= place.y && n.bounds.y < place.bottom();
+        let row = |n: AccessNode| if n.selected { format!(">{}", n.label) } else { n.label };
+        let title = titles(ui).into_iter().find(is_here).expect("a title");
+        let rows = rows(ui).into_iter().filter(is_here).map(row).collect::<Vec<_>>().join(" ");
+        (rows, title.label, title.bounds.w)
+    }
+
+    #[test]
+    fn a_table_on_the_page_and_in_a_dialog_shows_each_change_in_both() {
+        let data = Rc::new(RefCell::new((0..100).collect::<Vec<i32>>()));
+        let (shown, sorted) = (data.clone(), data.clone());
+        // It has no row past the last one to give.
+        let table = Theme::light()
+            .table([Column::new("N", 80.), Column::new("M", 80.)], 100, move |row, column| match column {
+                0 => shown.borrow()[row].to_string(),
+                _ => "-".into(),
+            })
+            .on_sort(move |_, _, down| sorted.borrow_mut().sort_by_key(|&n| if down { -n } else { n }));
+        let places = [Slot::default(), Slot::default()];
+        let place = |at: usize| div().slot(&places[at]).h(150.).flex_col().child(table.el().flex_1());
+        let mut ui = ui_with(div().size_full().flex_col().child(place(0)));
+        let first = list(&ui);
+        ui.scroll_to(first, 900.);
+        settle(&mut ui);
+        let root = ui.parent(places[0].get().unwrap()).unwrap();
+        ui.append(root, place(1));
+        settle(&mut ui);
+        // The window gets another size too, which the lists hear of only when they are laid out.
+        ui.set_viewport(organza::size(300., 310.), 1.);
+        data.borrow_mut().truncate(3);
+        table.refresh(&mut ui, 3);
+        settle(&mut ui);
+        let both = |ui: &Ui, rows: &str, title: &str, width: f32| {
+            for place in &places {
+                assert_eq!(seen_in(ui, place), (rows.into(), title.into(), width));
+            }
+        };
+        both(&ui, "0 - 1 - 2 -", "N", 80.);
+        table.select(&mut ui, Some(1));
+        both(&ui, "0 - >1 - 2 -", "N", 80.);
+        // What the user does in either of them is seen in the other one.
+        for (at, rows, title) in [(0, "0 - 1 - 2 -", "N ▲"), (1, "2 - 1 - 0 -", "N ▼")] {
+            let y = ui.bounds(places[at].get().unwrap()).unwrap().y;
+            click(&mut ui, point(20., y + 10.));
+            settle(&mut ui);
+            both(&ui, rows, title, 80.);
+        }
+        let row = ui.bounds(places[1].get().unwrap()).unwrap().y + 2.5 * super::ROW;
+        click(&mut ui, point(20., row));
+        both(&ui, "2 - >1 - 0 -", "N ▼", 80.);
+        let title = titles(&ui)[0].id;
+        ui.focus(title);
+        ui.key(&Key { name: "right".into(), shift: true, ..Default::default() });
+        settle(&mut ui);
+        both(&ui, "2 - >1 - 0 -", "N ▼", 80. + super::STEP);
+        let cells: Vec<f32> = rows(&ui).iter().map(|n| ui.bounds(ui.children(n.id)[0]).unwrap().w).collect();
+        assert_eq!(cells, [80. + super::STEP; 6]);
+        ui.remove(places[1].get().unwrap());
+        table.select(&mut ui, None);
+        assert_eq!(seen_in(&ui, &places[0]).0, "2 - 1 - 0 -");
+    }
+
+    #[test]
+    fn a_table_that_is_drawn_again_while_a_dialog_shows_it_has_each_row_once() {
+        let data = Rc::new(RefCell::new((0..100).collect::<Vec<i32>>()));
+        let shown = data.clone();
+        let table = Theme::light()
+            .table([Column::new("N", 80.)], 100, move |row, _| shown.borrow()[row].to_string())
+            .on_sort(|_, _, _| {});
+        let place = table.clone();
+        let view = View::new(0, move |_: &i32, _: &View<i32>| div().flex_col().child(place.el().h(150.)));
+        let mut ui = ui_with(view.el());
+        let root = ui.root();
+        ui.append(root, div().flex_col().child(table.el().h(150.)));
+        settle(&mut ui);
+        let count = rows(&ui).len();
+        for row in 1..4 {
+            view.update(&mut ui, |n| *n += 1);
+            settle(&mut ui);
+            table.select(&mut ui, Some(row));
+            settle(&mut ui);
+            assert_eq!((rows(&ui).len(), rows(&ui).iter().filter(|n| n.selected).count()), (count, 2));
+            // The user goes on in the first place, and then in the other one.
+            for list in ui.access_tree().into_iter().filter(|n| n.role == Role::List).map(|n| n.id).collect::<Vec<_>>()
+            {
+                ui.focus(list);
+                key(&mut ui, "down");
+                settle(&mut ui);
+                assert_eq!((rows(&ui).len(), rows(&ui).iter().filter(|n| n.selected).count()), (count, 2));
+            }
+        }
+        for title in titles(&ui) {
+            click_on(&mut ui, title.id);
+            settle(&mut ui);
+            assert_eq!(rows(&ui).len(), count);
+        }
+    }
+
+    #[test]
+    fn a_table_that_a_view_makes_anew_takes_a_change_of_the_app_before_the_next_frame() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new((Theme::light(), 0..100), move |(theme, numbers): &(Theme, Range<usize>), _: &View<_>| {
+            let data: Vec<usize> = numbers.clone().collect();
+            let table = theme.table([Column::new("N", 80.)], data.len(), move |row, _| data[row].to_string());
+            held.replace(Some(table.clone()));
+            div().flex_col().child(table.el().h(150.))
+        });
+        let mut ui = ui_with(view.el());
+        let table = || last.borrow().clone().expect("a table");
+        let root = ui.root();
+        ui.append(root, div().flex_col().child(table().el().h(150.)));
+        settle(&mut ui);
+        let changes: [fn(&Table, &mut Ui); 2] =
+            [|table, ui| table.select(ui, Some(2)), |table, ui| table.refresh(ui, 3)];
+        for change in changes {
+            let (light, dark) = (Theme::light(), Theme::dark());
+            for (theme, old, numbers) in
+                [(&dark, &light, 20..100), (&light, &dark, 4..7), (&dark, &light, 1..4), (&light, &dark, 0..90)]
+            {
+                // The view waits to be drawn, and has other rows in other colours then.
+                view.update(&mut ui, |now| *now = (theme.clone(), numbers.clone()));
+                change(&table(), &mut ui);
+                settle(&mut ui);
+                let labels: Vec<_> = rows(&ui).into_iter().map(|n| n.label).collect();
+                let first: Vec<_> = numbers.clone().take(3).flat_map(|n| [n.to_string(), n.to_string()]).collect();
+                assert_eq!(labels[..6], first);
+                assert_eq!(labels.len() == 6, numbers.len() == 3, "{labels:?}");
+                assert!(focus_drawn(&ui, theme.text) && !focus_drawn(&ui, old.text), "a row has the old colours");
+            }
+        }
+    }
+
+    #[test]
+    fn a_table_in_two_windows_asks_for_no_row_that_is_gone() {
+        let data = Rc::new(RefCell::new((0..100).collect::<Vec<i32>>()));
+        let shown = data.clone();
+        let table = Theme::light().table([Column::new("N", 80.)], 100, move |row, _| shown.borrow()[row].to_string());
+        let mut windows = [page(&table), page(&table)];
+        data.borrow_mut().truncate(30);
+        table.refresh(&mut windows[0], 30);
+        for ui in &mut windows {
+            settle(ui);
+            let list = list(ui);
+            ui.scroll_to(list, 2000.);
+            settle(ui);
+        }
     }
 
     #[test]

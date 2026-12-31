@@ -19,6 +19,7 @@ use super::compare::{Common, changed_words, common};
 use super::editor::{EDGE, LINE, Mark, PAD, SHOWN, Shown};
 use super::highlight::{CodeColors, Syntax};
 use crate::Theme;
+use crate::kept::Made;
 use crate::theme::DISABLED;
 use crate::value::Given;
 
@@ -142,6 +143,7 @@ struct Source {
     /// Made when it is first needed.
     plan: RefCell<Option<Plan>>,
     selection: Cell<Option<Selection>>,
+    made: Made,
     /// The nodes that show it.
     shown_by: RefCell<Weak<State>>,
 }
@@ -187,6 +189,7 @@ impl Theme {
             texts: Given::new([before.into(), after.into()]),
             plan: RefCell::new(None),
             selection: Cell::new(None),
+            made: Made::now(),
             shown_by: RefCell::default(),
         }))
     }
@@ -201,6 +204,7 @@ impl Diff {
 
     /// It for the page. It has one place there, and the app gives it a height.
     pub fn el(&self) -> El {
+        self.0.made.note_drawn();
         let state = Rc::new(State::new(self.0.clone()));
         self.0.shown_by.replace(Rc::downgrade(&state));
         let shared = Local::of(&state);
@@ -237,8 +241,9 @@ impl Diff {
 
     /// The nodes that show it, or some that are on no page.
     fn page(&self) -> Rc<State> {
-        // Another diff may have come in its place.
-        let page = self.0.shown_by.borrow().upgrade().filter(|page| Rc::ptr_eq(&page.source(), &self.0));
+        // Another diff may have come in its place, or a later version of this one.
+        let is_shown = |now: Rc<Source>| Rc::ptr_eq(&now, &self.0) || self.0.made.is_before(&now.made);
+        let page = self.0.shown_by.borrow().upgrade().filter(|page| is_shown(page.source()));
         page.unwrap_or_else(|| Rc::new(State::new(self.0.clone())))
     }
 

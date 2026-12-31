@@ -742,3 +742,79 @@ fn an_editor_hears_its_handle_after_another_element_of_it_is_gone() {
     settle(&mut ui);
     assert_eq!(drawn_line(&ui, &editor, 0), "ef", "after a dialog that is closed");
 }
+
+#[test]
+fn an_editor_on_the_page_and_in_a_dialog_shows_each_change_in_both() {
+    let code: Vec<String> = (0..100).map(|line| format!("line {line}")).collect();
+    let last: Last = Rc::default();
+    let held = last.clone();
+    let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+        let editor = theme.code_editor("rust", code.join("\n"));
+        held.replace(Some(editor.clone()));
+        div().child(editor.el().w(300.).h(150.))
+    });
+    let mut ui = ui_with(view.el());
+    settle(&mut ui);
+    let editor = || last.borrow().clone().expect("an editor");
+    let (page, root) = (editor().page(&ui), ui.root());
+    ui.append(root, div().child(editor().el().w(300.).h(140.)));
+    settle(&mut ui);
+    let pages = [page, editor().page(&ui)];
+    let views = pages.each_ref().map(|page| page.view.get().unwrap());
+    assert_ne!(views[0], views[1]);
+    let line = |ui: &Ui, at: usize, line: usize| {
+        let rows = pages[at].rows.borrow();
+        let rows = rows.as_ref().unwrap();
+        let words = rows.lines.cell(line).map(|cell| ui.text(cell.node).unwrap_or_default().to_string());
+        (rows.lines.count(), words.unwrap_or_default())
+    };
+    for (view, y) in views.iter().zip([900., 300.]) {
+        ui.scroll_to(*view, y);
+    }
+    settle(&mut ui);
+    // The rows are made anew in other colours. Each place stays where it is.
+    view.update(&mut ui, |now| *now = Theme::dark());
+    settle(&mut ui);
+    assert_eq!(views.map(|view| ui.scroll_y(view).unwrap()), [900., 300.]);
+    let light = Theme::light();
+    assert!(
+        !focus_drawn(&ui, light.text) && !focus_drawn(&ui, light.code_colors().number),
+        "no row has the old colours"
+    );
+    // Another look and other code before the next frame.
+    view.update(&mut ui, |now| *now = Theme::light());
+    editor().select(&mut ui, CodePlace::new(99, 0)..CodePlace::new(99, 7));
+    editor().insert(&mut ui, "last");
+    settle(&mut ui);
+    assert_eq!((line(&ui, 0, 99), line(&ui, 1, 99).0), ((100, "last".into()), 100));
+    // The window gets another size too, which the editor hears of only when it is laid out.
+    ui.set_viewport(organza::size(300., 280.), 1.);
+    editor().select(&mut ui, CodePlace::new(0, 0)..CodePlace::new(99, 7));
+    editor().insert(&mut ui, "ab\ncd");
+    settle(&mut ui);
+    for at in [0, 1] {
+        assert_eq!((line(&ui, at, 0), line(&ui, at, 1)), ((2, "ab".into()), (2, "cd".into())));
+        // What the user types in either of them is seen in the other one.
+        ui.focus(pages[at].input.get().unwrap());
+        insert(&mut ui, "x");
+        assert_eq!(line(&ui, 0, 1), line(&ui, 1, 1));
+        ui.edit(EditCommand::Undo);
+        ui.prepare();
+        let input = pages[1 - at].input.get().unwrap();
+        assert_eq!(ui.input_text(input), Some("cd"), "the input is over that line, with what it says");
+    }
+}
+
+#[test]
+fn an_editor_in_two_windows_draws_no_line_that_is_gone() {
+    let code: Vec<String> = (0..100).map(|line| format!("line {line}")).collect();
+    let editor = Theme::light().code_editor("rust", code.join("\n"));
+    let mut windows = [page(&editor), page(&editor)];
+    editor.set_text(&mut windows[0], &code[..30].join("\n"));
+    for ui in &mut windows {
+        settle(ui);
+        let view = editor.page(ui).view.get().unwrap();
+        ui.scroll_to(view, 2000.);
+        settle(ui);
+    }
+}
