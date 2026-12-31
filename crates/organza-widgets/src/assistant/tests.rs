@@ -240,6 +240,20 @@ fn a_box_in_a_view_that_is_drawn_again_keeps_its_words() {
 }
 
 #[test]
+fn tab_goes_from_the_words_to_the_buttons() {
+    let (mut film, ask, sent) = asking();
+    ask.focus(&mut film.ui);
+    film.write("One");
+    let words = film.ui.focused();
+    assert!(film.ui.key(&Key { name: "tab".into(), ..Default::default() }), "it leaves no Tab to the text");
+    film.go(0.);
+    assert_ne!(film.ui.focused(), words);
+    film.enter();
+    assert_eq!(sent.borrow().len(), 1);
+    assert_eq!(film.ui.focused(), words, "the user writes on");
+}
+
+#[test]
 fn what_the_app_does_with_the_box_in_its_handlers_shows() {
     let ask = theme().prompt_box("Ask", |ui, ask, _| {
         ask.attach(ui, Attachment::new(1, "answer.txt"));

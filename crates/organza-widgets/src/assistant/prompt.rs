@@ -169,7 +169,7 @@ pub struct PromptBox {
 
 impl Theme {
     /// A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it
-    /// a button that sends. Enter sends too, and Shift-Enter starts a line. `on_send` gets the box, the words and what was
+    /// a button that sends. Enter sends too, Shift-Enter starts a line, and Tab goes on to the buttons. `on_send` gets the box, the words and what was
     /// attached, and the box is empty then. While the assistant works, tell it with [`PromptBox::set_busy`]: a light runs round the
     /// border, and the button stops the work. See [`PromptBox`].
     pub fn prompt_box(
@@ -385,6 +385,14 @@ impl State {
             .on_change(move |ui, id| {
                 typed.words.replace(ui.input_text(id).unwrap_or_default().to_string());
                 typed.note_words(ui, &typed_view);
+            })
+            // A field of several lines has Tab for itself, and this one lets go of it: nobody indents a question.
+            .on_key(|ui, _, key| {
+                let is_tab = key.name == "tab" && key.modifiers() == Default::default();
+                if is_tab {
+                    ui.focus_next();
+                }
+                is_tab
             })
             .on_submit(move |ui, _| sent.send(ui, &sent_view))
             .on_focus_visible(move |ui, _, is_used| edge.edge(ui, is_used));

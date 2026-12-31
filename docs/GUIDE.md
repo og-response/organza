@@ -2801,7 +2801,7 @@ while it thinks its colours wind up. The names are what a screen reader says for
 `.bg_shader(organza_shaders::bead().colors(…))` on it. It is a shader, so have one on a page, and it takes 220 px unless you set
 a `size`: the ball itself takes six tenths of that, and its light the rest.
 
-`prompt_box` grows with its lines. Enter sends and Shift-Enter starts a line. `attach` puts an `Attachment` with a name, a
+`prompt_box` grows with its lines. Enter sends, Shift-Enter starts a line, and Tab goes on to the buttons. `attach` puts an `Attachment` with a name, a
 note and a picture over the words, `on_files` hears of files that are dropped on it, and `tools` puts what you like before the
 button, such as a choice of the model. Each of these gets the box, to change it there. While `set_busy` says that the assistant works, light runs round the box and its button
 stops the work.

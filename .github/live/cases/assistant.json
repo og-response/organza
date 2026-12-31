@@ -14,7 +14,7 @@
     { "press": "shift-tab" },
     { "press": "enter", "wait": 2.6 },
     { "picture": "thinks", "differs": "attached" },
-    { "wait": 4.5 },
+    { "wait": 2 },
     { "picture": "speaks", "differs": "thinks" },
     { "wait": 8 },
     { "picture": "done", "differs": "speaks" }
