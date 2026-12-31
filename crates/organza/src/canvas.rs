@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::color::Color;
 use crate::geom::{Corners, Point, Rect, Size, point};
-use crate::scene::{Instance, KIND_ARC, KIND_POLY4, KIND_QUAD, KIND_SEGMENT};
+use crate::scene::{Instance, KIND_ARC, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, intersect};
 
 /// Paints a canvas node. It runs when the node's layer is encoded and when
 /// [`crate::Ui::repaint`] asks for it. A repaint that draws as many shapes as
@@ -51,6 +51,57 @@ impl Canvas<'_> {
         let most = r.w.min(r.h).max(0.) / 2.;
         let data = [radii.tl, radii.tr, radii.br, radii.bl].map(|radius| radius.max(0.).min(most));
         self.push([self.origin.x + r.x, self.origin.y + r.y, r.w, r.h], data, color, KIND_QUAD);
+    }
+
+    /// The outline of the rectangle `r`, `width` wide and inside of its edge, with corners as those of
+    /// [`Canvas::rounded_rect`].
+    pub fn outline(&mut self, r: Rect, radii: Corners, width: f32, color: Color) {
+        self.rounded_rect(r, radii, Color::TRANSPARENT);
+        if let Some(inst) = self.out.last_mut().filter(|_| width > 0.) {
+            (inst.border, inst.border_color) = (width, color.opacity(self.alpha).pack_premul());
+        }
+    }
+
+    /// A soft light: `color` at `centre`, which fades out to nothing at `radius`. It shows only in the rectangle
+    /// `within` with its corners rounded by `radii`, as light on a card does.
+    pub fn glow(&mut self, centre: Point, radius: f32, color: Color, within: Rect, radii: Corners) {
+        let own = self.clip;
+        // A patch reads the clip of the node from its first instance, so that one is not cut.
+        self.rect(Rect::new(0., 0., 0., 0.), Color::TRANSPARENT);
+        if !(radius > 0. && radius.is_finite() && centre.x.is_finite() && centre.y.is_finite()) {
+            return;
+        }
+        // A blurred disc, whose blur ends at the radius.
+        let (disc, blur) = (radius * 0.34, radius * 0.44);
+        let c = self.at(centre);
+        let light = Instance {
+            rect: [c.x - radius, c.y - radius, 2. * radius, 2. * radius],
+            data: [disc; 4],
+            color: color.opacity(self.alpha).pack_premul(),
+            border: blur,
+            kind: KIND_SHADOW,
+            ..Default::default()
+        };
+        let (left, top) = (self.origin.x + within.x, self.origin.y + within.y);
+        let mut row = |y0: f32, y1: f32, from: f32, to: f32| {
+            let clip = intersect(own, [left + from, top + y0, left + within.w - to, top + y1]);
+            self.out.push(Instance { clip, ..light });
+        };
+        let most = within.w.min(within.h).max(0.) / 2.;
+        let [tl, tr, br, bl] = [radii.tl, radii.tr, radii.br, radii.bl].map(|r| r.max(0.).min(most));
+        // How far a corner of radius `r` cuts in, `y` from its end.
+        let cut = |r: f32, y: f32| if y >= r { 0. } else { r - (r * r - (r - y) * (r - y)).max(0.).sqrt() };
+        let (upper, lower) = (tl.max(tr), br.max(bl));
+        let rows = |height: f32| (height * 2.).ceil() as usize;
+        for k in 0..rows(upper) {
+            let (y0, y1) = (k as f32 / 2., ((k + 1) as f32 / 2.).min(upper));
+            row(y0, y1, cut(tl, y0), cut(tr, y0));
+        }
+        row(upper, within.h - lower, 0., 0.);
+        for k in 0..rows(lower) {
+            let (y0, y1) = (k as f32 / 2., ((k + 1) as f32 / 2.).min(lower));
+            row(within.h - y1, within.h - y0, cut(bl, y0), cut(br, y0));
+        }
     }
 
     /// A straight stroke with round ends.
@@ -143,6 +194,27 @@ mod tests {
         let radii = Corners { tl: 2., tr: 9., br: -1., bl: f32::NAN };
         canvas.rounded_rect(Rect::new(1., 1., 20., 10.), radii, Color::BLACK);
         assert_eq!((out[0].rect, out[0].data), ([4., 5., 20., 10.], [2., 5., 0., 0.]));
+    }
+
+    #[test]
+    fn a_glow_stays_within_the_round_corners() {
+        let mut out = Vec::new();
+        let size = Size { w: 100., h: 60. };
+        let mut canvas = Canvas { size, origin: point(5., 5.), clip: NO_CLIP, alpha: 1., out: &mut out };
+        let radii = Corners { tl: 10., tr: 0., br: 10., bl: 10. };
+        canvas.glow(point(0., 0.), 40., Color::BLACK, Rect::new(0., 0., 100., 60.), radii);
+        assert_eq!((out[0].clip, out[0].color), (NO_CLIP, 0), "the first one has the clip of the node");
+        let lit = |x: f32, y: f32| {
+            let inside = |i: &&Instance| x >= i.clip[0] && y >= i.clip[1] && x < i.clip[2] && y < i.clip[3];
+            out[1..].iter().filter(inside).count()
+        };
+        assert_eq!((lit(6., 6.), lit(103., 6.), lit(103., 63.)), (0, 1, 0), "only one corner is square");
+        for y in 0..60 {
+            assert_eq!(lit(55., 5.25 + y as f32), 1, "each row is lit once");
+        }
+        canvas = Canvas { size, origin: point(5., 5.), clip: NO_CLIP, alpha: 1., out: &mut out };
+        canvas.glow(point(f32::NAN, 0.), 40., Color::BLACK, Rect::new(0., 0., 100., 60.), radii);
+        assert!(out.iter().all(|i| i.rect[0].is_finite()));
     }
 
     #[test]

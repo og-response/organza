@@ -662,6 +662,8 @@ pub(crate) struct Rare {
     /// The state of a text input. Its one child is the field holding the text.
     pub input: Option<Box<Input>>,
     pub painter: Option<crate::canvas::Painter>,
+    /// How the app draws the letters of the text, when it does so itself.
+    pub letters: Option<crate::scene::LetterPaint>,
     /// What the app says about the node for a screen reader. None when it says nothing.
     pub access: Option<Box<Access>>,
     pub icon: Option<IconId>,
@@ -678,14 +680,16 @@ impl Rare {
         handlers: None,
         input: None,
         painter: None,
+        letters: None,
         access: None,
         icon: None,
     };
 
     fn is_none(&self) -> bool {
-        let Self { grid, hover, active, focus, transition, anim, handlers, input, painter, access, icon } = self;
+        let Self { grid, hover, active, focus, transition, anim, handlers, input, painter, letters, access, icon } =
+            self;
         let states = hover.is_none() && active.is_none() && focus.is_none();
-        let paint = transition.is_none() && anim.is_none() && painter.is_none() && icon.is_none();
+        let paint = transition.is_none() && anim.is_none() && painter.is_none() && letters.is_none() && icon.is_none();
         states && paint && grid.is_none() && handlers.is_none() && input.is_none() && access.is_none()
     }
 }
@@ -1324,8 +1328,9 @@ impl Ui {
             enter_from,
             animation,
             key: _,
-            own: _,
+            own,
         } = *el.0;
+        let (letters, own_animation) = own.map_or((None, None), |own| (own.letters, own.animation));
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -1375,7 +1380,20 @@ impl Ui {
         let (style, paint) = (self.styles.share(style), self.paints.share(paint));
         let access = access.filter(|a| **a != Access::default());
         let marked = marked(handlers.as_deref());
-        let rare = Rare { grid, hover, active, focus, transition, anim: enter, handlers, input, painter, access, icon };
+        let rare = Rare {
+            grid,
+            hover,
+            active,
+            focus,
+            transition,
+            anim: enter,
+            handlers,
+            input,
+            painter,
+            letters,
+            access,
+            icon,
+        };
         let rare = RareBox::new(rare);
         let idx = self.alloc_node(Node {
             generation: 0,
@@ -1440,7 +1458,7 @@ impl Ui {
         for slot in &slots {
             slot.set(Some(self.id(idx)));
         }
-        if let Some(animation) = animation {
+        for animation in [animation, own_animation].into_iter().flatten() {
             self.start_timed(self.id(idx), *animation);
         }
         if self.nodes[idx as usize].rare.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
@@ -2087,7 +2105,7 @@ impl Ui {
         }
     }
 
-    /// Runs a canvas node's painter again, for data it reads that changed.
+    /// Runs a canvas node's painter again, or the [`El::letter_effect`] of a text, for data it reads that changed.
     pub fn repaint(&mut self, id: NodeId) {
         if let Some(n) = self.resolve(id) {
             self.queue_paint(n);
