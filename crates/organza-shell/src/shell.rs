@@ -510,6 +510,11 @@ impl Shell {
         self.fit_page();
     }
 
+    /// Asks the app whether the window may close now.
+    pub fn may_close(&mut self) -> bool {
+        self.closed || self.app.may_close(&mut self.ui)
+    }
+
     /// Runs the app's closing callback, once, before the window or process ends.
     pub fn close(&mut self) {
         if !std::mem::replace(&mut self.closed, true) {
@@ -1573,6 +1578,27 @@ mod tests {
         shell.close();
         shell.close();
         assert_eq!(closed.get(), 1);
+    }
+
+    #[test]
+    fn an_app_may_refuse_to_close_until_it_is_closed() {
+        struct Unsaved(Rc<Cell<bool>>);
+        impl App for Unsaved {
+            fn may_close(&mut self, ui: &mut Ui) -> bool {
+                ui.request_frame();
+                !self.0.get()
+            }
+        }
+        let unsaved = Rc::new(Cell::new(true));
+        let mut shell = shell_with(div().size_full(), Box::new(Unsaved(unsaved.clone())), Vec::new());
+        assert!(!shell.may_close());
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw, "what the app shows then is drawn");
+        unsaved.set(false);
+        assert!(shell.may_close());
+        unsaved.set(true);
+        shell.close();
+        assert!(shell.may_close(), "it is not asked any more");
+        assert!(empty().may_close());
     }
 
     #[test]

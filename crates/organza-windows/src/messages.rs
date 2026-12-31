@@ -92,6 +92,8 @@ pub(crate) enum Event {
     DragEnded,
     /// The window closes.
     Close,
+    /// The user or another program wants the window closed.
+    AskToClose,
 }
 
 /// The procedure of every window of Organza. Its window is in the message that creates it.
@@ -186,7 +188,7 @@ impl Window {
             }
             // The page is drawn over all of the window.
             WM_ERASEBKGND => return Some(1),
-            WM_CLOSE => self.tell(Event::Close),
+            WM_CLOSE => self.tell(Event::AskToClose),
             WM_DESTROY => {
                 access::closed(window);
                 self.tell(Event::Close);
