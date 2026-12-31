@@ -312,7 +312,7 @@ fn page(ui: &mut Ui, theme: &Theme) {
     let hung = View::new(Wanted::default(), move |wanted: &Wanted, _: &View<Wanted>| {
         let shown = SHOTS.iter().zip(&photos).filter(|(shot, _)| wanted.has(shot));
         let photos = shown.map(|(shot, &image)| Picture::new(image, shot.name).words(shot.note));
-        look.picture_grid(photos, &PictureOptions { side: 200., wall: true, ..Default::default() })
+        look.picture_grid(photos, &PictureOptions { side: 180., wall: true, ..Default::default() })
             .access_label("Photos")
     });
     let (chosen, searched) = (hung.clone(), hung.clone());
@@ -332,7 +332,7 @@ fn page(ui: &mut Ui, theme: &Theme) {
         .child(div().slot(&albums).rounded(12.).flex_col().child(list));
 
     let (guide, places) = (theme.clone(), [&albums, &search, &wall, &pile].map(Slot::clone));
-    let guide = theme.button("Show me around").rounded_full().on_click(move |ui, _| {
+    let guide = theme.button("Show me around").rounded_full().flex_shrink_0().on_click(move |ui, _| {
         let [albums, search, wall, pile] = &places;
         let steps = [
             TourStep::new("Your albums").words("Every trip has one. Press it, and only its photos stay.").at(albums),
@@ -348,7 +348,7 @@ fn page(ui: &mut Ui, theme: &Theme) {
         ];
         guide.open_tour(ui, steps, &TourOptions::default(), |_, _| {});
     });
-    let field = theme.text_field("").placeholder("Search").access_label("Search").w(260.).rounded_full();
+    let field = theme.text_field("").placeholder("Search").access_label("Search").w_full().rounded_full();
     let field = field.on_change(move |ui, id| {
         let words = ui.input_text(id).unwrap_or_default().to_string();
         searched.update(ui, |wanted| wanted.words = words);
@@ -357,7 +357,8 @@ fn page(ui: &mut Ui, theme: &Theme) {
         .flex_row()
         .items_center()
         .justify_between()
-        .child(div().slot(&search).rounded_full().child(field))
+        .gap(12.)
+        .child(div().slot(&search).rounded_full().w(260.).min_w_0().flex_col().child(field))
         .child(guide);
     let photos = div().flex_col().p(4.).child(hung.el());
     let middle = div().flex_1().min_w_0().flex_col().gap(16.).child(head).child(
