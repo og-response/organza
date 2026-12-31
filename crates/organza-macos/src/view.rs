@@ -1209,6 +1209,12 @@ impl OrganzaView {
             st.end_steady();
             st.renderer.draw(&st.ui, &st.layer);
         }
+        if st.ui.wants_picture() {
+            let size = pixel_size(self.bounds(), f64::from(st.scale));
+            let size = (size.width as usize, size.height as usize);
+            let pixels = st.renderer.capture(&st.ui, size.0, size.1);
+            st.ui.answer_pictures(size, pixels);
+        }
         st.count_frame(self);
         st.drawn = Some(Instant::now());
         self.refresh_cursor(&st.ui);

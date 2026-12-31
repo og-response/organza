@@ -17,6 +17,7 @@ The examples use these crates:
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
 - `organza-terminal`: [a terminal](#a-terminal), in which a program such as the shell of the user runs.
 - `organza-reload`: shows [a change of the code in the running app](#change-the-code-while-the-app-runs).
+- `organza-devtools`: [an inspector, and a way for an AI agent to use the running app](#tools-for-a-running-app).
 
 ## Your first app
 
@@ -491,6 +492,26 @@ single line whose width stays the same costs no layout (see
 [What costs what](#what-costs-what)). Digits that change in a counter keep their
 width with `tabular_numbers()`.
 
+### Text in the colours of a gradient
+
+`text_gradient(degrees, from, to)` fills the letters of a text with a linear gradient, as CSS
+does with `background-clip: text`. It fills an icon in the same way. The angle is that of
+`bg_gradient`: 90 runs to the right.
+
+```rust
+use organza::{El, div, rgb, text};
+
+fn heading() -> El {
+    let words = text("Hello").text_size(40.).font_weight(700).text_gradient(90., rgb(0x5b2be0), rgb(0xe0457b));
+    div().flex_col().items_start().child(words)
+}
+```
+
+The gradient runs over the box of the text. In a column a text is as wide as the column, so the
+letters may show only the first part of the gradient: `items_start` on the parent makes
+the box as wide as the words. Emoji and spans with a colour of their own keep their colours. An
+element that is not a text or an icon passes nothing on: set the gradient on the text itself.
+
 ## Rich text
 
 `rich_text(spans)` is one text leaf whose parts have their own styles. Each
@@ -720,6 +741,43 @@ among themselves. One with no partner fades in or out.
 
 Each shadow is one instance for the GPU, and a blurred one costs the most to
 fill, so prefer two or three to ten on a large box.
+
+### Frosted glass
+
+`backdrop_blur(radius)` blurs what the page draws behind an element, in its box and its
+rounded corners, as CSS `backdrop-filter: blur()` does. The element's own fill is drawn over
+the blurred picture, so give it one that lets some of that through. Its children are sharp.
+
+```rust
+use organza::{El, div, rgba};
+
+fn header(title: El) -> El {
+    div()
+        .absolute()
+        .top(0.)
+        .left(0.)
+        .w_full()
+        .h(56.)
+        .backdrop_blur(16.)
+        .bg(rgba(0xffffffb0))
+        .child(title)
+}
+```
+
+Put it after what lies under it: a header over a list comes after the list. Two that
+overlap work, and the upper one blurs what the lower one shows. The radius is in logical
+pixels, and it eases with a `transition` as other paint does. From code it is
+`ui.set_paint(id, |p| p.backdrop_blur = 16.)`.
+
+- The blur sees only what is inside the box. Nothing beside it bleeds in.
+- It does not see what is behind the window. For that there is [`Glass::Window`](#system-glass).
+- A frame with a blur costs the GPU a few passes more over the box, and nothing on the CPU
+  worth a measure. When something moves behind the box, the whole box is drawn again. A page at rest
+  draws no frames, with a blur or without one, and one without a blur holds no memory for it.
+- Without a GPU, a blur over a whole window of 1280 by 800 took about 10 ms a frame on four cores. A radius
+  from 8 device pixels up costs less than a smaller one, as it is blurred at a quarter of the size or less.
+
+`cargo run -p organza-desktop --example glass` shows a list that scrolls under a header and a card.
 
 ## Motion
 
@@ -1429,6 +1487,7 @@ fn saved_notice(ui: &mut Ui) -> NodeId {
     let backdrop = div()
         .size_full()
         .bg(Color::BLACK.opacity(0.4))
+        .backdrop_blur(8.)
         .flex()
         .items_center()
         .justify_center()
@@ -1437,6 +1496,8 @@ fn saved_notice(ui: &mut Ui) -> NodeId {
     ui.open_overlay(backdrop, overlay)
 }
 ```
+
+The `backdrop_blur` puts the page behind the dialog out of focus. Leave it out for a page that is only darker.
 
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
 its owner is removed. `Ui::dismiss_on_resize` has `on_dismiss` run when the window
@@ -2462,8 +2523,8 @@ The buttons, fields and text on it are still drawn by Organza. The background, g
 and shadow of a glass node are drawn only where the system has no glass: on Windows,
 on Linux and without a window. Know these limits:
 
-- The glass is under the whole page. It does not blur what Organza draws, and a background
-  that another node paints there covers it. Put the page's colour in `WindowOptions::clear`.
+- The glass is under the whole page. It does not blur what Organza draws, which
+  [`backdrop_blur`](#frosted-glass) does, and a background that another node paints there covers it. Put the page's colour in `WindowOptions::clear`.
 - Each glass node is one view of the system. Use it for a few large panels, not for rows.
 - The corners are one radius, the largest of the four. A scroll container does not cut the glass.
 - It is light or dark by the brightness of `WindowOptions::clear`, once, when the window opens.
@@ -3228,6 +3289,79 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
 The picture writes the state of the first frame, and the test runs real
 `EditCommand`s on the focused input, the same calls the keyboard makes.
 
+An app can take a picture of its own page too, in its window or without one: `ui.take_picture(|ui, picture| …)` gives an
+`Image` with the pixels that the window shows, for a button that copies or saves what is on the page. `Headless::step` runs
+what is due at a time that you give, as a window does, so an app can also run on without one.
+
+## Tools for a running app
+
+Start the app with `organza_devtools::run` where `organza_desktop::run` would stand. It opens the same window. In a debug
+build the app can then be looked into, and used by an AI agent. A release build has nothing of this: there it is
+`organza_desktop::run`, as it is on a phone and in a browser.
+
+```rust
+use organza::{WindowOptions, text};
+
+fn main() {
+    organza_devtools::run(WindowOptions::default(), |ui| {
+        ui.append(ui.root(), text("Hello"));
+        Box::new(())
+    });
+}
+```
+
+`cargo run -p organza-devtools --example tools` is such an app to try it with.
+
+### The inspector
+
+F12, or Control-Shift-I (Command-Shift-I on macOS), opens it in a window of its own, unless the app or one of its menus uses
+that key. On the left is the tree of all nodes of the page, as it is now. Select one, and it is marked on the page, and on the
+right is what there is to know about it: its place, its text, its role for a screen reader, and each property of its style and
+its paint that is not the default. With "Pick an element" the pointer chooses the node on the page, and a press there keeps
+it. The app does not feel that press. The same key closes the inspector.
+
+### An AI agent uses the app
+
+`organza-mcp` is a server of the [Model Context Protocol](https://modelcontextprotocol.io), which Claude Code, Codex, Cursor and
+others speak. With it an agent builds and starts the app, reads the page, clicks, types and looks at pictures of it. So it
+can see for itself whether what it wrote works.
+
+```sh
+cargo install --git https://github.com/og-response/organza organza-devtools
+claude mcp add organza -- organza-mcp
+```
+
+For another agent, give the command `organza-mcp` in its settings. It runs in the folder of your app and starts that with
+`cargo run`. To have it start another program, name that: `organza-mcp target/debug/my-app --demo`.
+
+| Tool | What it does |
+| --- | --- |
+| `start`, `stop` | Builds and starts the app, without a window unless it is asked for one, and closes it |
+| `page` | The page as an outline of what a screen reader finds: `- button "Add" [e2] focused` |
+| `click`, `hover`, `drag`, `scroll` | What a pointer does, to `e2` or to `Add`. A click fails when something covers the element |
+| `type`, `key` | Text for a field, and keys such as `enter` and `cmd-s` |
+| `picture` | The page, or one element, as the window draws it |
+| `inspect` | What the inspector says about a node |
+| `wait` | Until a text comes or goes |
+| `choose_files` | The answer to a file dialog, which nobody sees without a window |
+| `log` | What cargo and the app printed |
+
+An element keeps its name, `e2`, for as long as it is on the page. Each answer waits until the page is at rest and says what
+changed on it. With [`organza_reload::view!`](#change-the-code-while-the-app-runs) in the same app, a change that the agent saves
+is on the page that it uses half a second later, and the state stays.
+
+Good to know:
+
+- The agent finds what a screen reader finds. An element of your own that has no role and no label is a problem for both: see
+  [Accessibility](#accessibility).
+- Only the program that started the app can use it, over the standard input and output of the app. No port is open. The app
+  closes when the agent does.
+- What the agent does is real: a button that deletes a file deletes it, also without a window.
+- The text of a password field is in no answer. A picture shows what the window shows.
+- The agent uses the first window of the app. Without a window, the clipboard is one of the app's own, and nothing answers a
+  notification.
+- A window that is hidden or minimized may draw no picture, and may answer late.
+
 ## Memory at rest
 
 A window gives memory back by itself, two seconds after its last frame and two
@@ -3393,6 +3527,7 @@ rest of the tree is left alone.
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
+| A `backdrop_blur` | no | patched | The node draws by two calls of its own. For the GPU it is one copy of the box and two passes over it for a small radius. A larger one adds a pass for each time that it doubles, and halves the size of the picture with each. When what is behind it changes, the whole box is drawn again. A change of the radius from or to 0 encodes a part of the layer. |
 | A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |

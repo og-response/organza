@@ -7,6 +7,7 @@ use organza::Ui;
 use organza::scene::DrawItem;
 
 use crate::around::Around;
+use crate::blur;
 use crate::damage::{Frame, MAX_SHARE, Px, Tracker};
 
 /// How the pixels that changed are drawn.
@@ -143,7 +144,9 @@ impl Partial {
     /// 1 is the last frame, and `None` a buffer that holds nothing. `state` sums up what else the
     /// pixels come from: when it changes, all of them do.
     pub fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2], age: Option<usize>) -> Changes {
-        let frame = match &mut self.follows {
+        let most = self.max_share * size.0 as f32 * size.1 as f32;
+        let area = |rects: &[Px]| rects.iter().map(|r| r.2 as f32 * r.3 as f32).sum::<f32>();
+        let mut frame = match &mut self.follows {
             Follows::Pieces(tracker) => tracker.next(ui, size, state),
             Follows::Around(changes) => match changes.next(ui, size, state) {
                 Some((_, _, 0, _) | (_, _, _, 0)) => Frame::Rects(Vec::new()),
@@ -151,10 +154,15 @@ impl Partial {
                 None => Frame::Whole,
             },
         };
+        if let Frame::Rects(rects) = &mut frame
+            && blur::grow(rects, ui, size)
+            && area(rects) > most
+        {
+            frame = Frame::Whole;
+        }
         if self.how == How::Copies {
             return self.over_the_last(frame, size, age);
         }
-        let most = self.max_share * size.0 as f32 * size.1 as f32;
         let missed = age.map(|age| age - 1).filter(|&missed| missed <= self.last.len());
         let draw = missed
             .and_then(|missed| {
@@ -164,9 +172,14 @@ impl Partial {
                 })
             })
             .map(|rects| if self.how == How::Around { around(&rects).into_iter().collect() } else { rects })
+            .map(|mut rects| {
+                // What an older frame changed may lie under a blur that came since.
+                blur::grow(&mut rects, ui, size);
+                rects
+            })
             .filter(|rects| {
                 let pieces_of_one = self.how == How::Pieces && missed == Some(0);
-                pieces_of_one || rects.iter().map(|r| r.2 as f32 * r.3 as f32).sum::<f32>() <= most
+                pieces_of_one || area(rects) <= most
             });
         let new = match &frame {
             Frame::Rects(rects) => Some(rects.clone()),

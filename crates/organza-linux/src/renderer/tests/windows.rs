@@ -28,7 +28,9 @@ fn page(degrees: f32) -> (El, Image) {
         .child(at(10., 64.).bg(rgb(0xddeeff)).rounded(6.).shadows(shade(true)))
         .child(at(75., 64.).overflow_hidden().child(div().absolute().left(-9.5).top(6.3).w(90.).h(60.).bg(red)))
         .child(at(140., 64.).opacity(0.4).scale(1.2).bg(blue).child(div().size(12.).bg(red)))
-        .child(strokes.absolute().left(20.).top(90.).w(160.).h(80.));
+        .child(strokes.absolute().left(20.).top(90.).w(160.).h(80.))
+        .child(at(20., 100.).backdrop_blur(3.).rounded(8.).bg(rgb(0xffffff).opacity(0.2)))
+        .child(at(60., 115.).backdrop_blur(9.).opacity(0.8));
     (page, Image::new(8, 8, pixels).unwrap())
 }
 

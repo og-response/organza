@@ -50,7 +50,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.
 - **No `unsafe` outside `organza-macos`, `organza-windows`, `organza-linux`, `organza-files`, `organza-terminal` and
-  `organza-reload`.** `organza`, `organza-shell`, `organza-widgets` and `organza-desktop` are `#![forbid(unsafe_code)]`. The
+  `organza-reload`.** `organza`, `organza-shell`, `organza-widgets`, `organza-devtools` and `organza-desktop` are `#![forbid(unsafe_code)]`. The
   first five of the others call the system through FFI, and `organza-reload` loads an app's new code; keep that code small and
   say why it is sound.
 - **The system is declared in one place.** `crates/organza-macos/src/sys` holds
@@ -89,7 +89,7 @@ case of its own, a file in `.github/live/cases`:
 
 | Step | What it does |
 | --- | --- |
-| `picture` | A picture of the window. `"screen": true` takes the whole screen. It fails when all of it has one colour, and with `differs` when it is the same as an earlier one |
+| `picture` | A picture of the window. `"screen": true` takes the whole screen. It fails when all of it has one colour, and with `differs` when it looks the same as an earlier one, without the title bar |
 | `click`, `move`, `drag` with `to` | The pointer, in points from the top left of the page. `click` also takes `count`, `button` and `held`, the keys held down with it such as `["cmd"]`, and `drag` takes `carried`, the name of a picture before the button is let go |
 | `scroll` | The wheel, to the right and down, with the pointer `at` a place |
 | `press`, `type` | A key such as `f12` or `cmd-shift-i`, and text |

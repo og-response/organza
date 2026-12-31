@@ -24,10 +24,10 @@ use crate::damage::bounds;
 /// The most cells a side of the grid has. A larger call gets larger cells.
 const MOST_CELLS: f32 = 128.;
 
-/// Whether instances of `kind` read a texture: glyph masks, colour glyphs and images.
+/// Whether instances of `kind` read a texture: glyph masks, colour glyphs, images and blurs.
 pub fn reads_texture(kind: u32) -> bool {
-    use organza::scene::{KIND_COLOR_GLYPH, KIND_GLYPH, KIND_IMAGE};
-    matches!(kind, KIND_GLYPH | KIND_COLOR_GLYPH | KIND_IMAGE)
+    use organza::scene::{KIND_BLUR, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT_GLYPH, KIND_IMAGE};
+    matches!(kind, KIND_GLYPH | KIND_COLOR_GLYPH | KIND_GRADIENT_GLYPH | KIND_IMAGE | KIND_BLUR)
 }
 
 /// The order to draw `instances` in, as their indices, and the batches of

@@ -17,6 +17,7 @@ mod alone;
 mod around;
 pub mod atlas;
 pub mod batch;
+pub mod blur;
 pub mod calls;
 pub mod covering;
 pub mod damage;
@@ -31,6 +32,6 @@ mod shell;
 pub mod text;
 mod touch;
 
-pub use keys::shortcut_character;
+pub use keys::{edit_by_key, organza_key, shortcut_character};
 pub use shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 pub use touch::Touch;

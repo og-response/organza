@@ -29,6 +29,8 @@ ROOT = HERE.parent.parent
 EXE = ".exe" if sys.platform == "win32" else ""
 # How long a case may take once its program is built, in seconds, and how long a window may take to come.
 CASE, WINDOW = 180, 30
+# How many pixels of a picture have to be visibly other ones to call it a different one. A caret has fewer.
+CHANGED = 40
 
 
 def run(*command):
@@ -60,7 +62,11 @@ class Mac:
     def __init__(self):
         self.helper = Path(tempfile.mkdtemp()) / "mac"
         run("swiftc", "-O", HERE / "mac.swift", "-o", self.helper)
-        print("may use the mouse and see the screen:", run(self.helper, "trusted").strip())
+        # The machines of GitHub have Reduce Motion on, and with it nothing on a page moves.
+        run("defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "false")
+        told = run(self.helper, "trusted").split()
+        if told != ["true", "true", "false"]:
+            raise Failed("may use the mouse, sees the screen, reduces motion: " + ", ".join(told))
 
     def pids(self, program):
         return subprocess.run(["pgrep", "-f", f"^{re.escape(str(program))}"], capture_output=True, text=True).stdout.split()
@@ -74,6 +80,9 @@ class Mac:
 
     def front(self, window, pids):
         run(self.helper, "front", pids[0])
+
+    def is_front(self, window, pids):
+        return run(self.helper, "active").strip() in pids
 
     def picture(self, box, to):
         run("screencapture", "-x", "-t", "png", *(["-R", ",".join(str(round(side)) for side in box)] if box else []), to)
@@ -187,6 +196,10 @@ class Windows:
         self.press([], "alt")
         self.user.SetForegroundWindow(self.wt.HWND(window.id))
 
+    def is_front(self, window, pids):
+        self.user.GetForegroundWindow.restype = self.ct.c_void_p
+        return self.user.GetForegroundWindow() == window.id
+
     def picture(self, box, to):
         size = "$b = [Windows.Forms.Screen]::PrimaryScreen.Bounds"
         if box:
@@ -262,6 +275,9 @@ class Linux:
     def front(self, window, pids):
         run("xdotool", "windowraise", window.id, "windowfocus", "--sync", window.id)
 
+    def is_front(self, window, pids):
+        return run("xdotool", "getwindowfocus").strip() == window.id
+
     def picture(self, box, to):
         crop = ["-crop", "{2}x{3}+{0}+{1}".format(*map(round, box)), "+repage"] if box else []
         run("import", "-window", "root", *crop, to)
@@ -321,6 +337,15 @@ def pixels(path):
         rows.append(bytes(row))
         last = row
     return (w, h), step, rows
+
+
+def changed(before, after, bar):
+    """How many pixels under the title bar are visibly other ones: by more than 8 of 255 in one of their parts."""
+    (size, step, rows), (other, _, now) = before, after
+    if size != other:
+        return size[0] * size[1]
+    return sum(any(abs(a - b) > 8 for a, b in zip(old[x:x + step], new[x:x + step]))
+               for old, new in zip(rows[bar:], now[bar:]) if old != new for x in range(0, len(old), step))
 
 
 def is_blank(picture):
@@ -390,8 +415,17 @@ class Case:
             self.app = subprocess.Popen([self.program, *args], cwd=ROOT, **(told if self.what.get("tells") else {}))
         window = self.window(None)
         time.sleep(1)
-        self.system.front(window, self.system.pids(self.program))
+        # The keys go to the window from the first step on. A system may refuse to give them, but not to a click.
+        pids = self.system.pids(self.program)
+        self.system.front(window, pids)
         time.sleep(1)
+        if not self.system.is_front(window, pids):
+            (x, y, w, _), (_, bar) = window.box, window.page
+            if bar:
+                self.system.click(x + w / 2, y + bar / 2, 1, "left", [])
+                time.sleep(1)
+            if not self.system.is_front(window, pids):
+                raise Failed("the window is not the active one")
 
     def stop(self):
         for program in (self.app, self.agent and self.agent.server):
@@ -468,14 +502,19 @@ class Case:
     def picture(self, step, name=None):
         name = name or step["picture"]
         path = self.out / f"{self.name}-{name}.png"
-        box = None if step.get("screen") else self.window(step.get("window")).box
-        self.system.picture(box, path)
+        window = None if step.get("screen") else self.window(step.get("window"))
+        self.system.picture(window and window.box, path)
         self.taken.append(path.name)
         picture = self.pictures[name] = pixels(path)
         if is_blank(picture):
             raise Failed(f"{name} has one colour")
-        if step.get("differs") and self.pictures[step["differs"]][2] == picture[2]:
-            raise Failed(f"{name} is the same as {step['differs']}")
+        if step.get("differs"):
+            # A picture of a screen with two pixels to a point has twice the title bar.
+            bar = round(window.page[1] * picture[0][1] / window.box[3]) if window else 0
+            count = changed(self.pictures[step["differs"]], picture, bar)
+            print(f"{name}: {count} pixels are other than in {step['differs']}")
+            if count < CHANGED:
+                raise Failed(f"{name} looks the same as {step['differs']}: {count} pixels changed")
 
     def step(self, step):
         system, title = self.system, step.get("window")

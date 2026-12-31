@@ -103,6 +103,8 @@ plain! {
     NSRange = "{_NSRange=QQ}",
     *mut NSRange = "^{_NSRange=QQ}",
     CAFrameRateRange = "{CAFrameRateRange=fff}",
+    MTLOrigin = "{?=QQQ}",
+    MTLSize = "{?=QQQ}",
     MTLRegion = "{?={?=QQQ}{?=QQQ}}",
     MTLScissorRect = "{?=QQQQ}",
     MTLClearColor = "{?=dddd}",

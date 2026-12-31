@@ -84,6 +84,16 @@ pub const KIND_COLOR_GLYPH: u32 = 8;
 /// radius. `border_color` holds the share of it that each corner has, from 0 to
 /// 255: tl, tr, br, bl from the low byte.
 pub const KIND_INSET_SHADOW: u32 = 9;
+/// A glyph from the text atlas, filled with a part of a linear gradient: `color` is that of
+/// the gradient where it enters the glyph's box, `border_color` where it leaves it, and
+/// `border` its angle in radians, as in a [`KIND_GRADIENT`].
+pub const KIND_GRADIENT_GLYPH: u32 = 10;
+/// The blurred picture of what is behind a box: `data` holds the corner radii, `border` the
+/// blur radius, and `color` is white at the shown opacity. It is drawn by a call of its own:
+/// see [`DrawItem::blur`].
+pub const KIND_BLUR: u32 = 11;
+/// The last kind there is.
+pub const LAST_KIND: u32 = KIND_BLUR;
 
 /// For how many frames what is not used is kept, in case it is used again.
 const SPARE_FRAMES: u64 = 120;
@@ -112,10 +122,11 @@ pub struct Instance {
     pub clip: [f32; 4],
     /// Premultiplied RGBA8.
     pub color: u32,
-    /// The second colour, premultiplied RGBA8: a quad's border colour, or a gradient's end colour.
+    /// The second colour, premultiplied RGBA8: a quad's border colour, or the end colour of a gradient
+    /// or a gradient glyph.
     /// Inset shadows: the share of `border` each corner has.
     pub border_color: u32,
-    /// Quads: border width. Shadows: blur radius. Gradients: the angle.
+    /// Quads: border width. Shadows and blurs: blur radius. Gradients and gradient glyphs: the angle.
     /// Images: the corner radius. Inset shadows: the largest corner radius.
     pub border: f32,
     /// What the instance draws: one of the `KIND_*` constants.
@@ -129,6 +140,11 @@ pub const NO_CLIP: [f32; 4] = [-1e7, -1e7, 1e7, 1e7];
 pub(crate) enum Cmd {
     /// `len` instances from `start`. `image` is set for a draw call of one image instance.
     Draw { start: u32, len: u32, image: Option<ImageId> },
+    /// What is drawn so far is blurred, for the instance `at`, a [`KIND_BLUR`]. It comes
+    /// before the own paint of the node, as the shadows of a box are not behind it.
+    Blur { at: u32 },
+    /// The draw call of the blurred picture: the instance `at`.
+    Blurred { at: u32 },
     /// A child layer. `clip` is the cut of the ancestors, in the parent layer's
     /// coordinates, and `cut` is the node's own padding box, if it clips. The
     /// root's transform moves `cut` but not `clip`. `opacity` is the product of
@@ -178,6 +194,12 @@ pub struct DrawItem {
     pub opacity: f32,
     /// The image the call binds. An image is drawn by a call of its own.
     pub image: Option<ImageId>,
+    /// The blur radius of a backdrop, in logical pixels of the window: the standard deviation of
+    /// the Gaussian. Such calls come in pairs, both with the box of the blur as their `clip`.
+    /// The first has a `len` of 0: there the renderer keeps what it has drawn so far inside of
+    /// the clip, and blurs it. The second draws one [`KIND_BLUR`] with that picture. Between
+    /// the two may be the shadows of the box, and nothing else.
+    pub blur: Option<f32>,
 }
 
 impl DrawItem {
@@ -804,8 +826,8 @@ impl Ui {
         let node = &self.nodes[n as usize];
         let (start, inst_len) = (node.inst_start, node.inst_len);
         let from = job.buf.len();
-        if self.emit_own(n, origin, opacity, clip, &mut job.buf).is_some() || job.buf.len() - from != inst_len as usize
-        {
+        let apart = self.emit_own(n, origin, opacity, clip, &mut job.buf);
+        if apart.any() || job.buf.len() - from != inst_len as usize {
             job.buf.truncate(from);
             return false;
         }
@@ -927,9 +949,12 @@ impl Ui {
             enc.cmds.push(Cmd::TurnStart { node: n, origin, clip: array_rect(clip) });
         }
         let start = enc.out.len() as u32;
-        let image = self.emit_own(n, origin, opacity, if turns { NO_CLIP } else { clip }, &mut enc.out);
+        let apart = self.emit_own(n, origin, opacity, if turns { NO_CLIP } else { clip }, &mut enc.out);
         enc.wrote(start..enc.out.len() as u32);
-        if let Some((at, image)) = image {
+        if let Some(at) = apart.blur {
+            isolate_blur(&mut enc.cmds, &mut enc.seg, start as usize, at);
+        }
+        if let Some((at, image)) = apart.image {
             isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
         }
         if turns {
@@ -959,7 +984,7 @@ impl Ui {
             enc.cmds.push(Cmd::FadeEnd);
         }
         let node = &mut self.nodes[n as usize];
-        node.copyable = image.is_none() && !node.fades && !turns && children_copyable;
+        node.copyable = !apart.any() && !node.fades && !turns && children_copyable;
         node.sub_len = enc.out.len() as u32 - start;
     }
 
@@ -1079,21 +1104,13 @@ impl Ui {
     }
 
     /// The node's own shadow, gradient, quads and glyphs, moved by its
-    /// transform, but not turned by it: the plan does that. Returns the index of its image instance and the image's
-    /// id, if it draws one.
-    fn emit_own(
-        &mut self,
-        n: u32,
-        origin: Point,
-        opacity: f32,
-        clip: [f32; 4],
-        out: &mut Vec<Instance>,
-    ) -> Option<(usize, ImageId)> {
+    /// transform, but not turned by it: the plan does that. Returns the instances that need draw calls of their own.
+    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Apart {
         if !self.shown_paint(n).transform.is_drawable() {
-            return None;
+            return Apart::default();
         }
         let start = out.len();
-        let image = self.emit_drawing(n, origin, opacity, clip, out);
+        let apart = self.emit_drawing(n, origin, opacity, clip, out);
         let shown = self.shown_paint(n);
         if !shown.transform.is_identity() {
             let node = &self.nodes[n as usize];
@@ -1103,7 +1120,7 @@ impl Ui {
                 transform_instance(inst, centre, shown.transform, self.scale);
             }
         }
-        image
+        apart
     }
 
     /// The alpha the paint of `n` and its children are encoded at, given the
@@ -1113,21 +1130,14 @@ impl Ui {
         if self.nodes[n as usize].fades { 1. } else { above * shown }
     }
 
-    fn emit_drawing(
-        &mut self,
-        n: u32,
-        origin: Point,
-        opacity: f32,
-        clip: [f32; 4],
-        out: &mut Vec<Instance>,
-    ) -> Option<(usize, ImageId)> {
+    fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Apart {
         // A field's instances all carry its box as their clip. A patch takes
         // the clip from the node's first instance, so they must agree.
         let is_field = self.host_of_field(n).is_some();
         let clip = if is_field { self.box_clip(n, origin, clip) } else { clip };
         let shown = self.shown_paint(n);
         let alpha = self.paint_alpha(n, opacity, shown.opacity);
-        let image_at = if self.native_glass && self.glass_of(n).is_some() {
+        let apart = if self.native_glass && self.glass_of(n).is_some() {
             self.emit_box(n, &crate::glass::over_glass(&shown), origin, alpha, clip, out)
         } else {
             self.emit_box(n, &shown, origin, alpha, clip, out)
@@ -1155,7 +1165,7 @@ impl Ui {
         if self.nodes[n as usize].rare.icon.is_some() && alpha > 0. {
             self.emit_icon(n, origin, alpha, clip, out);
         }
-        image_at
+        apart
     }
 
     /// Keeps the room of the text instances of `n` written since `from`. A text
@@ -1186,8 +1196,8 @@ impl Ui {
     }
 
     /// The box part of a node that shows `paint`, in the order its instances
-    /// must keep: outer shadows, gradient or fill, image, border, inset shadows,
-    /// then ring. Returns the index of its image instance and the image's id, if it draws one.
+    /// must keep: outer shadows, blurred backdrop, gradient or fill, image, border, inset
+    /// shadows, then ring. Returns the instances that need draw calls of their own.
     fn emit_box(
         &self,
         n: u32,
@@ -1196,12 +1206,13 @@ impl Ui {
         alpha: f32,
         clip: [f32; 4],
         out: &mut Vec<Instance>,
-    ) -> Option<(usize, ImageId)> {
+    ) -> Apart {
+        let mut apart = Apart::default();
         let node = &self.nodes[n as usize];
         let rect = self.snapped_box(origin, node.layout.size);
         let visible = alpha > 0. && !rect.is_empty();
         if !visible {
-            return None;
+            return apart;
         }
         let radii = paint.radius;
         let data = clamped_radii(radii, rect);
@@ -1221,6 +1232,18 @@ impl Ui {
         for k in (0..slots.outer).rev() {
             push_shadow(out, rect, radii, paint.shadows.at(false, k), clip, alpha);
         }
+        if either(|p| p.backdrop_blur > 0.) {
+            apart.blur = Some(out.len());
+            out.push(Instance {
+                rect: [rect.x, rect.y, rect.w, rect.h],
+                data,
+                clip,
+                color: Color::WHITE.opacity(alpha).pack_premul(),
+                border: paint.backdrop_blur.max(0.),
+                kind: KIND_BLUR,
+                ..Default::default()
+            });
+        }
         // A gradient replaces the solid fill. Where only another state has
         // one, it is flat in the background colour.
         let gradient = either(|p| p.gradient.is_some());
@@ -1238,7 +1261,6 @@ impl Ui {
         let border_visible =
             either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);
-        let mut image_at = None;
         if uniform_border(b) && border_visible && !gradient && image.is_none() {
             out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
         } else {
@@ -1249,7 +1271,7 @@ impl Ui {
                 let inside = inside_border(rect, b);
                 let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
                 out.push(image_instance(fill, size, radius, inside, alpha, clip));
-                image_at = Some((out.len() - 1, fill.id));
+                apart.image = Some((out.len() - 1, fill.id));
             }
             if border_visible {
                 push_border(out, rect, data, clip, c, b);
@@ -1264,7 +1286,7 @@ impl Ui {
         if either(|p| p.ring.is_some()) {
             push_ring(out, rect, data, clip, paint.ring.unwrap_or_default(), alpha);
         }
-        image_at
+        apart
     }
 
     /// The box inside the border `b` of `rect`, with its edges on device pixels,
@@ -1352,6 +1374,15 @@ impl Ui {
             kind: KIND_GLYPH,
             ..Default::default()
         });
+        if let (Some(ink), Some(icon)) = (self.gradient_ink(n, origin, alpha), out.last_mut()) {
+            ink.fill(icon);
+        }
+    }
+
+    /// The gradient that the text and the icon of node `n`, whose box is at `origin`, are filled with.
+    fn gradient_ink(&self, n: u32, origin: Point, alpha: f32) -> Option<GradientInk> {
+        let gradient = self.shown_paint(n).text_gradient?;
+        Some(GradientInk::new(gradient, self.snapped_box(origin, self.nodes[n as usize].layout.size), alpha))
     }
 
     fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
@@ -1368,8 +1399,10 @@ impl Ui {
         let selected = self.selected_rows(n, &t);
         let tinted = self.tinted(n).map(|color| TextStyle { color, ..(*t.style).clone() });
         let style = tinted.as_ref().unwrap_or(&t.style);
+        let ink = self.gradient_ink(n, origin, alpha);
         let mut draw =
             TextDraw::new(self.scale, style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+        draw.ink = ink;
         if !selected.is_empty() {
             draw.selected = &selected;
             draw.selected_fill = self.selection_fill(n).opacity(alpha);
@@ -1379,7 +1412,8 @@ impl Ui {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
             let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
             let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - dots.width;
-            let draw = TextDraw::new(self.scale, style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
+            let mut draw = TextDraw::new(self.scale, style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
+            draw.ink = ink;
             self.push_glyphs(&dots, &[LineSpan::whole(&dots)], &draw, out);
         }
         self.nodes[n as usize].text = Some(t);
@@ -1438,10 +1472,14 @@ impl Ui {
         at: LineAt,
         out: &mut Vec<Instance>,
     ) {
+        let from = out.len();
         if small_alphabet(glyphs) {
             self.push_part_with::<true>(glyphs, span, draw, at, out);
         } else {
             self.push_part_with::<false>(glyphs, span, draw, at, out);
+        }
+        if let Some(ink) = draw.ink.filter(|_| span.is_none_or(|s| s.color.is_none())) {
+            out[from..].iter_mut().filter(|i| i.kind == KIND_GLYPH).for_each(|glyph| ink.fill(glyph));
         }
     }
 
@@ -1528,10 +1566,35 @@ impl Ui {
                     if len > 0 && !(own.is_some() && clip.is_empty()) {
                         push_draw(
                             plan,
-                            DrawItem { layer: l, start, len, offset, zoom, turn, clip, cut, opacity: top, image },
+                            DrawItem {
+                                layer: l,
+                                start,
+                                len,
+                                offset,
+                                zoom,
+                                turn,
+                                clip,
+                                cut,
+                                opacity: top,
+                                image,
+                                blur: None,
+                            },
                             apart,
                         );
                         apart = false;
+                    }
+                }
+                Cmd::Blur { at: start } | Cmd::Blurred { at: start } => {
+                    let place = own.unwrap_or(at);
+                    if let Some((clip, blur)) = self.blur_in(&layer.instances[start as usize], place) {
+                        let Place { offset, zoom, turn, cut, .. } = place;
+                        let len = u32::from(matches!(cmd, Cmd::Blurred { .. }));
+                        let (opacity, image, blur) = (top, None, Some(blur));
+                        push_draw(
+                            plan,
+                            DrawItem { layer: l, start, len, offset, zoom, turn, clip, cut, opacity, image, blur },
+                            true,
+                        );
                     }
                 }
                 Cmd::TurnStart { node, origin, clip } => {
@@ -1556,6 +1619,29 @@ impl Ui {
                 }
             }
         }
+    }
+
+    /// The box in the window of the blur `inst`, which is drawn at `at`, cut to what
+    /// shows of it, and its radius there. `None` when there is nothing to blur: no radius, no opacity, or no box in view.
+    fn blur_in(&self, inst: &Instance, at: Place) -> Option<(Rect, f32)> {
+        let radius = inst.border * at.zoom;
+        if radius <= 0. || inst.color >> 24 == 0 {
+            return None;
+        }
+        let [x, y, w, h] = inst.rect;
+        let shown = Rect::new(x, y, w, h).intersect(&array_rect(inst.clip));
+        let shown = at.cut.map_or(shown, |cut| shown.intersect(&cut));
+        if shown.is_empty() {
+            return None;
+        }
+        let mut around = Rect::around(shown.corners().map(|p| at.to_window(p)));
+        if !at.upright() {
+            // The smoothed edge reaches half a device pixel out.
+            let edge = 1. / self.scale;
+            around = Rect::new(around.x - edge, around.y - edge, around.w + 2. * edge, around.h + 2. * edge);
+        }
+        let clip = at.clip.intersect(&around);
+        (!clip.is_empty()).then_some((clip, radius))
     }
 
     /// Where a child layer lands in the layer at `above`. The root's transform
@@ -1684,6 +1770,7 @@ fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem, apart: bool) {
         && !apart
         && item.image.is_none()
         && last.image.is_none()
+        && last.blur.is_none()
         && last.layer == item.layer
         && last.start + last.len == item.start
         && last.offset == item.offset
@@ -1739,6 +1826,8 @@ pub(crate) struct TextDraw<'a> {
     /// The selected part of each line, filled behind the glyphs.
     selected: &'a [SelectedRow],
     selected_fill: Color,
+    /// What the glyphs and rules without a colour of their own are filled with, in place of the style's colour.
+    ink: Option<GradientInk>,
     alpha: f32,
     clip: [f32; 4],
     scale: f32,
@@ -1770,6 +1859,7 @@ impl<'a> TextDraw<'a> {
             placement,
             selected: &[],
             selected_fill: Color::TRANSPARENT,
+            ink: None,
             alpha,
             clip,
             scale,
@@ -1836,8 +1926,70 @@ fn push_rules(run: &ShapedRun, line: &LineSpan, draw: &TextDraw, at: LineAt, rul
                 color.opacity(draw.alpha),
                 draw.clip,
             );
+            if let (Some(ink), Some(rule)) = (draw.ink.filter(|_| color == draw.style.color), out.last_mut()) {
+                ink.fill(rule);
+            }
         }
     });
+}
+
+/// A linear gradient over a box, which the glyphs of a text show together: each one is
+/// filled with the part of it that lies in its own box.
+#[derive(Clone, Copy)]
+struct GradientInk {
+    /// The colours at the start and at the end: premultiplied, and faded.
+    ends: [[f32; 4]; 2],
+    /// The angle in radians, and the direction it stands for.
+    angle: f32,
+    dir: Point,
+    /// The centre of the box, and how long the gradient is through it.
+    centre: Point,
+    length: f32,
+}
+
+impl GradientInk {
+    fn new(g: Gradient, over: Rect, alpha: f32) -> Self {
+        let angle = g.angle.to_radians();
+        let dir = Point { x: angle.sin(), y: -angle.cos() };
+        let premultiplied = |c: Color| {
+            let a = c.a * alpha;
+            [c.r * a, c.g * a, c.b * a, a]
+        };
+        GradientInk {
+            ends: [g.from, g.to].map(premultiplied),
+            angle,
+            dir,
+            centre: over.center(),
+            length: across(over.w, over.h, dir).max(1e-4),
+        }
+    }
+
+    /// The colour a fraction `t` of the way along the gradient, as an instance has it.
+    fn color(&self, t: f32) -> u32 {
+        let [from, to] = self.ends;
+        let t = t.clamp(0., 1.);
+        let q = |k: usize| ((from[k] + (to[k] - from[k]) * t).clamp(0., 1.) * 255. + 0.5) as u32;
+        q(0) | q(1) << 8 | q(2) << 16 | q(3) << 24
+    }
+
+    /// Fills `inst`, a glyph or the box of a rule, with its part of the gradient. The
+    /// gradient is straight, so in the box of the instance it is one as well, from the
+    /// colour at the first corner that it reaches to that at the last.
+    fn fill(&self, inst: &mut Instance) {
+        let [x, y, w, h] = inst.rect;
+        let from_centre = Point { x: x + w / 2. - self.centre.x, y: y + h / 2. - self.centre.y };
+        let middle = (from_centre.x * self.dir.x + from_centre.y * self.dir.y) / self.length + 0.5;
+        let half = across(w, h, self.dir) / self.length / 2.;
+        inst.color = self.color(middle - half);
+        inst.border_color = self.color(middle + half);
+        inst.border = self.angle;
+        inst.kind = if inst.kind == KIND_GLYPH { KIND_GRADIENT_GLYPH } else { KIND_GRADIENT };
+    }
+}
+
+/// How long the line of a gradient in the direction `dir` is in a box of `w` by `h`, as CSS has it.
+fn across(w: f32, h: f32, dir: Point) -> f32 {
+    (w * dir.x).abs() + (h * dir.y).abs()
 }
 
 /// The colour of a glyph and the colour of an emoji drawn in the text's style.
@@ -1921,8 +2073,8 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
         (p.x, p.y)
     };
     let [x, y, z, w] = inst.rect;
-    let (x, y) =
-        if matches!(inst.kind, KIND_GLYPH | KIND_COLOR_GLYPH) { moved_mask(x, y, c, xf, device) } else { map(x, y) };
+    let is_mask = matches!(inst.kind, KIND_GLYPH | KIND_COLOR_GLYPH | KIND_GRADIENT_GLYPH);
+    let (x, y) = if is_mask { moved_mask(x, y, c, xf, device) } else { map(x, y) };
     match inst.kind {
         KIND_SEGMENT => {
             let (z, w) = map(z, w);
@@ -1938,10 +2090,10 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
         }
         _ => inst.rect = [x, y, z * s, w * s],
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT | KIND_INSET_SHADOW) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT | KIND_INSET_SHADOW | KIND_BLUR) {
         inst.data = inst.data.map(|r| r * s);
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW | KIND_BLUR) {
         inst.border *= s;
     }
 }
@@ -2103,6 +2255,31 @@ fn flush(cmds: &mut Vec<Cmd>, seg: &mut u32, len: usize) {
         cmds.push(Cmd::Draw { start: *seg, len: len - *seg, image: None });
     }
     *seg = len;
+}
+
+/// The instances of a node that are drawn by calls of their own.
+#[derive(Clone, Copy, Default)]
+struct Apart {
+    /// The index of the blurred backdrop.
+    blur: Option<usize>,
+    /// The index of the image, and its id.
+    image: Option<(usize, ImageId)>,
+}
+
+impl Apart {
+    fn any(&self) -> bool {
+        self.blur.is_some() || self.image.is_some()
+    }
+}
+
+/// Ends the open draw call before instance `from`, where the paint of a node begins, asks there for a
+/// blur, and makes instance `at` a draw call of its own that draws it.
+fn isolate_blur(cmds: &mut Vec<Cmd>, seg: &mut u32, from: usize, at: usize) {
+    flush(cmds, seg, from);
+    cmds.push(Cmd::Blur { at: at as u32 });
+    flush(cmds, seg, at);
+    cmds.push(Cmd::Blurred { at: at as u32 });
+    *seg = at as u32 + 1;
 }
 
 /// Ends the open draw call before instance `at` and makes that instance a

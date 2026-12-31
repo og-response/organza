@@ -1,5 +1,6 @@
 //! What the renderer draws, uploads and keeps.
 
+mod blur;
 pub(crate) mod lost;
 pub(crate) mod window;
 
@@ -625,19 +626,35 @@ fn any_page(scale: f32, next: &mut impl FnMut(u32) -> u32) -> Ui {
 
 #[test]
 fn whatever_changes_a_frame_over_the_last_one_equals_a_whole_frame() {
+    // Between two texels of a blurred picture a place may round another way in a texture of another size.
+    for (blurred, off) in [(false, 0), (true, 1)] {
+        whatever_changes_a_frame_over_the_last_one_equals_a_whole_frame_in(blurred, off);
+    }
+}
+
+fn whatever_changes_a_frame_over_the_last_one_equals_a_whole_frame_in(blurred: bool, off: u8) {
     let mut fresh = renderer_on(true, Redraw::Whole);
     for (seed, way) in (1..=12).flat_map(|seed| WAYS.map(|way| (seed, way))) {
         let mut next = numbers(0x9E37_79B9_7F4A_7C15 ^ seed);
         let scale = [1., 1.25, 1.5][seed as usize % 3];
         let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
         let mut ui = any_page(scale, &mut next);
+        if blurred {
+            let glass = |left: f32, top: f32| div().absolute().left(left).top(top).w(50.).h(40.).backdrop_blur(3.);
+            ui.append(ui.root(), glass(20., 15.).rounded(9.).bg(rgb(0xffffff).opacity(0.2)));
+            ui.append(ui.root(), glass(55., 40.));
+        }
         let mut renderer = renderer_on(true, way);
         for step in 0..25 {
             change(&mut ui, &mut next);
             ui.prepare();
             renderer.draw_offscreen(&ui, w, h).unwrap();
-            let differ = far(&last_frame(&mut renderer), &fresh.capture(&ui, w, h).unwrap(), w, 0);
-            assert!(differ.is_empty(), "{way:?}, seed {seed}, step {step}: {:?}", &differ[..differ.len().min(8)]);
+            let differ = far(&last_frame(&mut renderer), &fresh.capture(&ui, w, h).unwrap(), w, off);
+            assert!(
+                differ.is_empty(),
+                "{way:?}, blurred {blurred}, seed {seed}, step {step}: {:?}",
+                &differ[..differ.len().min(8)]
+            );
         }
         assert!(painter(&mut renderer).partial_frames > 5, "{way:?}, seed {seed}: too few frames were partial");
     }

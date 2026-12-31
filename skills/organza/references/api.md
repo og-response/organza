@@ -149,6 +149,8 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.shadow(color: Color, offset: Point, blur: f32, spread: f32)` A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by `spread` (negative shrinks it) and blurred by `blur`.
 - `.shadows(shadows: impl Into<Shadows>)` The shadows of the box, as CSS `box-shadow` with a list: the first is on top.
 - `.bg_gradient(angle_degrees: f32, from: Color, to: Color)` A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs to the top, 90 to the right.
+- `.text_gradient(angle_degrees: f32, from: Color, to: Color)` Fills the letters of the element's own text, or its icon, with a linear gradient from `from` to `to`, as CSS does with `background-clip: text`.
+- `.backdrop_blur(radius: f32)` Blurs what the page draws behind the element, in its box and its rounded corners, as CSS `backdrop-filter: blur()`.
 - `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
 - `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
 - `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
@@ -312,6 +314,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.dismiss_on_resize(&mut self, id: NodeId)` Has the dismiss handler of the overlay `id` called when the window changes its size, as a press outside does: for an overlay at a point, such as a context menu, which would be out of place then.
 - `.close_overlay(&mut self, id: NodeId)` Removes an overlay.
 - `.overlays(&self) -> Vec<NodeId>` The open overlays, bottom first.
+- `.take_picture(&mut self, taken: impl FnOnce(&mut Ui, Result<Image, String>))` Draws the page into a picture, with the pixels that its window shows, and runs `taken` with it once this event or frame is over.
 - `.prepare(&mut self) -> &[DrawItem]` Lays out, patches and encodes what changed, and plans the draw calls.
 - `.plan(&self) -> &[DrawItem]` The draw calls of the last `Ui::prepare`, in drawing order.
 - `.backdrop(&self, width: usize, height: usize) -> Option<u32>` The colour of the plan's backdrop, premultiplied RGBA8 as `Instance::color`, when it has one for a target of `width` by `height` device pixels: the first instance of the first call is an opaque, square, borderless quad over every pixel, drawn as it is.
@@ -1345,6 +1348,8 @@ What a node draws of itself, apart from text. Has `Default`.
 - `.gradient: Option<Gradient>` The gradient fill, if any.
 - `.image: Option<ImageFill>` The image drawn over the background.
 - `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
+- `.text_gradient: Option<Gradient>` The gradient that the node's own text or icon is filled with, in place of its colour.
+- `.backdrop_blur: f32` How much of what is drawn behind the node is blurred in its box, as the radius of CSS `backdrop-filter: blur()`, in logical pixels. 0 for none.
 - `.opacity: f32` The opacity, from 0 to 1.
 - `.transform: Transform` The transform of the node and its subtree.
 - `.lerp(&self, to: &Paint, t: f32) -> Paint` The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is `to`.
@@ -1951,6 +1956,8 @@ An app with no window.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
+- `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
+- `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
 - `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
@@ -2038,3 +2045,11 @@ How a terminal looks and what it keeps. Has `Default`.
 - `.font: Rc<str>` The font.
 - `.colors: Option<TerminalColors>` The colours.
 - `.option_is_alt: bool` Whether Option on macOS works as the Alt key of programs, and types no letters such as `ø`.
+
+## organza-devtools
+
+The inspector of a running app, and what lets an agent use it. For debug builds.
+
+- `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes, as `organza_desktop::run` does.
+
+

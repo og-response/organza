@@ -12,7 +12,8 @@ use organza::hash::FastMap;
 use organza::scene::Instance;
 use organza::{Color, ImageId, Trim, Ui};
 use organza_shell::atlas::{Atlas, Kind, SharedAtlas};
-use organza_shell::calls::{below, clamp_range, device_clip, numbers};
+use organza_shell::blur::{self, Blur, Sizes, fits, room};
+use organza_shell::calls::{below, clamp_range, device_clip, frame_numbers, numbers};
 use organza_shell::layers::{self, INSTANCE_SIZE, Layers};
 
 use crate::sys;
@@ -43,6 +44,8 @@ pub struct Renderer {
     /// The number that the script knows each image by.
     images: FastMap<ImageId, u32>,
     last_image: u32,
+    /// The sizes of the two textures of blurs. `None`: the page has none.
+    blurs: Option<Sizes>,
     /// The numbers of the calls of a frame, kept for their memory.
     numbers: Vec<sys::Numbers>,
     passes: Vec<sys::Pass>,
@@ -59,6 +62,7 @@ impl Renderer {
             sides: [0; 2],
             images: FastMap::default(),
             last_image: 0,
+            blurs: None,
             numbers: Vec::new(),
             passes: Vec::new(),
             atlases: [Kind::Mask, Kind::Colour].map(Atlas::shared),
@@ -80,6 +84,9 @@ impl Renderer {
     /// Gives back what can be made again, right after [`Ui::trim_memory`].
     pub fn trim(&mut self, how: Trim) {
         self.layers.clear();
+        if self.blurs.take().is_some() {
+            sys::blurs(None);
+        }
         if how == Trim::Hidden {
             self.images.drain().for_each(|(_, number)| sys::drop_image(number));
         }
@@ -89,6 +96,7 @@ impl Renderer {
     /// again.
     pub fn lose(&mut self) {
         (self.layers, self.images, self.sides) = (Layers::default(), FastMap::default(), [0; 2]);
+        self.blurs = None;
         self.atlases.iter().for_each(|atlas| atlas.borrow_mut().lose());
     }
 
@@ -100,6 +108,7 @@ impl Renderer {
         });
         self.write_atlases();
         self.write_images(ui);
+        self.fit_blurs(ui);
         let below = self.record(ui);
         sys::draw(&self.numbers, &self.passes, below);
     }
@@ -140,6 +149,32 @@ impl Renderer {
         }
     }
 
+    /// Makes the textures that the blurs of the plan need, and lets go of them when it has none.
+    fn fit_blurs(&mut self, ui: &Ui) {
+        let least = blur::sizes(ui.plan(), ui.scale(), self.size);
+        let is_right = match (&self.blurs, &least) {
+            (Some(held), Some(least)) => held.iter().zip(least).all(|(held, least)| fits(*held, *least)),
+            (held, least) => held.is_none() && least.is_none(),
+        };
+        if !is_right {
+            self.blurs = least.map(|least| least.map(|least| room(least, self.size)));
+            sys::blurs(self.blurs);
+        }
+    }
+
+    /// Lists the passes that make `blur`.
+    fn record_blur(&mut self, blur: &Blur) {
+        let (x, y, w, h) = blur.region;
+        self.numbers.push([[0.; 4]; 16]);
+        self.passes.push([sys::COPY, 0, x, y, w, h, 0, 0]);
+        for (index, step) in blur.steps().iter().enumerate() {
+            let mut all = [[0.; 4]; 16];
+            all[..step.numbers.len()].copy_from_slice(&step.numbers);
+            self.numbers.push(all);
+            self.passes.push([sys::STEP, sys::BLURRED[index % 2], 0, 0, step.to.0, step.to.1, 0, 3]);
+        }
+    }
+
     /// Lists the calls of the plan. Returns the colour below them.
     fn record(&mut self, ui: &Ui) -> [f32; 4] {
         self.numbers.clear();
@@ -149,21 +184,29 @@ impl Renderer {
         // not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(size.0, size.1);
         let sides = self.sides.map(|side| 1. / side.max(1) as f32);
+        let mut blurred = None;
         for (index, item) in ui.plan().iter().enumerate() {
             let Some(bounds) = device_clip(item.clip, scale, size) else { continue };
+            if let Some(blur) = Blur::of(item, scale, size) {
+                self.record_blur(&blur);
+                blurred = Some(blur);
+                continue;
+            }
+            // The call after that draws the picture.
+            let blur = blurred.as_ref().filter(|_| item.blur.is_some());
             let count = ui.layer_instances(item.layer).0.len() as u32;
             let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
             if index == 0 && backdrop.is_some() {
                 (start, len) = (start + 1, len - 1);
             }
             let image = item.image.map(|id| self.images.get(&id).copied());
+            let image = image.or_else(|| blur.map(|blur| Some(sys::BLURRED[blur.result()])));
             if len == 0 || image == Some(None) {
                 continue;
             }
             let mut all = [[0.; 4]; 16];
             all[..4].copy_from_slice(&numbers(item, bounds));
-            all[4] = [size.0 as f32, size.1 as f32, scale, 0.];
-            all[5] = [sides[0], sides[1], 0., 0.];
+            all[4..6].copy_from_slice(&frame_numbers(size, scale, sides, blur));
             self.numbers.push(all);
             // The vertex shader cuts what lies along the pixels to its call.
             let (x, y, w, h) = if item.is_turned() { bounds } else { (0, 0, size.0 as u32, size.1 as u32) };
@@ -239,5 +282,29 @@ mod tests {
         renderer.draw(&ui);
         assert!(renderer.layers.written > 0, "another device has nothing, so all of it is written");
         assert_eq!(renderer.images.len(), 1);
+    }
+
+    #[test]
+    fn a_blur_copies_the_canvas_steps_and_is_drawn_as_an_image() {
+        let box_at = |left: f32| div().absolute().left(left).top(0.).w(40.).h(40.);
+        let page = div().size_full().bg(rgb(0xffffff)).child(box_at(0.).backdrop_blur(8.)).child(box_at(60.));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 80.), 2., page);
+        ui.prepare();
+        let mut renderer = Renderer::new(rgb(0xffffff));
+        renderer.resize(200, 160);
+        renderer.draw(&ui);
+        let kinds: Vec<u32> = renderer.passes.iter().map(|pass| pass[0]).collect();
+        // Sixteen pixels are blurred at an eighth of the size: three times half as large, then along each axis.
+        assert_eq!(kinds[..7], [&[sys::COPY][..], &[sys::STEP; 5], &[0]].concat());
+        assert_eq!(renderer.passes[0][2..6], [0, 0, 80, 80]);
+        assert_eq!(renderer.passes[6][1], sys::BLURRED[1], "five steps end in the other texture");
+        assert_eq!(renderer.numbers[6][4], [200., 160., 2., 0.125]);
+        assert_eq!(renderer.numbers.len(), renderer.passes.len());
+        assert!(renderer.blurs.is_some());
+        let glass = ui.children(ui.root())[0];
+        ui.set_paint(glass, |p| p.backdrop_blur = 0.);
+        ui.prepare();
+        renderer.draw(&ui);
+        assert!(renderer.blurs.is_none() && renderer.passes.iter().all(|pass| pass[0] < sys::COPY));
     }
 }

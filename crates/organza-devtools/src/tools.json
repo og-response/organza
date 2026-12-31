@@ -1,0 +1,162 @@
+[
+  {
+    "name": "start",
+    "description": "Builds the app with cargo and starts it, and returns its page as an outline. Without `window` nothing shows on the screen. An app that runs already is stopped first, so call this again after you changed the code.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": { "type": "string", "description": "The package to run, where the workspace has several" },
+        "bin": { "type": "string", "description": "The binary to run, where the package has several" },
+        "example": { "type": "string", "description": "The example to run in place of a binary" },
+        "features": { "type": "string", "description": "Cargo features to turn on, with commas between them" },
+        "args": { "type": "array", "items": { "type": "string" }, "description": "Arguments for the app itself" },
+        "window": { "type": "boolean", "description": "Open the real window on the screen of the user. False by default" },
+        "size": { "type": "string", "description": "The size of the page without a window, in points, such as 800x600. The app's own by default" },
+        "scale": { "type": "number", "description": "Pixels to a point without a window: 1 by default, and 2 for sharper pictures" }
+      }
+    }
+  },
+  {
+    "name": "stop",
+    "description": "Closes the app and waits until it has ended.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "page",
+    "description": "The page as an outline of what a screen reader finds: a line for each element with its role, its label, a name such as [e3] for the other tools, its value and its state. The other tools say what they changed on the page, so this is needed only to see all of it again.",
+    "annotations": { "readOnlyHint": true },
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "click",
+    "description": "Clicks an element as a user does: it scrolls it into view, moves the pointer there and presses. It fails when something covers the element.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The element: its name in the outline, such as e3, or its label" },
+        "x": { "type": "number", "description": "Where to click in place of `target`, in points from the left" },
+        "y": { "type": "number", "description": "And from the top" },
+        "button": { "type": "string", "enum": ["left", "right", "middle"] },
+        "count": { "type": "integer", "minimum": 1, "maximum": 3, "description": "2 for a double click" },
+        "modifiers": { "type": "string", "description": "Keys held during the click, such as shift or cmd-shift" }
+      }
+    }
+  },
+  {
+    "name": "hover",
+    "description": "Moves the pointer over an element, to see what it shows then.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The element: its name in the outline, such as e3, or its label" },
+        "x": { "type": "number", "description": "Where to go in place of `target`, in points from the left" },
+        "y": { "type": "number", "description": "And from the top" }
+      }
+    }
+  },
+  {
+    "name": "drag",
+    "description": "Presses on an element, moves the pointer in steps and lets go.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The element to take: its name in the outline, such as e3, or its label" },
+        "x": { "type": "number", "description": "Where to press in place of `target`, in points from the left" },
+        "y": { "type": "number", "description": "And from the top" },
+        "to": { "type": "string", "description": "The element to let go over" },
+        "to_x": { "type": "number", "description": "Where to let go in place of `to`, in points from the left" },
+        "to_y": { "type": "number", "description": "And from the top" }
+      }
+    }
+  },
+  {
+    "name": "scroll",
+    "description": "Turns the wheel over an element, or over the middle of the page. No need for it before a click: that brings its element into view.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The element: its name in the outline, such as e3, or its label" },
+        "x": { "type": "number", "description": "Where the pointer is in place of `target`, in points from the left" },
+        "y": { "type": "number", "description": "And from the top" },
+        "dx": { "type": "number", "description": "Points to the right, or to the left when negative" },
+        "dy": { "type": "number", "description": "Points down, or up when negative" }
+      }
+    }
+  },
+  {
+    "name": "type",
+    "description": "Types text into a field, or where the keyboard is when no field is named.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The field: its name in the outline, such as e3, or its label" },
+        "text": { "type": "string" },
+        "clear": { "type": "boolean", "description": "Take out what is in the field first" },
+        "submit": { "type": "boolean", "description": "Press Enter after it" }
+      },
+      "required": ["text"]
+    }
+  },
+  {
+    "name": "key",
+    "description": "Presses one or more keys, as text such as enter, tab, escape, cmd-s or ctrl-shift-p, with spaces between them. `cmd` is Command on macOS and Control elsewhere. It says when nothing used a key.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "keys": { "type": "string" } },
+      "required": ["keys"]
+    }
+  },
+  {
+    "name": "picture",
+    "description": "A picture of the page, or of one element, with the pixels that the window shows. It shows how the page looks. To read what is on it, `page` takes fewer tokens.",
+    "annotations": { "readOnlyHint": true },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "Only this element: its name in the outline, such as e3, or its label" }
+      }
+    }
+  },
+  {
+    "name": "inspect",
+    "description": "All about one node: its place, its text, and each property of its style and paint that is not the default. It names the node that holds it and those that it holds, which can be looked at in turn, also those that the outline leaves out.",
+    "annotations": { "readOnlyHint": true },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": { "type": "string", "description": "The element: its name in the outline, such as e3, or its label" },
+        "x": { "type": "number", "description": "What is there in place of `target`, in points from the left" },
+        "y": { "type": "number", "description": "And from the top" }
+      }
+    }
+  },
+  {
+    "name": "wait",
+    "description": "Waits until a text is on the page, or is gone from it. The other tools wait by themselves until the page is at rest, so this is for what takes the app longer, such as a download.",
+    "annotations": { "readOnlyHint": true },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "description": "The text to come, or a part of it" },
+        "gone": { "type": "string", "description": "Or the text to go" },
+        "ms": { "type": "number", "description": "How long at most, in milliseconds: 5000 by default, and up to 60000" }
+      }
+    }
+  },
+  {
+    "name": "choose_files",
+    "description": "Answers the file dialog that the app shows, where it runs without a window.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" }, "description": "The full paths. None cancels the dialog" }
+      }
+    }
+  },
+  {
+    "name": "log",
+    "description": "What cargo and the app printed since the last call.",
+    "annotations": { "readOnlyHint": true },
+    "inputSchema": { "type": "object", "properties": {} }
+  }
+]

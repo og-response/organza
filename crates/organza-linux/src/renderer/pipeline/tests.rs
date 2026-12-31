@@ -47,7 +47,9 @@ fn path(shader: &Shader) -> PathBuf {
 fn the_spirv_is_made_from_the_shader_as_it_is() {
     let write = std::env::var("ORGANZA_WRITE_SHADERS").is_ok_and(|v| v == "1");
     let vertex = VERTEX.iter().map(|s| (s, ShaderStage::Vertex));
-    for (shader, stage) in vertex.chain(FRAGMENT.iter().map(|s| (s, ShaderStage::Fragment))) {
+    let fragment = FRAGMENT.iter().map(|s| (s, ShaderStage::Fragment));
+    let step = STEP.iter().zip([ShaderStage::Vertex, ShaderStage::Fragment]);
+    for (shader, stage) in vertex.chain(fragment).chain(step) {
         let made = code(shader, stage);
         if write {
             fs::write(path(shader), &made).expect("the SPIR-V is written");

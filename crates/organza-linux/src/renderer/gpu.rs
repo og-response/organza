@@ -127,6 +127,8 @@ pub enum Use {
     Read,
     /// Pages are drawn into it.
     Drawn,
+    /// It is drawn into, and then shaders read it.
+    Both,
 }
 
 /// What a texture is ready for, and what it is made ready for.
@@ -140,6 +142,8 @@ pub enum State {
     Source,
     /// It is copied to, or cleared.
     Written,
+    /// It is drawn, and its window may show it.
+    Shown,
 }
 
 /// What the work of a frame waits for, and what waits for it.
@@ -159,6 +163,8 @@ impl State {
             State::Read => (vk::LAYOUT_SHADER_READ, vk::STAGE_FRAGMENT, vk::ACCESS_SHADER_READ),
             State::Source => (vk::LAYOUT_TRANSFER_SRC, vk::STAGE_TRANSFER, vk::ACCESS_TRANSFER_READ),
             State::Written => (vk::LAYOUT_TRANSFER_DST, vk::STAGE_TRANSFER, vk::ACCESS_TRANSFER_WRITE),
+            // The passes wait for this stage, and it for them.
+            State::Shown => (vk::LAYOUT_PRESENT, vk::STAGE_TRANSFER, 0),
         }
     }
 }
@@ -417,6 +423,7 @@ impl Gpu {
             | match used {
                 Use::Read => vk::IMAGE_SAMPLED | vk::IMAGE_TRANSFER_DST,
                 Use::Drawn => vk::IMAGE_COLOUR_TARGET,
+                Use::Both => vk::IMAGE_COLOUR_TARGET | vk::IMAGE_SAMPLED | vk::IMAGE_TRANSFER_DST,
             };
         let info = vk::ImageInfo {
             kind: kind::IMAGE,
@@ -808,6 +815,10 @@ impl Texture {
         self.view
     }
 
+    pub fn image(&self) -> vk::Image {
+        self.raw
+    }
+
     fn holds(&self, [x, y, w, h]: [usize; 4]) -> bool {
         x + w <= self.width && y + h <= self.height
     }
@@ -863,6 +874,11 @@ impl Commands<'_> {
 
     /// Makes `texture` ready for `after` once all is done that was told `before`.
     pub fn change(&self, texture: &Texture, before: State, after: State) {
+        self.change_image(texture.raw, before, after);
+    }
+
+    /// As [`Commands::change`], for an image of the device or of its window.
+    pub fn change_image(&self, image: vk::Image, before: State, after: State) {
         let (old, from_stage, from_access) = before.parts();
         let (new, to_stage, to_access) = after.parts();
         let barrier = vk::ImageBarrier {
@@ -873,12 +889,12 @@ impl Commands<'_> {
             after: new,
             from_family: vk::SAME_FAMILY,
             to_family: vk::SAME_FAMILY,
-            image: texture.raw,
+            image,
             range: WHOLE,
             ..Default::default()
         };
         let (table, commands) = self.raw();
-        // SAFETY: one barrier is given, for a texture of this device.
+        // SAFETY: one barrier is given, for an image of this device.
         unsafe {
             (table.barrier)(commands, from_stage, to_stage, 0, 0, ptr::null(), 0, ptr::null(), 1, &barrier);
         }
@@ -945,6 +961,26 @@ impl Commands<'_> {
         unsafe {
             let (source, written) = (vk::LAYOUT_TRANSFER_SRC, vk::LAYOUT_TRANSFER_DST);
             (table.copy_image)(commands, from.raw, source, to.raw, written, 1, &part);
+        }
+    }
+
+    /// Copies `size` pixels at `at` of `from`, which is a [`State::Source`] of the format of `to`, to the corner of
+    /// `to`, which is [`State::Written`]. The caller has them inside of `from`.
+    pub fn copy_part(&self, from: vk::Image, at: (u32, u32), to: &Texture, size: (u32, u32)) {
+        let size = (size.0 as usize, size.1 as usize);
+        assert!(to.holds([0, 0, size.0, size.1]), "a copy past the edge of a texture");
+        let part = vk::ImageCopy {
+            from: COLOUR,
+            from_offset: offset(at.0 as usize, at.1 as usize),
+            to: COLOUR,
+            extent: extent(size.0, size.1),
+            ..Default::default()
+        };
+        let (table, commands) = self.raw();
+        // SAFETY: one part is given, which lies in both images.
+        unsafe {
+            let (source, written) = (vk::LAYOUT_TRANSFER_SRC, vk::LAYOUT_TRANSFER_DST);
+            (table.copy_image)(commands, from, source, to.raw, written, 1, &part);
         }
     }
 
