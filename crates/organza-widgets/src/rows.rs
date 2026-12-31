@@ -15,7 +15,7 @@ use crate::chosen::Ranges;
 use crate::value::Given;
 
 /// How often carried rows look where the pointer is.
-const FOLLOW: Duration = Duration::from_millis(16);
+pub(crate) const FOLLOW: Duration = Duration::from_millis(16);
 /// How near to the top or the bottom of the view carried rows make it scroll, and how far each time at most.
 const EDGE: f32 = 28.;
 const FASTEST: f32 = 14.;
@@ -396,13 +396,61 @@ fn follow<L: Listed>(list: &Rc<L>, ui: &mut Ui, goal: NodeId) {
 /// Scrolls the view when `y`, where the pointer is, is near to its top or its bottom: the nearer, the faster.
 fn scroll_near_edge(ui: &mut Ui, view: NodeId, y: f32) {
     let (Some(bounds), Some(at)) = (ui.drawn_bounds(view), ui.scroll_y(view)) else { return };
-    let edge = EDGE.min(bounds.h / 4.);
-    let (above, below) = ((bounds.y + edge - y).max(0.), (y - bounds.bottom() + edge).max(0.));
-    let by = (below - above) / edge.max(1.) * FASTEST;
+    let by = near_edge(y, bounds.y, bounds.h);
     if by != 0. {
         ui.scroll_to(view, at + by);
         ui.layout();
     }
+}
+
+/// How far a view scrolls each time for a pointer that is at `at` along it, when it begins at `from` and is so long.
+fn near_edge(at: f32, from: f32, long: f32) -> f32 {
+    let edge = EDGE.min(long / 4.);
+    let (before, after) = ((from + edge - at).max(0.), (at - from - long + edge).max(0.));
+    ((after - before) / edge.max(1.)).clamp(-3., 3.) * FASTEST
+}
+
+/// How far each view around `id` scrolls for a pointer at `at`, as far as it can. On each axis the nearest one that can
+/// goes alone.
+fn near_edges(ui: &Ui, id: NodeId, at: Point) -> Vec<(NodeId, Point)> {
+    let (mut views, mut has_gone) = (Vec::new(), (false, false));
+    let mut up = ui.parent(id);
+    while let Some(view) = up {
+        up = ui.parent(view);
+        let (Some(m), Some(bounds)) = (ui.scroll_metrics(view), ui.drawn_bounds(view)) else { continue };
+        let by = |has_gone: bool, at, from, long, offset: f32, room: f32| {
+            let by = if has_gone { 0. } else { near_edge(at, from, long) };
+            (offset + by).clamp(0., room.max(0.)) - offset
+        };
+        let x = by(has_gone.0, at.x, bounds.x, bounds.w, m.offset.x, m.content.w - m.view.w);
+        let y = by(has_gone.1, at.y, bounds.y, bounds.h, m.offset.y, m.content.h - m.view.h);
+        has_gone = (has_gone.0 || x != 0., has_gone.1 || y != 0.);
+        if x != 0. || y != 0. {
+            views.push((view, Point { x, y }));
+        }
+    }
+    views
+}
+
+/// Whether the pointer at `at` is so near to an edge of a view around `id` that it scrolls.
+pub(crate) fn is_near_edge(ui: &Ui, id: NodeId, at: Point) -> bool {
+    !near_edges(ui, id, at).is_empty()
+}
+
+/// Scrolls the views around `id` on both axes when the pointer at `at` is near to an edge of them: the nearer, the
+/// faster. Returns whether one has scrolled.
+pub(crate) fn scroll_near_edges(ui: &mut Ui, id: NodeId, at: Point) -> bool {
+    let views = near_edges(ui, id, at);
+    for (view, by) in &views {
+        if let (Some(x), Some(y)) = (ui.scroll_x(*view), ui.scroll_y(*view)) {
+            ui.scroll_to_x(*view, x + by.x);
+            ui.scroll_to(*view, y + by.y);
+        }
+    }
+    if !views.is_empty() {
+        ui.layout();
+    }
+    !views.is_empty()
 }
 
 /// The view of `list`, which scrolls down. Its parent gives it a size. `now` gives the list that the nodes belong to when

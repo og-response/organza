@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::tree::Ui;
 
 /// The largest side of an image, in pixels.
@@ -48,6 +48,17 @@ pub struct ImageFill {
     pub id: ImageId,
     /// How the image fits the node's box. See [`Fit`].
     pub fit: Fit,
+    /// A round hole in the image, which shows what is behind it. The corners of the image are not rounded then.
+    pub hole: Option<Hole>,
+}
+
+/// A round hole in an [`ImageFill`]. One without a radius is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hole {
+    /// The middle of the hole, from the top left corner of the node's box inside its border, in logical pixels.
+    pub centre: Point,
+    /// Its radius, in logical pixels.
+    pub radius: f32,
 }
 
 /// A slot of the image table. Its generation changes on every add, so an

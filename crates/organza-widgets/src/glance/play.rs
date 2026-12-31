@@ -103,7 +103,9 @@ impl Theme {
                 ui.set_active(button, |r| r.bg = Some(held));
                 ui.set_text_color(sign, ink);
                 if !moves {
-                    return;
+                    // One on its way would end in the colours of the theme before.
+                    ui.stop_animation(sign);
+                    return ui.set_paint(sign, |p| p.transform.scale = 1.);
                 }
                 // Not a transition of the button, which would ease the ring of its focus too.
                 let spring = Timing::spring(FILL * 2, 0.55);

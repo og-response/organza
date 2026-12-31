@@ -335,6 +335,17 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Ten widgets that move for a reason: `Theme::launch_bar`, `Theme::opening_card`, `Theme::island`, `Theme::before_after`,
   `Theme::wheel_picker`, `Theme::work_button` with `Work`, `Theme::hold_button`, `Theme::busy_card`, `Theme::endless_row` and
   `Theme::confetti`. The example `motion` shows them on a page. New for that: `Ui::disabled` tells whether a node is turned off.
+- Widgets for every day: `Theme::board` with `BoardColumn`, `BoardCard` and `BoardOptions`, `Theme::sortable`,
+  `Theme::date_range_picker` with `Theme::range_calendar`, `Theme::range_slider` with `RangeOptions`, `Theme::file_drop` with
+  `FileDropOptions`, `Theme::file_row` with `FileState`, `FileAct` and `FileRowOptions`, `Theme::timeline` with `TimelineItem`,
+  `Theme::activity_grid` with `ActivityOptions`, `Theme::picture_grid` and `Theme::open_pictures` with `Picture` and
+  `PictureOptions`, `Theme::open_tour` with `TourStep` and `TourOptions`, and `Theme::dark_switch` with `theme_wave`. The example
+  `everyday` shows them on a page.
+- Toasts lie on each other as a pile that spreads under the pointer, and a pull to the right takes one away. `Toasts::add` shows a
+  `Toast` with a sign, more words and a button, `Toasts::task` one for something that goes on, with a `ToastTask`, and
+  `Toasts::set_theme` gives the next ones another look. They have the surface and the border of the theme.
+- An image can have a round hole that shows what is behind it: `ImageFill::hole` with `Hole`. An `ImageFill` written out field by
+  field needs `hole: None`.
 - Three widgets for an assistant: `Theme::voice_bead` with `Voice`, a ball that moves with a voice, `Theme::prompt_box` with
   `PromptBox` and `Attachment`, a box to ask in with a light round it while the answer comes, and `Theme::thinking_steps` with
   `ThinkingSteps`. The example `assistant` shows them on a page. New for that: `organza_shaders::bead`.

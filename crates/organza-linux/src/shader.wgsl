@@ -417,8 +417,9 @@ fn shade(v: Pixel) -> vec4<f32> {
         return textureSampleLevel(emoji, linear_clamp, v.at.zw, 0.0) * v.color.a;
     }
     if (has(7u) && v.kind == 7u) {
-        // The image fills the box, cut to the rounded corner.
-        let coverage = saturate(0.5 - rounded_box(v.at.xy, v.box.xy, v.box.z) * v.box.w);
+        // The image fills the box, cut to the rounded corner, or has a round hole in its middle.
+        let outside = select(rounded_box(v.at.xy, v.box.xy, v.box.z), -v.box.z - length(v.at.xy), v.box.z < 0.0);
+        let coverage = saturate(0.5 - outside * v.box.w);
         return textureSampleLevel(picture, linear_clamp, v.at.zw, 0.0) * (coverage * v.color.a);
     }
     if (has(6u) && v.kind == 6u) {

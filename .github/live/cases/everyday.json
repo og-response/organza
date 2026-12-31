@@ -1,0 +1,24 @@
+{
+  "package": "organza-desktop",
+  "example": "everyday",
+  "steps": [
+    { "wait": 2 },
+    { "picture": "start" },
+    { "click": [620, 53], "wait": 1 },
+    { "picture": "days", "differs": "start" },
+    { "press": "escape", "wait": 1 },
+    { "drag": [118, 324], "to": [330, 324], "wait": 1 },
+    { "picture": "moved", "differs": "days" },
+    { "drag": [739, 195], "to": [700, 195], "wait": 1 },
+    { "picture": "price", "differs": "moved" },
+    { "wait": 10 },
+    { "click": [780, 620], "wait": 1.5 },
+    { "picture": "picture", "differs": "price" },
+    { "press": "escape", "wait": 1.5 },
+    { "click": [955, 53], "wait": 1.5 },
+    { "picture": "night", "differs": "picture" },
+    { "click": [852, 53], "wait": 1.5 },
+    { "press": "right", "wait": 1.5 },
+    { "picture": "tour", "differs": "night" }
+  ]
+}

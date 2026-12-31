@@ -421,10 +421,12 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         return emoji.sample(s, in.uv) * in_color.a;
     }
     if (has(7) && kind == 7) {
-        // The image fills the box, cut to the rounded corner. `radii` holds the UV rectangle shown.
+        // The image fills the box, cut to the rounded corner, or has a round hole in its middle.
+        // `radii` holds the UV rectangle shown.
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 half_size = in.size * 0.5;
-        float d = rounded_box(in.local - half_size, half_size, in.border) * in_scale;
+        float2 q = in.local - half_size;
+        float d = (in.border < 0.0 ? -in.border - length(q) : rounded_box(q, half_size, in.border)) * in_scale;
         float coverage = clamp(0.5 - d, 0.0, 1.0);
         float2 uv = mix(in.radii.xy, in.radii.zw, in.local / in.size);
         return picture.sample(s, uv) * (coverage * in_color.a);
