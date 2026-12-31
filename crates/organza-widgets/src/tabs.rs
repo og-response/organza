@@ -1,13 +1,21 @@
 //! Tabs: a row of titles, of which one shows its page.
 
 use organza::style::Display;
-use organza::{Color, Cursor, El, Role, Slot, Ui, div, text};
+use organza::{Color, Cursor, El, Local, NodeId, Role, Slot, Ui, div, text};
 
 use crate::choice::Choice;
+use crate::scroll_area::{along, show_in};
 use crate::{Theme, Value};
 
 /// The height of the line under the chosen title, in logical pixels.
 const LINE: f32 = 2.;
+
+/// Scrolls the row of titles as little as shows `tab` whole.
+fn reveal(ui: &mut Ui, row: NodeId, tab: NodeId) {
+    if let (Some(room), Some(tab)) = (ui.bounds(row), ui.bounds(tab)) {
+        show_in(ui, row, room, tab);
+    }
+}
 
 impl Theme {
     /// Tabs: a row of titles with the page of the `chosen` one under it. `pages`
@@ -15,7 +23,8 @@ impl Theme {
     /// not show are neither laid out nor drawn. A press on a title shows its page
     /// and calls `on_change` with its index. Tab stops at the chosen title, and
     /// the arrow keys, Home and End show another page. A page takes the height
-    /// that the app gives the tabs. With a `chosen` past the end no page shows.
+    /// that the app gives the tabs. Titles that have no room scroll sideways, and
+    /// the chosen one is in view. With a `chosen` past the end no page shows.
     /// Give it a [`Value`] to read and set the page from outside.
     pub fn tabs<'a>(
         &self,
@@ -27,7 +36,8 @@ impl Theme {
         let held = chosen.into();
         let chosen = held.get();
         let slots = || titles.iter().map(|_| Slot::default()).collect::<Vec<_>>();
-        let (labels, lines, bodies) = (slots(), slots(), slots());
+        let (labels, lines, bodies, tabs) = (slots(), slots(), slots(), slots());
+        let row = Slot::default();
         let look = [(self.muted, Color::TRANSPARENT), (self.text, self.accent)];
         let choice = Choice::new(
             self,
@@ -35,6 +45,7 @@ impl Theme {
             held,
             {
                 let (labels, lines, bodies) = (labels.clone(), lines.clone(), bodies.clone());
+                let (tabs, row) = (tabs.clone(), row.clone());
                 move |ui: &mut Ui, index: usize, on: bool| {
                     let (ink, line) = look[usize::from(on)];
                     if let (Some(label), Some(under), Some(body)) =
@@ -44,29 +55,58 @@ impl Theme {
                         ui.set_bg(under, line);
                         ui.set_style(body, |s| s.display = if on { Display::Flex } else { Display::None });
                     }
+                    if let (true, Some(row), Some(tab)) = (on, row.get(), tabs[index].get()) {
+                        reveal(ui, row, tab);
+                    }
                 }
             },
             on_change,
         );
-        let tabs = titles.iter().enumerate().map(|(i, title)| {
-            let (ink, line) = look[usize::from(i == chosen)];
-            let label = text(*title).slot(&labels[i]).whitespace_nowrap().text_size(self.text_size).text_color(ink);
-            let under = div().slot(&lines[i]).absolute().left(0.).right(0.).bottom(-1.).h(LINE).bg(line);
-            let tab = div()
-                .relative()
-                .flex_shrink_0()
-                .cursor(Cursor::Pointer)
-                .px(12.)
-                .py(8.)
-                .rounded(self.radius)
-                .hover_bg(self.hover)
-                .focus_ring(self.focus, 2., -2.)
-                .child(label)
-                .child(under);
-            choice.item(i, Role::Tab, tab)
-        });
-        let row = div().role(Role::TabList).flex_row().flex_shrink_0().border_b(1.).border_color(self.border);
-        let row = choice.row(row.children(tabs));
+        let cells: Vec<El> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                let (ink, line) = look[usize::from(i == chosen)];
+                let label = text(*title).slot(&labels[i]).whitespace_nowrap().text_size(self.text_size).text_color(ink);
+                let under = div().slot(&lines[i]).absolute().left(0.).right(0.).bottom(0.).h(LINE).bg(line);
+                let tab = div()
+                    .relative()
+                    .flex_shrink_0()
+                    .cursor(Cursor::Pointer)
+                    .px(12.)
+                    .py(8.)
+                    .rounded(self.radius)
+                    .hover_bg(self.hover)
+                    .focus_ring(self.focus, 2., -2.)
+                    .child(label)
+                    .child(under);
+                choice.item(i, Role::Tab, tab.slot(&tabs[i]))
+            })
+            .collect();
+        // The widths of the row and of all its titles that the chosen one was last scrolled into view for.
+        let fitted = Local::new((0., 0.));
+        let (now, last) = (choice.clone(), fitted.clone());
+        let row = div()
+            .local(&fitted)
+            .slot(&row)
+            .role(Role::TabList)
+            .flex_row()
+            .flex_shrink_0()
+            .overflow_x_scroll()
+            .border_b(1.)
+            .border_color(self.border)
+            .on_wheel(along)
+            .on_scroll_metrics(move |ui, row, m| {
+                // Else the user has scrolled to others.
+                let size = (m.view.w, m.content.w);
+                if last.get() != size {
+                    last.set(size);
+                    if let Some(tab) = tabs.get(now.now()).and_then(Slot::get) {
+                        reveal(ui, row, tab);
+                    }
+                }
+            });
+        let row = choice.row(row.children(cells));
         let pages = pages.into_iter().enumerate().map(|(i, page)| {
             div()
                 .slot(&bodies[i])
@@ -182,5 +222,29 @@ mod tests {
         click_on(&mut ui, second);
         settle(&mut ui);
         assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
+    }
+
+    #[test]
+    fn titles_without_room_scroll_and_the_chosen_one_is_in_view() {
+        let theme = Theme::light();
+        let (names, chosen) = ((0..12).map(|i| format!("Document {i}")).collect::<Vec<_>>(), Value::new(9));
+        let pages = names.iter().map(|name| (name.as_str(), div()));
+        let mut ui = ui_with(div().w(300.).flex_col().child(theme.tabs(pages, &chosen, |_, _| {})));
+        let row = child(&ui, child(&ui, widget(&ui), 0), 0);
+        let is_in_view = |ui: &Ui, index| {
+            let (room, tab) = (ui.bounds(row).unwrap(), ui.bounds(child(ui, row, index)).unwrap());
+            tab.x >= room.x - 0.01 && tab.right() <= room.right() + 0.01
+        };
+        assert_eq!(ui.bounds(row).unwrap().w, 300.);
+        assert!(is_in_view(&ui, 9), "from the start");
+        chosen.set(&mut ui, 0);
+        ui.prepare();
+        assert!(is_in_view(&ui, 0) && !is_in_view(&ui, 9));
+        // The user looks at the others, and nothing brings them back.
+        ui.dispatch(organza::Event::Scroll { pos: centre(&ui, row), delta: organza::point(0., 400.) });
+        ui.prepare();
+        assert!(!is_in_view(&ui, 0), "the wheel of a mouse goes along the titles");
+        settle(&mut ui);
+        assert!(!is_in_view(&ui, 0));
     }
 }

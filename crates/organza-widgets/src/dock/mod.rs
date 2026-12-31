@@ -16,6 +16,7 @@ pub use self::layout::{DockLayout, NoDockLayout};
 use self::layout::{Edge, LINE, Place, Side, Target, neighbour};
 use crate::callback::Callback;
 use crate::outline::move_focus;
+use crate::scroll_area::{along, show_in};
 use crate::shortcut::cross;
 use crate::theme::DISABLED;
 use crate::value::{Given, Show};
@@ -177,9 +178,14 @@ impl State {
         ui.bounds(self.bars.get()?).filter(|r| r.w > 0. && r.h > 0.)
     }
 
+    /// The height of the tabs of a place.
+    fn bar(&self) -> f32 {
+        self.theme.get().row_height(BAR)
+    }
+
     fn arrange(&self, ui: &Ui, layout: &DockLayout) -> (Vec<Place>, Vec<Edge>) {
         let room = self.bounds(ui).map_or(Rect::new(0., 0., 0., 0.), |r| Rect::new(0., 0., r.w, r.h));
-        layout.arrange(room, BAR)
+        layout.arrange(room, self.bar())
     }
 
     /// Draws the layout: makes the tabs and the lines again when there are others, and puts all in its place.
@@ -249,10 +255,7 @@ impl State {
         let shown: Vec<(NodeId, Rect, Rect)> = shown.collect();
         drop(built);
         for (bar, room, tab) in shown {
-            let by = (tab.x - room.x).min(0.) + (tab.right() - room.right()).min(tab.x - room.x).max(0.);
-            if by != 0. {
-                ui.scroll_to_x(bar, ui.scroll_x(bar).unwrap_or(0.) + by);
-            }
+            show_in(ui, bar, room, tab);
         }
     }
 
@@ -287,14 +290,7 @@ impl State {
                 .flex_row()
                 .overflow_x_scroll()
                 .bg(self.theme.get().background)
-                // The wheel of a mouse goes along the tabs that have no room.
-                .on_wheel(|ui, bar, delta| {
-                    let from = ui.scroll_x(bar);
-                    if let Some(from) = from.filter(|_| delta.x == 0.) {
-                        ui.scroll_to_x(bar, from + delta.y);
-                    }
-                    delta.x == 0. && ui.scroll_x(bar) != from
-                });
+                .on_wheel(along);
             let Some(bar) = ui.append(bars, bar.children(els)) else { continue };
             let was = before.iter().find(|(_, before)| before.iter().any(|tab| place.panels.contains(&tab.id)));
             scrolled.extend(was.map(|&(x, _)| (bar, x)).filter(|&(_, x)| x > 0.));
@@ -368,7 +364,7 @@ impl State {
             .access_label(&*self.options.get().close)
             .absolute()
             .right(BESIDE)
-            .top((BAR - CROSS) / 2.)
+            .top((self.bar() - CROSS) / 2.)
             .flex_row()
             .items_center()
             .justify_center()

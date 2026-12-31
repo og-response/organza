@@ -1611,6 +1611,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.focus: Color` The ring of a widget that has the focus from the keyboard, and, at 30 %, the fill of selected text in a field.
 - `.radius: f32` The corner radius of boxes, in logical pixels.
 - `.text_size: f32` The text size of labels, in logical pixels.
+- `.control: f32` The height of a control of one line, in logical pixels: of a button, a field, a select, a segmented control and all others that stand in a row with them, so that the row has one height.
 - `.activity_grid(&self, first: Date, counts: impl IntoIterator<Item = u32>, options: &ActivityOptions, words: impl Fn(Date, u32) -> String) -> El` The days from `first` on as small squares, one week beside the other, each the stronger in the accent colour the more was done on it: `counts` says how much, day after day.
 - `.voice_bead(&self, names: [&str; 4], voice: impl Into<Value<Voice>>, level: impl Into<Value<f32>>) -> El` A ball of glass in which colours flow, for an assistant that one speaks with.
 - `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
@@ -1753,16 +1754,17 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.text_area(&self, initial: &str) -> El` A field for several lines of `initial` text, 320 px wide unless the app sets a width.
 - `Theme::light() -> Theme` A light theme: dark text on white.
 - `Theme::dark() -> Theme` A dark theme: light text on near-black.
+- `.compact() -> Theme` The same theme for a dense window, such as that of a file manager, an editor or a player: controls of 28 px in place of 36, with text of 13 px.
 - `.tiles(&self, tiles: impl IntoIterator<Item = Tile>, places: impl Into<Value<Vec<TilePlace>>>, options: &TileOptions, on_change: impl FnMut(&mut Ui, Vec<TilePlace>)) -> El` Tiles on a grid, such as the parts of a dashboard, that the user arranges.
 - `.time_field(&self, time: impl Into<Value<Option<Time>>>, options: &TimeOptions, on_change: impl FnMut(&mut Ui, Option<Time>)) -> El` A field for a time of the day, as `09:30`, or `--:--` while there is none.
 - `.timeline(&self, items: impl IntoIterator<Item = TimelineItem>, now: impl Into<Value<usize>>) -> El` A list of `items` in the order of time, on a line that is drawn as far as the item `now`: an order on its way, the steps of a release, a history.
 - `.toasts(&self) -> Toasts` The messages of a window, with the look of this theme.
 - `.checkbox(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A checkbox with `label`, checked when `on`.
 - `.switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A switch: a pill with a knob, at the left when `on` is false and at the right when true.
-- `.toggle_button(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button with `label` that stays pressed: in the accent colour while it is `on`, and as `Theme::button` while it is not.
+- `.toggle_button(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button with `label` that stays pressed: tinted with the accent colour while it is `on`, and as `Theme::button` while it is not.
 - `.icon_toggle(&self, picture: IconId, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A square button with an icon that stays pressed, as `Theme::toggle_button` does.
 - `.toggle_group(&self, options: &[&str], on: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` Short `options` side by side, of which any can be `on`, such as Bold, Italic and Underline, or the days of an alarm.
-- `.tooltip(&self, el: El, text: &str) -> El` Shows `text` in a small box while the pointer is over `el`, or while `el` or a widget in it has the focus from the keyboard.
+- `.tooltip(&self, el: El, text: &str) -> El` Shows `text` in a small box when the pointer rests on `el`, or while `el` or a widget in it has the focus from the keyboard.
 - `.open_tour(&self, ui: &mut Ui, steps: impl IntoIterator<Item = TourStep>, options: &TourOptions, on_end: impl FnOnce(&mut Ui, bool)) -> Option<NodeId>` Opens a tour of the page over it, and returns that overlay.
 - `.tree(&self, items: impl IntoIterator<Item = TreeItem>) -> Tree` A tree of `items`.
 - `.dark_switch(&self, name: &str, is_dark: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button that switches the page between light and dark: a sun while it is light and a moon while it is dark.

@@ -196,7 +196,7 @@ impl Multi {
         });
         let remove = div()
             .flex_shrink_0()
-            .size(TAG - 8.)
+            .size(theme.row_height(TAG) - 8.)
             .flex()
             .items_center()
             .justify_center()
@@ -224,7 +224,7 @@ impl Multi {
             .items_center()
             .gap(2.)
             .min_w_0()
-            .h(TAG)
+            .h(theme.row_height(TAG))
             .pl(8.)
             .pr(4.)
             .rounded((theme.radius - 1.).max(0.))
@@ -322,14 +322,17 @@ impl Theme {
         let (root, slot, ring) = (multi.root.clone(), multi.field.clone(), multi.ring.clone());
         let multi = Local::of(&multi);
         let (typed, keys, seen, pressed) = (multi.clone(), multi.clone(), multi.clone(), multi.clone());
+        // One row of tags makes the field as high as the other controls.
+        let tag = self.row_height(TAG);
+        let around = (self.control_height() - tag) / 2. - 1.;
         let field = text_input("")
             .slot(&slot)
             .access_expanded(false)
             .flex_1()
             .min_w(TYPED)
-            .h(TAG)
+            .h(tag)
             .px(5.)
-            .py(3.)
+            .py(((tag - self.line()) / 2.).max(0.))
             .text_size(self.text_size)
             .text_color(self.text)
             .selection_color(self.focus.opacity(0.3))
@@ -358,7 +361,7 @@ impl Theme {
             .ignore_pointer();
         let ink = self.muted;
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).w(10.).h(6.);
-        let arrow = div().absolute().right(10.).top(GAP).h(TAG).flex().items_center().child(arrow);
+        let arrow = div().absolute().right(10.).top(around).h(tag).flex().items_center().child(arrow);
         div()
             .local(&multi)
             .slot(&root)
@@ -369,7 +372,7 @@ impl Theme {
             .gap(GAP)
             .w(WIDTH)
             .min_w_0()
-            .p(GAP)
+            .p(around)
             .pr(ARROW)
             .cursor(Cursor::Text)
             .rounded(self.radius)

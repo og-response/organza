@@ -6,6 +6,16 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- **Controls in one line have one height.** Buttons, fields, selects, segments, toggles, dates and numbers were 28 to 42 pixels
+  high side by side. All are now `Theme::control` high, a new field, which is 36. `Theme::compact` is a denser look for apps
+  that show many things: controls of 28 pixels, words of 13, and lower rows in lists, menus and trees. A `Theme` that an app
+  writes out field by field needs the new field.
+- What is chosen no longer looks like the main button of the page: a segment is raised, and a toggle button and the number of
+  a page have a tint of the accent.
+- The words of a button stay in one line. The titles of `Theme::tabs` scroll sideways when they have no room, and the chosen
+  one is in view.
+- A tooltip waits until the pointer rests for 400 ms, and that of a neighbour then opens at once. A dialog that a click opened
+  comes in within 200 ms. What a key opens is there without motion.
 - `El::glass` shows the system's glass on Windows 11 too, from version 22H2 on. `Ui::has_glass` says whether the system has any,
   and `Ui::set_dark_glass` makes it dark or light while the window is open, also on macOS.
 - What lies under a large opaque box is no longer drawn on Linux and Windows. Where the CPU shades the pixels, the frame is also cut

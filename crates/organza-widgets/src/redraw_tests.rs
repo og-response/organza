@@ -896,7 +896,7 @@ fn an_open_tooltip_says_the_new_words_and_closes_with_its_widget() {
     };
     let view = View::new(Some("Play"), draw);
     let mut ui = window(&view);
-    move_to(&mut ui, point(50., 15.));
+    rest_at(&mut ui, point(50., 15.));
     let tip = ui.overlays()[0];
     view.update(&mut ui, |words| *words = Some("Pause"));
     ui.prepare();

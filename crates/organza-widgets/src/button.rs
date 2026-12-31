@@ -1,13 +1,12 @@
 //! Buttons: a label or an icon in a box that is clicked by a press, Enter or Space.
 
-use organza::text::TextStyle;
 use organza::{Color, Cursor, El, IconId, Role, div, icon, text};
 
 use crate::Theme;
 use crate::theme::DISABLED;
 
-/// The padding above and below the label, in logical pixels.
-pub(crate) const PADDING: f32 = 8.;
+/// The space beside the words of a button, in logical pixels.
+const WORDS: f32 = 14.;
 /// The border's width, in logical pixels.
 const BORDER: f32 = 1.;
 /// The side of the icon in an icon button.
@@ -49,23 +48,25 @@ impl Theme {
         self.pressable(Color::TRANSPARENT, self.hover, self.pressed, Color::TRANSPARENT)
             .access_label(name)
             .flex_shrink_0()
-            .size(self.button_height())
+            .size(self.control_height())
             .text_color(self.text)
             .child(icon(picture).size(ICON))
     }
 
-    /// The height of a button with a label of one line.
-    pub(crate) fn button_height(&self) -> f32 {
-        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
-        line + 2. * (PADDING + BORDER)
-    }
-
     /// The box of the buttons with a label, filled and inked as given.
     fn button_with(&self, label: &str, fill: Color, ink: Color, hover: Color, pressed: Color, edge: Color) -> El {
-        self.pressable(fill, hover, pressed, edge)
-            .px(14.)
-            .py(PADDING)
-            .child(text(label).text_size(self.text_size).text_color(ink))
+        self.wordy(self.pressable(fill, hover, pressed, edge)).child(self.button_words(label).text_color(ink))
+    }
+
+    /// The words on a button: one line, which is cut only where the app gives the button less room than it needs.
+    pub(crate) fn button_words(&self, label: &str) -> El {
+        text(label).truncate().min_w_0().text_size(self.text_size)
+    }
+
+    /// The box of a button with words, as high as the other controls. In a row that has no room for all it keeps its
+    /// width, for a label in two lines or without its end says nothing.
+    pub(crate) fn wordy(&self, face: El) -> El {
+        face.px(WORDS).h(self.control_height()).flex_shrink_0()
     }
 
     /// What all buttons share: the states, the edge and the ring of the focus.
@@ -89,7 +90,7 @@ impl Theme {
 }
 
 /// How much light a colour gives, from 0 for black to 1 for white.
-fn light(color: Color) -> f32 {
+pub(crate) fn light(color: Color) -> f32 {
     let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }

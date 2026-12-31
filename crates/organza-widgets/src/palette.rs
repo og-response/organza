@@ -72,7 +72,8 @@ impl Theme {
             }
         });
         let (rows, field) = (Slot::default(), Slot::default());
-        let height = move |list: &Found| list.height().min(MOST * ROW);
+        let most = MOST * self.row_height(ROW);
+        let height = move |list: &Found| list.height().min(most);
         let (typed, keys, shown) = (list.clone(), list.clone(), rows.clone());
         let input: El = text_input("")
             .slot(&field)

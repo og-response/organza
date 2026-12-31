@@ -1,7 +1,9 @@
 //! Dialogs: modal panels over a dimmed backdrop.
 
+use std::time::Duration;
+
 use organza::style::LengthPercentageAuto;
-use organza::{Color, El, Handler, NodeId, Overlay, Role, Ui, div, point};
+use organza::{Color, Curve, El, Handler, NodeId, Overlay, Role, Timing, Ui, div, point};
 
 use crate::Theme;
 use crate::outline::focus_first;
@@ -11,6 +13,9 @@ use crate::scroll_area::TRACK;
 const PADDING: f32 = 24.;
 /// The panel's corner radius, which the scroll thumb stays clear of.
 const RADIUS: f32 = 12.;
+/// How long a dialog takes to come, and how large it is at the start of that.
+const COME: Timing = Timing::Ease { duration: Duration::from_millis(200), curve: Curve::Out };
+const FROM: f32 = 0.97;
 
 impl Theme {
     /// Opens a modal dialog that holds `content` in a centred panel of at most
@@ -22,7 +27,8 @@ impl Theme {
     /// top and bottom edges.
     /// The first focusable widget gets the focus. It shows that when the dialog
     /// was opened with a key, and not after a click. A press on the backdrop or
-    /// Escape closes the dialog; a press in the panel does not.
+    /// Escape closes the dialog; a press in the panel does not. It comes softly
+    /// after a click, and at once when a key opened it.
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
         let id = self.open_panel(ui, self.dialog_panel(content), true);
@@ -48,7 +54,11 @@ impl Theme {
     /// Opens `panel` over a dimmed page, and returns the backdrop. Escape
     /// closes it, and so does a press on the backdrop when `beside` is true.
     pub(crate) fn open_panel(&self, ui: &mut Ui, panel: El, beside: bool) -> NodeId {
+        // Who works with the keys does not wait for what they open.
+        let is_soft = !ui.used_keyboard();
+        let panel = panel.when(is_soft, |panel| panel.transition(COME).enter_from(|p| p.transform.scale = FROM));
         let backdrop = div()
+            .when(is_soft, |backdrop| backdrop.transition(COME).enter_from(|p| p.opacity = 0.))
             .size_full()
             .flex()
             .items_center()
@@ -321,5 +331,20 @@ mod tests {
             assert_eq!((ui.scroll_y(viewport), ui.used_keyboard()), (Some(0.), by_key));
             assert!(ui.focused().is_some());
         }
+    }
+
+    #[test]
+    fn a_dialog_comes_softly_after_a_click_and_at_once_after_a_key() {
+        let theme = Theme::light();
+        let page =
+            theme.button("Open").on_click(move |ui, _| _ = Theme::light().open_dialog(ui, organza::div().h(50.)));
+        let mut ui = ui_with(page);
+        let button = widget(&ui);
+        click_on(&mut ui, button);
+        assert!(ui.wants_frame());
+        key(&mut ui, "escape");
+        ui.focus(button);
+        key(&mut ui, "enter");
+        assert_eq!((ui.overlays().len(), ui.wants_frame()), (1, false));
     }
 }

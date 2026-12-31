@@ -156,7 +156,8 @@ impl Found {
     ) -> Rc<Found> {
         let at = marked.as_ref().and_then(|marked| marked.first()).map_or(0, |&at| at);
         let hits: Vec<usize> = (0..names.len()).collect();
-        let rows = Rows::new(theme, ROW, INSET, Listing::new(hits.len(), (!hits.is_empty()).then_some(at)));
+        let rows =
+            Rows::new(theme, theme.row_height(ROW), INSET, Listing::new(hits.len(), (!hits.is_empty()).then_some(at)));
         Rc::new(Found {
             theme: theme.clone(),
             hits: RefCell::new(hits),
@@ -178,12 +179,12 @@ impl Found {
 
     /// How high the list is with all that it has found.
     pub fn height(&self) -> f32 {
-        self.hits.borrow().len() as f32 * ROW + 2. * INSET
+        self.hits.borrow().len() as f32 * self.theme.row_height(ROW) + 2. * INSET
     }
 
     /// The height of the panel around the list under a field, with its border.
     fn panel_height(&self) -> f32 {
-        self.height().min(MOST * ROW) + 2.
+        self.height().min(MOST * self.theme.row_height(ROW)) + 2.
     }
 
     /// Opens the list under the box `root` of a field, as wide as that. The field keeps the focus: `back`

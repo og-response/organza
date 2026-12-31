@@ -455,7 +455,10 @@ impl Source {
 
 impl State {
     fn new(source: Rc<Kept<Source, State>>) -> State {
-        State { rows: Rows::new(&source.theme.get(), ROW, INSET, source.listing.clone()), source }
+        State {
+            rows: Rows::new(&source.theme.get(), source.theme.get().row_height(ROW), INSET, source.listing.clone()),
+            source,
+        }
     }
 
     /// Finds the rows again, with `chosen` selected.
