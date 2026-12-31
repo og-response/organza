@@ -123,3 +123,50 @@ fn an_edge_far_away_is_as_soft_as_one_near_by() {
         }
     }
 }
+
+#[test]
+fn a_card_of_glass_in_depth_blurs_what_is_straight_behind_it() {
+    // The left half of the page is red and the right one is blue. The card leans, and what is behind it does not.
+    let glass = |pose: Pose| {
+        picture(2., move |_| {
+            let half = |left: f32, colour: u32| div().absolute().left(left).top(0.).w(100.).h(SIDE).bg(rgb(colour));
+            let page = div().size_full().relative().child(half(0., 0xff0000)).child(half(100., 0x0000ff));
+            page.child(card().backdrop_blur(6.).pose(pose))
+        })
+    };
+    let (flat, lean) = (glass(Pose::FLAT), glass(LEAN));
+    // As large as before along its axis in the middle, so as blurred there. The page lies under it at the same places.
+    for x in [84., 92., 100., 108., 116.] {
+        for y in [90., 110.] {
+            let (a, b) = (flat.at(x, y), lean.at(x, y));
+            assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 6), "{x}, {y}: {b:?} and not {a:?}");
+        }
+    }
+    assert!(lean.at(97., 100.)[2] > 60 && lean.at(103., 100.)[0] > 60, "it is blurred");
+    assert_eq!((lean.at(97., 20.), lean.at(103., 20.)), ([255, 0, 0], [0, 0, 255]), "and only it");
+}
+
+#[test]
+fn letters_with_a_gradient_stand_in_depth_with_their_card() {
+    let warp = lean();
+    let words = |plain: bool| {
+        picture(2., move |_| {
+            let words = organza::text("MMMMMMMM").text_size(20.).text_color(rgb(0xffffff));
+            let words = if plain { words } else { words.text_gradient(90., rgb(0xff0000), rgb(0x0000ff)) };
+            card().flex_col().justify_center().pose(LEAN).child(words)
+        })
+    };
+    let (plain, coloured) = (words(true), words(false));
+    let mut seen = 0;
+    for (n, white) in plain.pixels.as_chunks::<4>().0.iter().enumerate().filter(|(_, p)| p[1] > 200) {
+        let at = point((n % plain.side) as f32 / 2. + 0.25, (n / plain.side) as f32 / 2. + 0.25);
+        let along = (warp.unmap(at).unwrap().x - 50.) / 100.;
+        let [blue, _, red] = [0, 1, 2].map(|c| coloured.pixels[n * 4 + c]);
+        // As much of the pixel is covered, and the colour is that of its place on the card.
+        assert!((i32::from(red) + i32::from(blue) - i32::from(white[1])).abs() < 12, "{red} {blue} {white:?}");
+        assert!(along < 0.8 || blue > red, "{along}: {red} {blue}");
+        assert!(along > 0.2 || red > blue, "{along}: {red} {blue}");
+        seen += 1;
+    }
+    assert!(seen > 200, "{seen} pixels of letters");
+}

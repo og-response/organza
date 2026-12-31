@@ -310,7 +310,7 @@ fn clamp_color(c: Color) -> Color {
 
 impl Paint {
     /// Brings back into range what a spring past its target can carry out of
-    /// it: opacity from 0 to 1, radii, shadow blur and ring width and gap at
+    /// it: opacity from 0 to 1, radii, the blurs and ring width and gap at
     /// 0 or more, and colours from 0 to 1. A value in range is unchanged.
     pub(crate) fn clamp_valid(&mut self) {
         self.opacity = self.opacity.clamp(0., 1.);
@@ -329,7 +329,8 @@ impl Paint {
             ring.gap = ring.gap.max(0.);
             ring.color = clamp_color(ring.color);
         }
-        if let Some(g) = &mut self.gradient {
+        self.backdrop_blur = self.backdrop_blur.max(0.);
+        for g in [&mut self.gradient, &mut self.text_gradient].into_iter().flatten() {
             g.from = clamp_color(g.from);
             g.to = clamp_color(g.to);
         }

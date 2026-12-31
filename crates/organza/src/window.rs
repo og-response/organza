@@ -10,6 +10,7 @@ use crate::file_dialog::FileDialogs;
 use crate::geom::{Point, Rect, Size};
 use crate::input::Event;
 use crate::notification::Notifications;
+use crate::picture::Taken;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
 use crate::tree::{NONE, Node, Ui};
 use crate::windows::{Asked, WindowId};
@@ -54,6 +55,8 @@ pub(crate) struct Window {
     /// Made at the first dialog: most pages ask for none.
     pub(crate) file_dialogs: Option<Box<FileDialogs>>,
     pub(crate) notifications: Option<Box<Notifications>>,
+    /// Those who wait for a picture of the page.
+    pub(crate) pictures: Vec<Taken>,
     /// What it asked about other windows. Most pages ask nothing.
     pub(crate) asked: Option<Box<Asked>>,
 }
@@ -70,6 +73,7 @@ impl Default for Window {
             press: None,
             file_dialogs: None,
             notifications: None,
+            pictures: Vec::new(),
             asked: None,
         }
     }

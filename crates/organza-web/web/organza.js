@@ -90,6 +90,9 @@ function system(memory) {
   return new Proxy(calls, { get: (all, name) => all[name] ?? (() => NONE) })
 }
 
+/** What an entry of the passes may be besides a draw call, and the number of the first texture of a blur: see sys.rs. */
+const [COPY, STEP, BLURRED] = [2, 3, 0xfffffffe]
+
 /** Draws the frames. */
 class Painter {
   #canvas
@@ -97,6 +100,7 @@ class Painter {
   #device
   #format
   #pipelines
+  #stepPipeline
   #atlases = [null, null]
   #images = new Map()
   #instances = null
@@ -104,6 +108,7 @@ class Painter {
   #nothing
   #sampler
   #groups = {}
+  #readable = false
   frames = 0
 
   constructor(canvas) { this.#canvas = canvas }
@@ -119,13 +124,20 @@ class Painter {
     this.#device.addEventListener('uncapturederror', event => console.error(`organza: ${event.error.message}`))
     this.#format = gpu.getPreferredCanvasFormat()
     this.#context = this.#canvas.getContext('webgpu')
-    this.#context.configure({ device: this.#device, format: this.#format, alphaMode: 'opaque' })
+    this.#configure(false)
     this.#atlases = [null, null]
     this.#images.clear()
     this.#instances = this.#numbers = null
   }
 
-  /** Makes the two pipelines: for the calls that lie along the pixels, and for those that are turned. */
+  /** Sets the canvas up, for a page with a blur so that its pixels can be copied. */
+  #configure(readable) {
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | (readable ? GPUTextureUsage.COPY_SRC : 0)
+    this.#context.configure({ device: this.#device, format: this.#format, alphaMode: 'opaque', usage })
+    this.#readable = readable
+  }
+
+  /** Makes the pipelines: for the calls that lie along the pixels, for those that are turned, and for a step of a blur. */
   prepare(shader) {
     const device = this.#device
     const module = device.createShaderModule({ code: shader })
@@ -141,21 +153,24 @@ class Painter {
       ['float32', 56], ['uint32', 60]]
     const attributes = formats.map(([format, offset], shaderLocation) => ({ format, offset, shaderLocation }))
     const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
-    const pipeline = (vertex, fragment) => device.createRenderPipeline({
+    const instances = { buffers: [{ arrayStride: 64, stepMode: 'instance', attributes }] }
+    const blend = { blend: { color: over, alpha: over } }
+    const pipeline = (vertex, fragment, reads = instances, writes = blend) => device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
-      vertex: { module, entryPoint: vertex, buffers: [{ arrayStride: 64, stepMode: 'instance', attributes }] },
-      fragment: { module, entryPoint: fragment, targets: [{ format: this.#format, blend: { color: over, alpha: over } }] },
+      vertex: { module, entryPoint: vertex, ...reads },
+      fragment: { module, entryPoint: fragment, targets: [{ format: this.#format, ...writes }] },
       primitive: { topology: 'triangle-strip' },
     })
     this.#pipelines = [pipeline('place', 'shape'), pipeline('place_turned', 'shape_turned')]
+    this.#stepPipeline = () => (this.#pipelines[STEP] ??= pipeline('place_step', 'blur_step', {}, {}))
     this.#sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
     this.#groups = { layouts }
     this.#nothing = this.#bind(this.#texture(1, 1, 'rgba8unorm'))
   }
 
-  #texture(width, height, format) {
-    const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
-    return this.#device.createTexture({ size: [width, height], format, usage: TEXTURE_BINDING | COPY_DST | COPY_SRC })
+  #texture(width, height, format, more = GPUTextureUsage.COPY_SRC) {
+    const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | more
+    return this.#device.createTexture({ size: [width, height], format, usage })
   }
 
   /** An image, with what binds it. */
@@ -205,6 +220,31 @@ class Painter {
     this.#images.delete(number)
   }
 
+  /** Makes the two textures that a blur is made in, or none for sizes of 0. */
+  blurs(...sizes) {
+    for (const [index, [width, height]] of [sizes.slice(0, 2), sizes.slice(2)].entries()) {
+      this.dropImage(BLURRED + index)
+      if (!width) continue
+      const texture = this.#texture(width, height, this.#format, GPUTextureUsage.RENDER_ATTACHMENT)
+      this.#images.set(BLURRED + index, { ...this.#bind(texture), view: texture.createView() })
+    }
+    if (this.#readable !== sizes[0] > 0) this.#configure(!this.#readable)
+  }
+
+  /** A step of a blur: it reads the texture `from` and fills the corner of the other. */
+  #step(commands, from, width, height, numbers) {
+    const { view } = this.#images.get(from === BLURRED ? BLURRED + 1 : BLURRED)
+    const pass = commands.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] })
+    pass.setPipeline(this.#stepPipeline())
+    pass.setViewport(0, 0, width, height, 0, 1)
+    pass.setScissorRect(0, 0, width, height)
+    pass.setBindGroup(0, this.#atlasGroup())
+    pass.setBindGroup(1, this.#images.get(from).group)
+    pass.setBindGroup(2, ...numbers)
+    pass.draw(3)
+    pass.end()
+  }
+
   #atlasGroup() {
     const view = atlas => (atlas ?? this.#nothing.texture).createView()
     return (this.#groups.atlases ??= this.#device.createBindGroup({
@@ -229,14 +269,30 @@ class Painter {
   draw(numbers, passes, [r, g, b, a]) {
     const group = this.#numbersGroup(numbers)
     const commands = this.#device.createCommandEncoder()
-    const view = this.#context.getCurrentTexture().createView()
-    const target = { view, loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a } }
-    const pass = commands.beginRenderPass({ colorAttachments: [target] })
-    pass.setBindGroup(0, this.#atlasGroup())
-    if (this.#instances) pass.setVertexBuffer(0, this.#instances)
+    const canvas = this.#context.getCurrentTexture()
+    const target = { view: canvas.createView(), storeOp: 'store', clearValue: { r, g, b, a } }
+    const begin = loadOp => {
+      const pass = commands.beginRenderPass({ colorAttachments: [{ ...target, loadOp }] })
+      pass.setBindGroup(0, this.#atlasGroup())
+      if (this.#instances) pass.setVertexBuffer(0, this.#instances)
+      return pass
+    }
+    let pass = begin('clear')
     let bound = []
     for (let i = 0; 8 * i < passes.length; i++) {
       const [turned, number, x, y, width, height, first, count] = passes.subarray(8 * i, 8 * i + 8)
+      if (turned === COPY) {
+        pass.end()
+        pass = null
+        const to = { texture: this.#images.get(BLURRED).texture }
+        commands.copyTextureToTexture({ texture: canvas, origin: [x, y] }, to, [width, height])
+        continue
+      }
+      if (turned === STEP) {
+        this.#step(commands, number, width, height, [group, [256 * i]])
+        continue
+      }
+      if (!pass) [pass, bound] = [begin('load'), []]
       const image = number ? this.#images.get(number) : this.#nothing
       if (!image) continue
       const scissor = `${x} ${y} ${width} ${height}`
@@ -719,6 +775,7 @@ export async function start(canvas, address) {
       painter.writeAtlas(index, [x, y, width, height], memory.bytes(bytes, size)),
     image: (number, width, height, bytes, size) => painter.image(number, width, height, memory.bytes(bytes, size)),
     drop_image: number => painter.dropImage(number),
+    blurs: (...sizes) => painter.blurs(...sizes),
     draw: (numbers, passes, count, ...colour) =>
       painter.draw(memory.bytes(numbers, 256 * count), memory.u32(passes, 8 * count), colour),
     font: (css, size) => letters.number(memory.text(css, size)),

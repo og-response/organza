@@ -3,6 +3,7 @@
 use organza::scene::{DrawItem, NO_CLIP};
 use organza::{Color, Rect, Warp};
 
+use crate::blur::Blur;
 use crate::damage::Px;
 
 /// The device pixels a call is cut to, or `None` when none of it lies inside a target of `size`.
@@ -63,6 +64,13 @@ pub fn numbers(item: &DrawItem, (x, y, w, h): Px) -> CallNumbers {
         turn,
         warp,
     ]
+}
+
+/// The numbers of the frame that follow those of a call: the size of the target and the scale, and
+/// one over the `sides` of the atlases. The call that draws `blur` also has where its picture lies, as [`Blur::place`] says.
+pub fn frame_numbers(size: (usize, usize), scale: f32, sides: [f32; 2], blur: Option<&Blur>) -> [[f32; 4]; 2] {
+    let [x, y, per] = blur.map_or([0.; 3], Blur::place);
+    [[size.0 as f32, size.1 as f32, scale, per], [sides[0], sides[1], x, y]]
 }
 
 /// The colour below the page: that of `backdrop`, which [`organza::Ui::backdrop`] gives, or `clear`.

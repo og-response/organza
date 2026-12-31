@@ -7,7 +7,8 @@
 use std::{io, ptr};
 
 use organza::scene::{DrawItem, NO_CLIP};
-use organza_shell::calls::{Mapped, device_clip, mapped};
+use organza_shell::blur::Blur;
+use organza_shell::calls::{Mapped, device_clip, frame_numbers, mapped};
 
 use super::gpu::{Buffer, Gpu};
 use crate::sys::com::Com;
@@ -32,6 +33,8 @@ pub struct Calls {
     frame: Buffer,
     /// What the buffers hold.
     frame_holds: [[f32; 4]; 2],
+    /// One over the side of each atlas.
+    sides: [f32; 2],
     holds: Vec<[f32; 4]>,
     /// The numbers of the next frame, kept for their memory.
     next: Vec<[f32; 4]>,
@@ -41,7 +44,8 @@ pub struct Calls {
 impl Calls {
     pub fn new(gpu: &Gpu) -> io::Result<Calls> {
         let frame = gpu.dynamic_buffer(2 * size_of::<[f32; 4]>(), BIND_CONSTANT_BUFFER)?;
-        Ok(Calls { frame, frame_holds: Default::default(), holds: Vec::new(), next: Vec::new(), room: None })
+        let (holds, next) = (Vec::new(), Vec::new());
+        Ok(Calls { frame, frame_holds: Default::default(), sides: [0.; 2], holds, next, room: None })
     }
 
     /// Writes what the shaders need for `plan`, drawn at `scale` on a target of `size`
@@ -54,11 +58,8 @@ impl Calls {
         size: (usize, usize),
         atlases: (usize, usize),
     ) -> io::Result<()> {
-        let frame = [[size.0 as f32, size.1 as f32, scale, 0.], [1. / atlases.0 as f32, 1. / atlases.1 as f32, 0., 0.]];
-        if frame != self.frame_holds {
-            gpu.replace(&self.frame, &frame)?;
-            self.frame_holds = frame;
-        }
+        self.sides = [1. / atlases.0 as f32, 1. / atlases.1 as f32];
+        self.write_frame(gpu, scale, size, None)?;
         if self.room.as_ref().is_none_or(|room| room.calls < plan.len()) {
             self.holds.clear();
             self.room = Some(Room::new(gpu, plan.len().next_power_of_two().max(16))?);
@@ -75,6 +76,16 @@ impl Calls {
         unsafe {
             context.VSSetConstantBuffers(0, 1, &self.frame.as_ptr());
             context.VSSetShaderResources(0, 1, &room.view.as_ptr().cast_const());
+        }
+        Ok(())
+    }
+
+    /// Writes the numbers of the frame, with where the picture of `blur` lies for the call that draws it.
+    pub fn write_frame(&mut self, gpu: &Gpu, scale: f32, size: (usize, usize), blur: Option<&Blur>) -> io::Result<()> {
+        let frame = frame_numbers(size, scale, self.sides, blur);
+        if frame != self.frame_holds {
+            gpu.replace(&self.frame, &frame)?;
+            self.frame_holds = frame;
         }
         Ok(())
     }

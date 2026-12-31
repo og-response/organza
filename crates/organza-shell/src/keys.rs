@@ -2,7 +2,7 @@
 //! functions with no window, so they are tested headless. Control is the main
 //! shortcut key: the page and the app see it as Command, as on macOS.
 
-use organza::{EditCommand, Key, KeyModifiers, Motion};
+use organza::{EditCommand, Key, KeyModifiers, Motion, Ui};
 
 use crate::shell::{KeyName, KeyPress, Modifiers};
 
@@ -74,6 +74,31 @@ pub fn organza_key(press: &KeyPress, modifiers: Modifiers) -> Key {
         option: modifiers.alt && shortcut,
         command: modifiers.control && shortcut,
     }
+}
+
+/// Gives a press to the text that has the keyboard: it edits the focused input or types into it, unless the input has
+/// [`organza::El::keys_first`] and its handler uses the key. Without an input, copy and select all act on the text
+/// selected on the page. Returns whether the press was used. One that was not is a key for the page: see
+/// [`organza_key`].
+pub fn edit_by_key(ui: &mut Ui, press: &KeyPress, modifiers: Modifiers) -> bool {
+    if ui.key_first(&organza_key(press, modifiers)) {
+        return true;
+    }
+    if ui.focused_input().is_some() {
+        if let Some(command) = edit_command(press, modifiers) {
+            ui.edit(command);
+            return true;
+        }
+        if let Some(text) = typed_text(press, modifiers) {
+            ui.edit(EditCommand::Insert(text));
+            return true;
+        }
+    }
+    if let Some(command) = edit_command(press, modifiers).filter(|command| ui.takes_edit(command)) {
+        ui.edit(command);
+        return true;
+    }
+    false
 }
 
 /// The text to insert for a press into a focused input, if it types one.

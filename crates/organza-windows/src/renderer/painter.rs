@@ -2,24 +2,30 @@
 
 use std::io;
 
-use organza::{Color, ImageId, Ui};
+use organza::{Color, Ui};
+use organza_shell::blur::{self, Blur};
 use organza_shell::calls::{clamp_range, device_clip, meet};
 use organza_shell::damage::Px;
 use organza_shell::partial::Damage;
 
+use super::blur::Blurs;
 use super::calls::Calls;
-use super::gpu::Gpu;
+use super::gpu::{Gpu, Texture};
 use super::layers::{INSTANCE_SIZE, Images, Layers};
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
 use super::pipeline::{IMAGES, Pipelines, TURNED};
 use crate::atlas::SharedAtlas;
 use crate::sys::com::Com;
-use crate::sys::d3d::{ID3D11Buffer, ID3D11DeviceContext1, ID3D11RenderTargetView, Rect, Viewport};
+use crate::sys::d3d::{
+    ID3D11Buffer, ID3D11DeviceContext1, ID3D11RenderTargetView, ID3D11ShaderResourceView, Rect, Viewport,
+};
 
 /// What is drawn into.
 pub struct Target<'a> {
     pub view: &'a Com<ID3D11RenderTargetView>,
+    /// What the view is of.
+    pub texture: &'a Texture,
     pub size: (usize, usize),
     /// The colour below the page.
     pub clear: Color,
@@ -36,6 +42,7 @@ pub struct Painter {
     calls: Calls,
     pub layers: Layers,
     pub images: Images,
+    pub blurs: Blurs,
     #[cfg(test)]
     pub shortcuts: Shortcuts,
     #[cfg(test)]
@@ -48,7 +55,7 @@ struct Bound {
     vertex: Option<usize>,
     pixel: Option<usize>,
     layer: Option<u32>,
-    picture: Option<ImageId>,
+    picture: Option<*const ID3D11ShaderResourceView>,
     scissor: Option<Px>,
 }
 
@@ -64,6 +71,7 @@ impl Painter {
             calls,
             layers: Layers::default(),
             images: Images::default(),
+            blurs: Blurs::default(),
             #[cfg(test)]
             shortcuts: Shortcuts::default(),
             #[cfg(test)]
@@ -82,6 +90,7 @@ impl Painter {
                 self.images.upload(&self.gpu, ui, id);
             }
         }
+        self.blurs.fit(&self.gpu, blur::sizes(plan, scale, size), size)?;
         for atlas in atlases {
             atlas.borrow_mut().settle(&self.gpu);
         }
@@ -105,6 +114,7 @@ impl Painter {
 
         let whole = [(0, 0, size.0 as u32, size.1 as u32)];
         let mut bound = Bound::default();
+        let mut blurred = None;
         for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
             if target.damage.is_some() {
                 // Right before the rectangle is drawn: another may have drawn a part of it already.
@@ -115,6 +125,18 @@ impl Painter {
                 let Some(clip) = device_clip(item.clip, scale, size).and_then(|clip| meet(clip, rect)) else {
                     continue;
                 };
+                if let Some(blur) = Blur::of(item, scale, size) {
+                    blurred = self.blurs.run(&self.gpu, target.texture, &blur)?.then_some(blur);
+                    if blurred.is_some() {
+                        self.pipelines.bind_states(&self.gpu);
+                        self.bind_frame(atlases, target);
+                        // The call that draws the picture comes next. No other reads where it lies.
+                        self.calls.write_frame(&self.gpu, scale, size, blurred.as_ref())?;
+                        // The last step has left one of its textures there.
+                        bound = Bound { picture: Some(std::ptr::null()), ..Bound::default() };
+                    }
+                    continue;
+                }
                 let layer = self.layers.get(item.layer);
                 let Some(buffer) = &layer.buffer else { continue };
                 let count = ui.layer_instances(item.layer).0.len() as u32;
@@ -130,15 +152,18 @@ impl Painter {
                     continue;
                 }
                 let turned = item.is_turned();
-                let kinds = if item.image.is_some() { IMAGES } else { layer.kinds & !IMAGES };
+                let is_picture = item.image.is_some() || item.blur.is_some();
+                let kinds = if is_picture { IMAGES } else { layer.kinds & !IMAGES };
                 let pixel = if turned { TURNED } else { self.pipelines.shader_for(kinds) };
                 #[cfg(test)]
                 let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
-                if let Some(id) = item.image {
-                    let Some(view) = self.images.get(id) else { continue };
-                    if bound.picture.replace(id) != Some(id) {
+                if is_picture {
+                    let blur = || blurred.as_ref().and_then(|blur| self.blurs.picture(blur));
+                    let view = item.image.map_or_else(blur, |id| self.images.get(id));
+                    let Some(view) = view.map(|view| view.as_ptr().cast_const()) else { continue };
+                    if bound.picture.replace(view) != Some(view) {
                         // SAFETY: the view is of this device, and the context holds on to it.
-                        unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view.as_ptr().cast_const()) };
+                        unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view) };
                     }
                 }
                 if bound.pixel.replace(pixel) != Some(pixel) {
@@ -215,6 +240,7 @@ impl Painter {
     /// Gives back the buffers of the layers, and with `all` the images and the numbers of the calls.
     pub fn trim(&mut self, all: bool) {
         self.layers.clear();
+        self.blurs.clear();
         if all {
             self.images.clear();
             self.calls.trim();

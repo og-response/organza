@@ -6,7 +6,7 @@ use std::ptr::null;
 
 use super::block::Block;
 use super::foundation::{NSError, NSObject, NSString};
-use super::geometry::{MTLClearColor, MTLRegion, MTLScissorRect, bits, constants};
+use super::geometry::{MTLClearColor, MTLOrigin, MTLRegion, MTLScissorRect, MTLSize, bits, constants};
 use super::message::Argument;
 use super::messages;
 use super::rc::Retained;
@@ -38,7 +38,7 @@ constants! {
     /// When a depth passes the test.
     MTLCompareFunction(usize = "Q") "MTLCompareFunction" { Greater = 4 }
     /// What a target holds when a pass begins.
-    MTLLoadAction(usize = "Q") "MTLLoadAction" { Clear = 2 }
+    MTLLoadAction(usize = "Q") "MTLLoadAction" { DontCare = 0, Load = 1, Clear = 2 }
     /// Whether a target is kept when a pass ends.
     MTLStoreAction(usize = "Q") "MTLStoreAction" { DontCare = 0, Store = 1 }
     /// The shape that the vertices of a draw call make.
@@ -61,6 +61,8 @@ object_types! {
     protocol MTLCommandBuffer: Object;
     /// Records one pass of draw calls.
     protocol MTLRenderCommandEncoder: Object;
+    /// Records copies from one resource to another.
+    protocol MTLBlitCommandEncoder: Object;
     /// Compiled shaders.
     protocol MTLLibrary: Object;
     /// One shader function.
@@ -248,6 +250,8 @@ messages! {
         /// Starts a pass that draws into the targets of `pass`.
         call render_encoder(pass: &MTLRenderPassDescriptor) -> Option<Retained<MTLRenderCommandEncoder>>
             = "renderCommandEncoderWithDescriptor:";
+        /// Starts copies between textures.
+        call blit_encoder() -> Option<Retained<MTLBlitCommandEncoder>> = "blitCommandEncoder";
         /// Runs `handler` with this buffer once the GPU is done with it, on a
         /// thread of Metal's.
         call on_completed(handler: &Block<*const Object>) = "addCompletedHandler:";
@@ -308,6 +312,20 @@ messages! {
         unsafe_call draw(shape: MTLPrimitiveType, start: usize, count: usize, instances: usize)
             = "drawPrimitives:vertexStart:vertexCount:instanceCount:";
         /// Ends the pass.
+        call end() = "endEncoding";
+    }
+
+    impl MTLBlitCommandEncoder {
+        /// Copies `size` pixels at `from_place` of a layer and a level of `from` to `to_place` in those of `to`.
+        ///
+        /// # Safety
+        ///
+        /// Both textures have the layers, the levels and the pixels, and one format.
+        #[allow(clippy::too_many_arguments, reason = "as many as the system's own")]
+        unsafe_call copy(from: &MTLTexture, from_layer: usize, from_level: usize, from_place: MTLOrigin, size: MTLSize,
+            to: &MTLTexture, to_layer: usize, to_level: usize, to_place: MTLOrigin)
+            = "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:";
+        /// Ends the copies.
         call end() = "endEncoding";
     }
 

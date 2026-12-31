@@ -170,16 +170,27 @@ impl Warp {
         (q[2] > 0. && q[2].is_finite()).then(|| Point { x: q[0] / q[2], y: q[1] / q[2] })
     }
 
+    /// What a step of one pixel at `p` along each axis is drawn as, and none when `p` is not in front of the eye.
+    fn steps(&self, p: Point) -> Option<[Point; 2]> {
+        let [x, y, w] = self.image([p.x, p.y, 1.]);
+        let step = |v: [f32; 3]| Point { x: (v[0] - x / w * v[2]) / w, y: (v[1] - y / w * v[2]) / w };
+        (w > NEAREST).then(|| [step(self.x), step(self.y)])
+    }
+
+    /// The most that a step of one pixel at `p` is drawn as, in any direction: a card that leans is as wide as before
+    /// along its axis, however far it leans. 1 when `p` is not in front of the eye.
+    pub(crate) fn zoom_at(&self, p: Point) -> f32 {
+        let Some([a, b]) = self.steps(p) else { return 1. };
+        // The larger of the two singular values.
+        let (sum, area) = (a.x * a.x + a.y * a.y + b.x * b.x + b.y * b.y, a.x * b.y - a.y * b.x);
+        (0.5 * (sum + (sum * sum - 4. * area * area).max(0.).sqrt())).sqrt()
+    }
+
     /// The least that a step of one pixel at `p` is drawn as, in any direction.
     fn least_step(&self, p: Point) -> f32 {
-        let [x, y, w] = self.image([p.x, p.y, 1.]);
-        if w <= NEAREST {
-            return 0.;
-        }
-        let step = |v: [f32; 3]| ((v[0] - x / w * v[2]) / w, (v[1] - y / w * v[2]) / w);
-        let (a, b) = (step(self.x), step(self.y));
-        let long = (a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1).sqrt();
-        if long > 0. { (a.0 * b.1 - a.1 * b.0).abs() / long } else { 0. }
+        let Some([a, b]) = self.steps(p) else { return 0. };
+        let long = (a.x * a.x + a.y * a.y + b.x * b.x + b.y * b.y).sqrt();
+        if long > 0. { (a.x * b.y - a.y * b.x).abs() / long } else { 0. }
     }
 
     /// The least that a step of one pixel in `r` is drawn as, and no less than a hundredth: a number for

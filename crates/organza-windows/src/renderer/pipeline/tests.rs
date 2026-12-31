@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::{fs, slice};
 
 use super::*;
+use organza::scene::KIND_INSET_SHADOW;
+
 use crate::sys::com::{Com, HResult, IUnknown, interface};
 
 interface! {
@@ -81,7 +83,7 @@ impl Compiler {
             macros.push(Macro { name: c"TURNED".as_ptr(), value: one.as_ptr() });
         }
         macros.push(Macro { name: ptr::null(), value: ptr::null() });
-        let (entry, target) = if vertex { (c"vs", c"vs_4_0") } else { (c"ps", c"ps_4_0") };
+        let target = if vertex { c"vs_4_0" } else { c"ps_4_0" };
         let (mut code, mut errors) = (ptr::null_mut(), ptr::null_mut());
         // SAFETY: the macros end with an empty one, the texts with a zero, and what the calls write is owned here.
         unsafe {
@@ -91,7 +93,7 @@ impl Compiler {
                 c"shader.hlsl".as_ptr(),
                 macros.as_ptr(),
                 ptr::null(),
-                entry.as_ptr(),
+                shader.entry.as_ptr(),
                 target.as_ptr(),
                 OPTIMIZE_MOST | WARNINGS_ARE_ERRORS,
                 0,
@@ -124,7 +126,7 @@ fn the_bytecode_is_made_from_the_shader_as_it_is() {
     let compiler = Compiler::load();
     let write = std::env::var("ORGANZA_WRITE_SHADERS").is_ok_and(|v| v == "1");
     let shaders = VERTEX.iter().map(|s| (s, true)).chain(PIXEL.iter().map(|s| (s, false)));
-    for (shader, vertex) in shaders {
+    for (shader, vertex) in shaders.chain(STEP.iter().zip([true, false])) {
         let made = compiler.code(shader, vertex);
         if write {
             fs::write(path(shader), &made).expect("the bytecode is written");

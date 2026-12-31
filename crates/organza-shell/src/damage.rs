@@ -31,9 +31,10 @@
 use std::ops::Range;
 
 use organza::hash::FastMap;
-use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH};
+use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT_GLYPH};
 use organza::{Point, Rect, Ui};
 
+use crate::blur;
 use crate::scroll::Scroll;
 
 /// The side of a damage tile, in device pixels.
@@ -143,9 +144,11 @@ impl Tracker {
         let mut tiles = Tiles::new(size);
         let plan = ui.plan();
 
-        let shifts = if self.moves && !whole { self.shifts(ui) } else { FastMap::default() };
+        // The pixels of a blur are not moved: they come from what lies behind it.
+        let moves = self.moves && !whole && !blur::any(plan) && !blur::any(&self.plan);
+        let shifts = if moves { self.shifts(ui) } else { FastMap::default() };
         let shift = |layer: u32| shifts.get(&layer).copied().unwrap_or(0);
-        let scroll = if self.moves && !whole { Scroll::between(&self.plan, plan, shift, scale, size) } else { None };
+        let scroll = if moves { Scroll::between(&self.plan, plan, shift, scale, size) } else { None };
         if let Some((scroll, pairs)) = &scroll {
             let seen = |layer: u32| self.layers.get(layer as usize).map_or(&[][..], |seen| &seen.bounds);
             scroll.marks(ui, &self.plan, pairs, seen, shift, size, |place| tiles.mark(place));
@@ -351,7 +354,7 @@ pub fn bounds(i: &Instance) -> Bounds {
         _ => [x, y, x + z, y + w],
     };
     let texel = match i.kind {
-        KIND_GLYPH | KIND_COLOR_GLYPH => (z / i.data[2].max(1.)).max(w / i.data[3].max(1.)),
+        KIND_GLYPH | KIND_COLOR_GLYPH | KIND_GRADIENT_GLYPH => (z / i.data[2].max(1.)).max(w / i.data[3].max(1.)),
         _ => 0.,
     };
     Bounds { shape, clip: i.clip, pad: 0.5 * texel }
@@ -710,6 +713,7 @@ mod tests {
             cut: None,
             opacity: 1.,
             image: None,
+            blur: None,
         };
         let all = [0, 1, 2, 3, 4];
         assert_eq!(held_by(&item(1, 3), &all), [1, 2, 3]);

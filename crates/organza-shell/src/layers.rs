@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use organza::Ui;
-use organza::scene::{Instance, KIND_INSET_SHADOW, buffer_room};
+use organza::scene::{Instance, LAST_KIND, buffer_room};
 
 use crate::ranges::Ranges;
 
@@ -55,7 +55,7 @@ impl<B> Default for Layers<B> {
 
 /// The bit of a kind, or every bit for one that this crate does not know.
 pub fn kind_bit(kind: u32) -> u32 {
-    if kind <= KIND_INSET_SHADOW { 1 << kind } else { u32::MAX }
+    if kind <= LAST_KIND { 1 << kind } else { u32::MAX }
 }
 
 /// How many instances a layer of `count` gets room for.

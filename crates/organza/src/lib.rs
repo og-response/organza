@@ -101,6 +101,7 @@ mod notification;
 pub mod order;
 mod overlay;
 mod path;
+mod picture;
 mod pose;
 mod raster;
 mod rich;
@@ -166,6 +167,8 @@ pub use windows::{BuildPage, NewWindow, PageTask, WindowId};
 mod access_tests;
 #[cfg(test)]
 mod anchor_tests;
+#[cfg(test)]
+mod backdrop_tests;
 #[cfg(test)]
 mod disabled_tests;
 #[cfg(test)]

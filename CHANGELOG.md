@@ -15,8 +15,18 @@ and [ROADMAP.md](ROADMAP.md#done).
   and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
 - A change of an app's code is on its page while it runs, and the state stays: `organza_reload::view!` in place of `View::new`,
   in the new crate `organza-reload`. When a type changed, the app starts again by itself. New for that: `View::set_draw`.
+- Tools for a running app, in the new crate `organza-devtools`: with `organza_devtools::run` in place of
+  `organza_desktop::run`, F12 opens an inspector with the tree of the page and what each node is, and the program `organza-mcp`
+  lets an AI agent start the app, read its page, click, type and take pictures, over the Model Context Protocol. A release
+  build has none of it. New for that: `Ui::take_picture` gives the page as the window draws it, `Headless::step` and
+  `Headless::close` run an app on without a window, and `organza_shell::edit_by_key` types a key into the page.
 - An app can take the edits and the keys of a text input itself, as a code editor and a terminal do: `El::on_edit`,
   `El::keys_first`, `El::caret_color`, `Ui::copied_text`, `Ui::set_input_steps` and `Ui::text_offset_at`.
+- Frosted glass: `El::backdrop_blur` blurs what the page draws behind an element, in its box and its rounded corners, on every
+  system and in a browser. A page without one costs what it did.
+- `El::text_gradient`: a text or an icon in the colours of a linear gradient.
+- `Paint` has two more fields for these, `backdrop_blur` and `text_gradient`, and `DrawItem` has `blur`: code that writes one
+  out field by field names them.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.

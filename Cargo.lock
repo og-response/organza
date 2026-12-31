@@ -203,6 +203,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "organza-devtools"
+version = "0.1.0"
+dependencies = [
+ "organza",
+ "organza-desktop",
+ "organza-shell",
+ "organza-widgets",
+]
+
+[[package]]
 name = "organza-files"
 version = "0.1.0"
 

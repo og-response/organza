@@ -22,6 +22,7 @@ const CRATES = [
   ["organza-desktop", "The window on macOS, Windows and Linux, and `Headless`, which draws without one."],
   ["organza-markdown", "Markdown as selectable text."],
   ["organza-terminal", "A terminal, with a program that runs in it or with what the app feeds it."],
+  ["organza-devtools", "The inspector of a running app, and what lets an agent use it. For debug builds."],
 ];
 /** What an app needs first. The rest follows in the order of the crate. */
 const FIRST = ["div", "text", "rich_text", "span", "text_input", "img", "icon", "canvas", "El", "Slot", "Ui", "Theme", "Value"];

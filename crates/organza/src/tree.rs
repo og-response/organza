@@ -81,6 +81,13 @@ pub struct Gradient {
     pub to: Color,
 }
 
+impl Gradient {
+    /// The gradient a fraction `t` of the way to `to`.
+    fn lerp(self, to: Gradient, t: f32) -> Gradient {
+        Gradient { angle: mix(self.angle, to.angle, t), from: self.from.lerp(to.from, t), to: self.to.lerp(to.to, t) }
+    }
+}
+
 /// How a node and its subtree are moved: scaled and turned about the centre of
 /// the node's border box, then moved by `translate` logical pixels. Layout does
 /// not change.
@@ -212,6 +219,13 @@ pub struct Paint {
     /// place of the one they inherit. Text, icons and elements inside with a
     /// colour of their own keep it. `None` leaves the inherited colour.
     pub text_color: Option<Color>,
+    /// The gradient that the node's own text or icon is filled with, in place of
+    /// its colour. It runs over the node's box, and what is in the node does not
+    /// inherit it.
+    pub text_gradient: Option<Gradient>,
+    /// How much of what is drawn behind the node is blurred in its box, as the
+    /// radius of CSS `backdrop-filter: blur()`, in logical pixels. 0 for none.
+    pub backdrop_blur: f32,
     /// The opacity, from 0 to 1.
     pub opacity: f32,
     /// The transform of the node and its subtree.
@@ -231,6 +245,8 @@ impl Paint {
         gradient: None,
         image: None,
         text_color: None,
+        text_gradient: None,
+        backdrop_blur: 0.,
         opacity: 1.,
         transform: Transform::IDENTITY,
         pose: Pose::FLAT,
@@ -264,8 +280,8 @@ impl Paint {
     /// `to`. Outer shadows move to outer ones and inset shadows to inset ones,
     /// each to the one at its place. A missing shadow moves as the other shadow
     /// in a transparent colour. A missing gradient moves as a flat gradient in the background
-    /// colour. The image is `to`'s: images do not ease. So is the text colour
-    /// when only one of the two sets it, as the other end is what the node inherits.
+    /// colour. The image is `to`'s: images do not ease. So is the colour or the gradient of
+    /// the text when only one of the two sets it, as the other end is what the node inherits.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
         let gradient = match (self.gradient, to.gradient) {
             (None, None) => None,
@@ -277,7 +293,7 @@ impl Paint {
                     (None, Some(b)) => (flat(b.angle, self.bg), b),
                     (None, None) => unreachable!(),
                 };
-                Some(Gradient { angle: mix(a.angle, b.angle, t), from: a.from.lerp(b.from, t), to: a.to.lerp(b.to, t) })
+                Some(a.lerp(b, t))
             }
         };
         let ring = match (self.ring, to.ring) {
@@ -311,6 +327,11 @@ impl Paint {
                 (Some(a), Some(b)) => Some(a.lerp(b, t)),
                 (_, b) => b,
             },
+            text_gradient: match (self.text_gradient, to.text_gradient) {
+                (Some(a), Some(b)) => Some(a.lerp(b, t)),
+                (_, b) => b,
+            },
+            backdrop_blur: mix(self.backdrop_blur, to.backdrop_blur, t),
             opacity: mix(self.opacity, to.opacity, t),
             transform: Transform {
                 scale: mix(self.transform.scale, to.transform.scale, t),

@@ -193,6 +193,28 @@ impl Gpu {
         Err(io::Error::new(io::ErrorKind::InvalidInput, message))
     }
 
+    /// The vertex shader of `code`, which the compiler made.
+    pub fn vertex_shader(&self, code: &'static [u8]) -> io::Result<Com<ID3D11VertexShader>> {
+        // SAFETY: the bytecode is as long as said.
+        let made = unsafe {
+            Com::made("CreateVertexShader", |out| {
+                self.device.CreateVertexShader(code.as_ptr().cast(), code.len(), ptr::null_mut(), out)
+            })
+        };
+        Ok(made?)
+    }
+
+    /// The pixel shader of `code`, which the compiler made.
+    pub fn pixel_shader(&self, code: &'static [u8]) -> io::Result<Com<ID3D11PixelShader>> {
+        // SAFETY: as above.
+        let made = unsafe {
+            Com::made("CreatePixelShader", |out| {
+                self.device.CreatePixelShader(code.as_ptr().cast(), code.len(), ptr::null_mut(), out)
+            })
+        };
+        Ok(made?)
+    }
+
     /// A buffer of `size` bytes that shaders read as `bind` says, written in parts with [`Gpu::write`].
     pub fn buffer(&self, size: usize, bind: u32) -> io::Result<Buffer> {
         self.make_buffer(BufferDesc { size: size as u32, usage: USAGE_DEFAULT, bind, ..Default::default() }, None)

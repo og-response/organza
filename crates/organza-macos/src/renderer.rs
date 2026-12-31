@@ -10,19 +10,22 @@ use std::rc::Rc;
 use organza::hash::FastMap;
 use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
+use organza_shell::blur::{self, Blur};
 use organza_shell::calls::{Mapped, mapped};
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
 use crate::blocks::{self, BLOCK, View};
+use crate::blur::Blurs;
 use crate::sys::block::Block;
 use crate::sys::dispatch::Semaphore;
 use crate::sys::foundation::{NSError, NSString};
 use crate::sys::geometry::{MTLClearColor, MTLScissorRect};
 use crate::sys::metal::{
     MTLBlendFactor, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLCompareFunction, MTLDataType,
-    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLFunctionConstantValues, MTLGPUFamily, MTLLoadAction,
-    MTLPixelFormat, MTLPrimitiveType, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLFunctionConstantValues, MTLGPUFamily, MTLLibrary,
+    MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStorageMode, MTLStoreAction,
+    MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use crate::sys::quartz::{CAMetalDrawable, CAMetalLayer};
 use crate::sys::{Object, Retained};
@@ -288,6 +291,10 @@ pub struct Renderer {
     layers: Vec<GpuLayer>,
     /// The memory of a frame's draw calls, empty between frames.
     calls: Vec<Draw>,
+    /// The blurs of a frame, each with the number of the call that it comes before.
+    blurs: Vec<(usize, Blur)>,
+    pub(crate) blurred: Blurs,
+    library: Retained<MTLLibrary>,
     /// The memory of the changed ranges of one layer, while it is uploaded.
     ranges: Vec<Range<u32>>,
     /// The targets of a frame's pass. It holds no texture between frames.
@@ -337,7 +344,7 @@ struct Uniforms {
 }
 
 /// An error for a Metal call that failed, with the reason Metal gives.
-fn metal_error(what: &str, error: &NSError) -> io::Error {
+pub(crate) fn metal_error(what: &str, error: &NSError) -> io::Error {
     io::Error::other(format!("{what}: {}", error.localized_description()))
 }
 
@@ -431,6 +438,9 @@ impl Renderer {
             images: FastMap::default(),
             layers: Vec::new(),
             calls: Vec::new(),
+            blurs: Vec::new(),
+            blurred: Blurs::default(),
+            library,
             ranges: Vec::new(),
             pass: MTLRenderPassDescriptor::new(),
             semaphore,
@@ -517,6 +527,7 @@ impl Renderer {
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
         self.depth = None;
+        self.blurred.clear();
         self.layers = Vec::new();
         (self.calls, self.ranges) = (Vec::new(), Vec::new());
         if how == Trim::Hidden {
@@ -708,17 +719,13 @@ impl Renderer {
         // A page's background usually covers the whole target first: the clear
         // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(tw, th);
+        let least = blur::sizes(ui.plan(), ui.scale(), (tw, th));
+        self.blurred.fit(&self.device, &self.library, least, (tw, th)).ok()?;
         self.draws(ui, frame, (tw, th), backdrop.is_some(), draws);
         let solids = draws.iter().any(|d| d.solid);
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
         let commands = self.queue.command_buffer()?;
-
-        // The kept pass gets its targets only here, and nothing returns before they are taken away.
-        let color = self.pass.color_attachments().at(0);
-        color.set_texture(Some(target));
-        color.set_load_action(MTLLoadAction::Clear);
-        color.set_store_action(MTLStoreAction::Store);
-        let [r, g, b, a] = match backdrop {
+        let below = match backdrop {
             Some(c) => {
                 let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
                 [channel(0), channel(8), channel(16), 1.]
@@ -726,9 +733,78 @@ impl Renderer {
             None if self.see_through => [0.; 4],
             None => self.clear,
         };
-        color.set_clear_color(MTLClearColor { red: r, green: g, blue: b, alpha: a });
+        let drawn = self.blurred.page().map_or(target, |page| page);
+        let mut encoder = self.begin(&commands, drawn, Some(below), depth.as_deref())?;
+
+        // SAFETY: the shaders read the instances of the call at 0, which are in the buffer, and the
+        // uniforms at 1, which are as the shader has them. `draws` cut the rectangle to the target.
+        let set = |encoder: &MTLRenderCommandEncoder, draw: &Draw| unsafe {
+            encoder.set_vertex_buffer(Some(&draw.buffer), draw.offset, 0);
+            encoder.set_vertex_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1);
+            encoder.set_scissor(draw.scissor);
+        };
+        // SAFETY: `set` ran for this call, and the textures are set.
+        let strip = |encoder: &MTLRenderCommandEncoder, draw: &Draw| unsafe {
+            encoder.draw(MTLPrimitiveType::TriangleStrip, 0, 4, draw.len);
+        };
+        if solids {
+            encoder.set_pipeline(&self.solid_pipeline);
+            encoder.set_depth_state(Some(&self.depth_write));
+            for draw in draws.iter().filter(|d| d.solid) {
+                set(&encoder, draw);
+                strip(&encoder, draw);
+            }
+            encoder.set_depth_state(Some(&self.depth_test));
+        }
+        let pipelines = &self.pipelines[usize::from(solids)];
+        let mut pipeline = None;
+        let mut blurs = self.blurs.iter().peekable();
+        for (index, draw) in draws.iter().enumerate() {
+            while let Some((_, blur)) = blurs.next_if(|(before, _)| *before == index) {
+                encoder.end();
+                self.blurred.run(&commands, blur)?;
+                encoder = self.begin(&commands, drawn, None, None)?;
+                pipeline = None;
+            }
+            let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
+            if pipeline != Some(wanted) {
+                encoder.set_pipeline(&pipelines[wanted]);
+                pipeline = Some(wanted);
+            }
+            if let Some(texture) = &draw.image {
+                // SAFETY: the shader reads a flat texture at 1.
+                unsafe { encoder.set_fragment_texture(Some(texture), 1) };
+            }
+            set(&encoder, draw);
+            // SAFETY: the uniforms are as the shader has them.
+            unsafe { encoder.set_fragment_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1) };
+            strip(&encoder, draw);
+        }
+        encoder.end();
+        if self.blurred.page().is_some() {
+            self.blurred.show(&commands, target)?;
+        }
+        Some(commands)
+    }
+
+    /// Starts a pass that draws into `target`, after a clear to `below` or over what it holds, with the textures of
+    /// the atlases set. `None` when Metal gives no encoder.
+    fn begin(
+        &self,
+        commands: &MTLCommandBuffer,
+        target: &MTLTexture,
+        below: Option<[f64; 4]>,
+        depth: Option<&MTLTexture>,
+    ) -> Option<Retained<MTLRenderCommandEncoder>> {
+        // The kept pass gets its targets only here, and nothing returns before they are taken away.
+        let color = self.pass.color_attachments().at(0);
+        color.set_texture(Some(target));
+        color.set_load_action(if below.is_some() { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+        color.set_store_action(MTLStoreAction::Store);
+        let [red, green, blue, alpha] = below.unwrap_or_default();
+        color.set_clear_color(MTLClearColor { red, green, blue, alpha });
         let attachment = self.pass.depth_attachment();
-        if let Some(depth) = &depth {
+        if let Some(depth) = depth {
             attachment.set_texture(Some(depth));
             attachment.set_load_action(MTLLoadAction::Clear);
             attachment.set_store_action(MTLStoreAction::DontCare);
@@ -752,50 +828,13 @@ impl Renderer {
             // SAFETY: as above.
             unsafe { encoder.set_fragment_texture(Some(colour), 2) };
         }
-
-        // SAFETY: the shaders read the instances of the call at 0, which are in the buffer, and the
-        // uniforms at 1, which are as the shader has them. `draws` cut the rectangle to the target.
-        let set = |draw: &Draw| unsafe {
-            encoder.set_vertex_buffer(Some(&draw.buffer), draw.offset, 0);
-            encoder.set_vertex_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1);
-            encoder.set_scissor(draw.scissor);
-        };
-        // SAFETY: `set` ran for this call, and the textures are set.
-        let strip = |draw: &Draw| unsafe { encoder.draw(MTLPrimitiveType::TriangleStrip, 0, 4, draw.len) };
-        if solids {
-            encoder.set_pipeline(&self.solid_pipeline);
-            encoder.set_depth_state(Some(&self.depth_write));
-            for draw in draws.iter().filter(|d| d.solid) {
-                set(draw);
-                strip(draw);
-            }
-            encoder.set_depth_state(Some(&self.depth_test));
-        }
-        let pipelines = &self.pipelines[usize::from(solids)];
-        let mut pipeline = None;
-        for draw in &*draws {
-            let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
-            if pipeline != Some(wanted) {
-                encoder.set_pipeline(&pipelines[wanted]);
-                pipeline = Some(wanted);
-            }
-            if let Some(texture) = &draw.image {
-                // SAFETY: the shader reads a flat texture at 1.
-                unsafe { encoder.set_fragment_texture(Some(texture), 1) };
-            }
-            set(draw);
-            // SAFETY: the uniforms are as the shader has them.
-            unsafe { encoder.set_fragment_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1) };
-            strip(draw);
-        }
-        encoder.end();
-        Some(commands)
+        Some(encoder)
     }
 
     /// Adds to `draws` the calls of the plan for a target of `size` pixels: their
     /// layers uploaded, their images made, and those that draw nothing left
-    /// out. With `backdrop` the first call skips its first instance, which
-    /// the clear draws.
+    /// out. The blurs between them go into `self.blurs`. With `backdrop` the
+    /// first call skips its first instance, which the clear draws.
     fn draws(&mut self, ui: &Ui, frame: usize, (tw, th): (usize, usize), backdrop: bool, draws: &mut Vec<Draw>) {
         let scale = ui.scale();
         let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
@@ -804,6 +843,10 @@ impl Renderer {
         // The depth numbers given so far. No two calls share one, so the test never compares equal depths,
         // which a GPU may tell apart when it compares before it rounds to 16 bits.
         let mut numbered = 0;
+        self.blurs.clear();
+        // The solid pass would draw what lies over a blur before it.
+        let has_blur = blur::any(ui.plan());
+        let mut blurred = None;
         for (index, item) in ui.plan().iter().enumerate() {
             let x0 = (item.clip.x * scale).floor().max(0.) as usize;
             let y0 = (item.clip.y * scale).floor().max(0.) as usize;
@@ -811,6 +854,18 @@ impl Renderer {
             let y1 = ((item.clip.y + item.clip.h) * scale).ceil().max(0.) as usize;
             let (x0, y0, x1, y1) = (x0.min(tw), y0.min(th), x1.min(tw), y1.min(th));
             if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            if let Some(blur) = Blur::of(item, scale, (tw, th)) {
+                blurred = self.blurred.picture(&blur).cloned().map(|picture| (picture, blur.place()));
+                if blurred.is_some() {
+                    self.blurs.push((draws.len(), blur));
+                }
+                continue;
+            }
+            // The call that draws the picture comes after its blur.
+            let blur = blurred.as_ref().filter(|_| item.blur.is_some());
+            if item.blur.is_some() && blur.is_none() {
                 continue;
             }
             let uploaded = match &bound {
@@ -835,8 +890,10 @@ impl Renderer {
                     Some(texture) => Some(texture),
                     None => continue,
                 },
-                None => None,
+                None => blur.map(|(picture, _)| picture.clone()),
             };
+            // The picture of a blur says where it lies, in place of how large the atlases are.
+            let [across, down, per] = blur.map_or([mask_size, mask_size, colour_size], |(_, place)| *place);
             // The middle of a turned border does not lie along the pixels: no scissor cuts it out.
             let rings: &[u32] = if self.rings() && !item.is_turned() { &uploaded.rings } else { &[] };
             let whole = [x0, y0, x1, y1];
@@ -847,7 +904,7 @@ impl Renderer {
                 View::ALL
             };
             // A faded call has no opaque box, and the middle of a turned box is not cut along the pixels.
-            let solids = self.solids() && item.opacity == 1. && !item.is_turned();
+            let solids = self.solids() && !has_blur && item.opacity == 1. && !item.is_turned();
             let turned = if item.is_turned() { TURNED } else { 0 };
             let Mapped { place: [left, top, zoom], turn, warp } = mapped(item);
             let mut push = |start: u32, len: u32, kinds: u32, sides: [[usize; 4]; 4]| {
@@ -867,8 +924,8 @@ impl Renderer {
                         scissor: MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
                         uniforms: Uniforms {
                             a: [tw as f32, th as f32, left, top],
-                            b: [scale, mask_size, mask_size, zoom],
-                            c: [colour_size, colour_size, item.opacity, number],
+                            b: [scale, across, down, zoom],
+                            c: [per, colour_size, item.opacity, number],
                             cut: item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
                             turn: [turn[0], turn[1], f32::from(u8::from(item.is_turned())), f32::from(u8::from(solid))],
                             warp,

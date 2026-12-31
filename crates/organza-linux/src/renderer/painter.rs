@@ -4,12 +4,14 @@ use std::io;
 
 use organza::{Color, Ui};
 use organza_shell::atlas::{Atlas, SharedAtlas};
-use organza_shell::calls::{CallNumbers, below, clamp_range, device_clip, meet, numbers};
+use organza_shell::blur::{self, Blur};
+use organza_shell::calls::{CallNumbers, below, clamp_range, device_clip, frame_numbers, meet, numbers};
 use organza_shell::damage::Px;
 use organza_shell::layers::{INSTANCE_SIZE, Layers};
 use organza_shell::partial::Damage;
 
-use super::gpu::{Buffer, Commands, Format, Gpu, Order, Owned, Texture, Use};
+use super::blur::{Blurs, Source};
+use super::gpu::{Buffer, Commands, Format, Gpu, Order, Owned, State, Texture, Use};
 use super::pictures::Pictures;
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
@@ -38,6 +40,8 @@ pub enum Picture<'a> {
     /// A picture of a window, which is taken and shown in an order.
     Shown {
         framebuffer: vk::Framebuffer,
+        /// `None` when the window does not let it be read: then nothing is blurred.
+        image: Option<vk::Image>,
         passes: &'a Passes,
         size: (usize, usize),
         order: Order,
@@ -52,6 +56,14 @@ impl Picture<'_> {
         }
     }
 
+    /// What a blur copies from.
+    fn source(&self) -> Option<Source> {
+        match self {
+            Picture::Sheet(sheet) => Some(Source { image: sheet.texture.image(), state: State::Source }),
+            Picture::Shown { image, .. } => image.map(|image| Source { image, state: State::Shown }),
+        }
+    }
+
     fn order(&self) -> Order {
         if let Picture::Shown { order, .. } = self { *order } else { Order::default() }
     }
@@ -61,6 +73,7 @@ impl Picture<'_> {
 pub struct Painter {
     pub layers: Layers<Buffer>,
     pub pictures: Pictures,
+    pub blurs: Blurs,
     pipelines: Pipelines,
     /// The format of what is drawn into.
     pub format: Format,
@@ -90,6 +103,7 @@ impl Painter {
         Ok(Painter {
             layers: Layers::default(),
             pictures,
+            blurs: Blurs::default(),
             pipelines,
             format,
             is_software: gpu.is_software(),
@@ -122,6 +136,9 @@ impl Painter {
         self.layers.upload(ui, |count| self.gpu.instances(count * INSTANCE_SIZE))?;
         let [mut mask, mut colour] = atlases.map(|atlas| atlas.borrow_mut());
         self.pictures.prepare(&self.gpu, &mut self.pipelines, ui, [&mask, &colour])?;
+        let size = target.picture.size();
+        let least = target.picture.source().and_then(|_| blur::sizes(ui.plan(), ui.scale(), size));
+        self.blurs.fit(&self.gpu, &mut self.pipelines, self.format, least, size)?;
         let gpu = self.gpu.clone();
         gpu.submit(order, |commands| {
             self.pictures.copy(commands, [&mask, &colour]);
@@ -148,10 +165,9 @@ impl Painter {
         #[cfg(test)]
         let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
         let below = below(target.clear, backdrop);
-        self.begin(commands, target, size, below);
+        self.begin(commands, target, size, target.damage.is_none().then_some(below));
         let sides = atlases.map(|atlas| 1. / atlas.size() as f32);
-        let frame: Numbers<FRAME_NUMBERS> = [[size.0 as f32, size.1 as f32, scale, 0.], [sides[0], sides[1], 0., 0.]];
-        self.push(commands, CALL_NUMBERS, &frame);
+        self.push::<FRAME_NUMBERS>(commands, CALL_NUMBERS, &frame_numbers(size, scale, sides, None));
         self.bind_sets(commands, 0, &self.pictures.sets());
         if let Some(instances) = self.layers.buffer() {
             commands.bind_instances(instances);
@@ -159,6 +175,8 @@ impl Painter {
 
         let whole = [(0, 0, size.0 as u32, size.1 as u32)];
         let mut bound = Bound::default();
+        let source = target.picture.source().filter(|_| self.blurs.are_ready());
+        let mut blurred = None;
         for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
             if target.damage.is_some() {
                 // Right before the rectangle is drawn: another may have drawn a part of it already.
@@ -167,6 +185,19 @@ impl Painter {
             for (index, item) in plan.iter().enumerate() {
                 let Some(bounds) = device_clip(item.clip, scale, size) else { continue };
                 let Some(clip) = meet(bounds, rect) else { continue };
+                if item.blur.is_some() {
+                    let Some(source) = source else { continue };
+                    if let Some(blur) = Blur::of(item, scale, size) {
+                        end(commands);
+                        self.blurs.run(commands, &mut self.pipelines, source, &blur)?;
+                        self.begin(commands, target, size, None);
+                        // The call that draws the picture comes next. No other reads where it lies.
+                        let frame = frame_numbers(size, scale, sides, Some(&blur));
+                        self.push::<FRAME_NUMBERS>(commands, CALL_NUMBERS, &frame);
+                        (bound, blurred) = (Bound::default(), self.blurs.picture(&blur));
+                        continue;
+                    }
+                }
                 let layer = self.layers.get(item.layer);
                 let count = ui.layer_instances(item.layer).0.len() as u32;
                 let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
@@ -181,13 +212,15 @@ impl Painter {
                     continue;
                 }
                 let turned = item.is_turned();
-                if let Some(id) = item.image {
-                    let Some(set) = self.pictures.image(id) else { continue };
+                let is_picture = item.image.is_some() || item.blur.is_some();
+                if is_picture {
+                    let set = item.image.map_or(blurred, |id| self.pictures.image(id));
+                    let Some(set) = set else { continue };
                     if bound.image.replace(set) != Some(set) {
                         self.bind_sets(commands, 1, &[set]);
                     }
                 }
-                let kinds = if item.image.is_some() { IMAGES } else { layer.kinds & !IMAGES };
+                let kinds = if is_picture { IMAGES } else { layer.kinds & !IMAGES };
                 let shader = if turned { TURNED } else { shader_for(self.is_software, kinds) };
                 #[cfg(test)]
                 let shader = if self.shortcuts.shader || turned { shader } else { EVERYTHING };
@@ -213,26 +246,25 @@ impl Painter {
                 unsafe { (table.draw)(raw, 4, len, 0, layer.start + start) };
             }
         }
-        let (table, raw) = commands.raw();
-        // SAFETY: the pass was begun above.
-        unsafe { (table.end_pass)(raw) };
+        end(commands);
         Ok(())
     }
 
-    /// Begins the pass: over what the target holds when only a part of it is drawn, and else after a clear.
-    fn begin(&self, commands: &Commands<'_>, target: &Target<'_>, size: (usize, usize), below: [f32; 4]) {
+    /// Begins a pass, after a clear to the colour `below` or over what the target holds.
+    fn begin(&self, commands: &Commands<'_>, target: &Target<'_>, size: (usize, usize), below: Option<[f32; 4]>) {
         let (passes, framebuffer) = match target.picture {
             Picture::Sheet(sheet) => (&self.pipelines.passes, sheet.framebuffer.raw()),
             Picture::Shown { framebuffer, passes, .. } => (passes, framebuffer),
         };
-        let pass = if target.damage.is_some() { &passes.keep } else { &passes.clear };
+        let pass = if below.is_some() { &passes.clear } else { &passes.keep };
+        let clear = below.unwrap_or_default();
         let begin = vk::PassBegin {
             kind: kind::PASS_BEGIN,
             pass: pass.raw(),
             framebuffer,
             area: vk::Rect { x: 0, y: 0, width: size.0 as u32, height: size.1 as u32 },
             clear_count: 1,
-            clears: &below,
+            clears: &clear,
             ..Default::default()
         };
         let viewport = vk::Viewport { width: size.0 as f32, height: size.1 as f32, far: 1., ..Default::default() };
@@ -268,8 +300,16 @@ impl Painter {
     pub fn trim(&mut self, all: bool) {
         self.gpu.settle();
         self.layers.clear();
+        self.blurs.drop_textures(&mut self.pipelines);
         self.pictures.trim(&mut self.pipelines, all);
     }
+}
+
+/// Ends the pass that is under way.
+fn end(commands: &Commands<'_>) {
+    let (table, raw) = commands.raw();
+    // SAFETY: a pass was begun.
+    unsafe { (table.end_pass)(raw) };
 }
 
 /// Fills a rectangle of the target with one colour.
