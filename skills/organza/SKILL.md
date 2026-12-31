@@ -148,6 +148,10 @@ To plan on, with all carried by the pointer or the keys: `node_graph(nodes, layo
 with links, and `day_plan(first, days, tasks, spans, &CalendarOptions::default(), on_change)` is a plan by days. Each gives the new
 places to the app, which stores them, and needs a size.
 
+For data that changes while one looks: `globe(places).ways([(0, 1)])` with `send` for each thing that happens, and
+`flow_ribbons([("Salary", "Home", 1200.)])` for how much goes from where to where. Both are handles with an `.el()`, and `set` gives new data. For
+the days of a year there is `activity_grid`.
+
 `picture_grid(pictures, &PictureOptions { wall: true, ..Default::default() })` is a wall of photos that open large, and without `wall` they
 are squares. `notice_pile(on_press)` is a handle with an `.el()` to `push` a `Notice` on, for news that stay until the user takes them away.
 

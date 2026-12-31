@@ -9,8 +9,8 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, Date, DiffOptions,
-    DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GraphLayout, GraphLink, GraphNode,
-    GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting,
+    DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, GlobePlace, GraphLayout, GraphLink,
+    GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, Series, Setting,
     SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TimelineItem, TreeItem,
     Value, Voice, Work,
 };
@@ -301,6 +301,34 @@ fn draw_show(state: &State, view: &View<State>) -> El {
     div().bg(theme.background).child(theme.confetti(page, state.chosen))
 }
 
+/// Those for data that lives.
+fn draw_live(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let chosen = view.on_value(|s: &mut State, i| s.chosen = i);
+    let places = names.iter().enumerate().map(|(i, &name)| {
+        let place = GlobePlace::new(name, 20. * i as f64, 30. * i as f64);
+        if state.tip { place.note("Here") } else { place }
+    });
+    let flows = names.iter().enumerate().map(|(i, &name)| ("All", name, i as f64 + f64::from(state.share)));
+    let cents = state.cents;
+    let ribbons =
+        theme.flow_ribbons(flows).format(move |v| if cents { format!("{v:.2} c") } else { format!("${v:.0}") });
+    let globe = theme.globe(places).ways([(0, 1), (state.chosen, 0)]).facing(0., 0.).on_pick(chosen);
+    let rows = [globe.el(), if state.on { ribbons.color("All", state.color).el() } else { ribbons.el() }];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// The same with a state that does not follow them.
+fn unheard_live(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let rows = [
+        theme.globe([GlobePlace::new("Ant", 0., 0.), GlobePlace::new("Bee", 30., 40.)]).ways([(0, 1)]).el(),
+        theme.flow_ribbons([("Ant", "Bee", 2.), ("Ant", "Cat", 3.), ("Cat", "Dog", 1.)]).el(),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 /// Those for days, files, cards and pictures. A calendar on the page is not here, as the month that it shows is in no
 /// state, and the boards and the grid have one card and one picture, as Tab stops at the one that had the focus last.
 fn draw_everyday(state: &State, view: &View<State>) -> El {
@@ -469,6 +497,16 @@ fn a_page_of_bars_and_ways_drawn_again_is_the_page_made_anew() {
 #[test]
 fn a_page_of_large_widgets_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_large);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_is_the_page_made_anew() {
+    is_as_made_anew(draw_live);
+}
+
+#[test]
+fn a_page_of_data_that_lives_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_live);
 }
 
 #[test]

@@ -2951,6 +2951,67 @@ a screen reader says. Space opens the menu of a node, which links it without a d
 day of a task. At rest neither asks for a frame, but for a graph in which something flows.
 `cargo run --release -p organza-desktop --example boards` shows them at work beside a board of cards.
 
+### Data that lives
+
+Two widgets for numbers that change while one looks at them: a globe on which light flies between places, and ribbons that show
+how much goes from where to where. Each is a handle: keep it in the state of the app, put its `el` on the page, and tell it when
+there is something new. For the days of a year there is [`activity_grid`](#widgets-for-every-day).
+
+```rust
+use organza::{El, Ui, div};
+use organza_widgets::{FlowRibbons, Globe, GlobePlace, Theme};
+
+struct Today {
+    globe: Globe,
+    money: FlowRibbons,
+}
+
+fn today(theme: &Theme) -> (Today, El) {
+    let places = [
+        GlobePlace::new("Baku", 40.4, 49.9).note("412 online").size(1.6),
+        GlobePlace::new("Tokyo", 35.7, 139.7).note("141 online"),
+        GlobePlace::new("Nairobi", -1.3, 36.8),
+    ];
+    let globe = theme.globe(places).ways([(0, 1), (2, 0)]);
+    let flows = [("Salary", "Home", 1900.), ("Salary", "Food", 1150.), ("Orders", "Savings", 1300.)];
+    let money = theme.flow_ribbons(flows).format(|amount| format!("${amount:.0}"));
+    let page = div()
+        .size_full()
+        .flex_col()
+        .gap(16.)
+        .p(24.)
+        .child(globe.el().access_label("Who is online"))
+        .child(money.el().access_label("Where the money goes"));
+    (Today { globe, money }, page)
+}
+
+/// Somebody in Tokyo wrote to somebody in Baku.
+fn wrote(ui: &mut Ui, today: &Today) {
+    today.globe.send(ui, 1, 0);
+}
+
+fn next_month(ui: &mut Ui, today: &Today) {
+    today.money.set(ui, [("Salary", "Home", 1950.), ("Salary", "Food", 1420.), ("Orders", "Savings", 900.)]);
+}
+```
+
+`globe` takes places by their latitude and longitude, and `ways` between them by their numbers. On these light flies again and again,
+and `send` has one fly once, for something that has just happened. Where it lands a wave runs over the land. The globe turns by itself at the `spin` you give it,
+the user turns and throws it with the pointer, and `turn_to` turns it to a place. It takes 320 px unless you set a `size`. The map is a
+grid of dots that is in the program, so nothing is loaded.
+
+`flow_ribbons` finds the places in the flows, and puts each to the right of those that something comes from. What would lead
+back to where it came from is left out, as is an amount that is not more than 0. `color` gives a place a colour of its own, and
+light runs along the ribbons unless they are `still`. They are 240 px high unless you set an `h`.
+
+Both show the words of what the pointer is on, or a tap. With the focus the arrow keys, Home and End go from one place
+or ribbon to the next, Escape puts the words away, and a screen reader says them. `on_pick` of the globe hears of a press and of Enter.
+`set` gives new data, and what changed moves to it from where it was.
+
+Ribbons that are `still` ask for no frame at rest, nor does a globe with a `spin` of 0 and no ways. Out of view both rest.
+With reduced motion everything stands still, and new data is there at once. `cargo run --release -p organza-desktop --example live_data`
+shows them at work, with the days of a year.
+
 ### A pile of notifications
 
 `notice_pile` holds what has come while the user was busy, the latest on top. It lies on the page, such as in a panel at the side.

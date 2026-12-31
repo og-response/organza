@@ -1685,6 +1685,8 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.waveform(&self, levels: impl IntoIterator<Item = f32>, place: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` The wave of a sound as a row of bars, for a voice message or a player.
 - `.soft_card(&self) -> El` A card without an edge, which soft shadows lift from the page: round corners and more room than `Theme::card` has.
 - `.hover_card(&self, el: El, content: impl Fn() -> El) -> El` Shows a panel with `content` under `el` when the pointer has been on it for half a second, or when `el` has the focus from the keyboard for as long: who is behind a name, say, or where a link goes.
+- `.globe(&self, places: impl IntoIterator<Item = GlobePlace>) -> Globe` A globe whose land is made of dots, with `places` on it.
+- `.flow_ribbons<A: Into<String>, B: Into<String>>(&self, flows: impl IntoIterator<Item = (A, B, f64)>) -> FlowRibbons` Ribbons that show how much goes from where to where, as in a Sankey diagram: money, people or energy.
 - `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
 - `.open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId` Opens `menu` under `owner`, or above it when there is no room below, as the menu of a button does: for an `icon_button` with three dots, say, from whose `on_click` you call it with the id that it gets.
 - `.menu_button(&self, label: &str, menu: Menu) -> El` A button with `label` and an arrow, which opens `menu` under it: a press, Enter, Space or Down.
@@ -1766,6 +1768,8 @@ The words around a `Theme::activity_grid`, and which day its weeks start with. H
 - `.months: [String; 12]` The names of the months from January on, which stand over the grid.
 - `.weekdays: [String; 7]` The names of the days of the week from Monday on.
 - `.ends: [String; 2]` What stands at the two ends of the row that explains the colours.
+- `.color: Option<Color>` The colour of the busiest days.
+- `.today: Option<Date>` Today, which gets a ring.
 
 ### Attachment
 
@@ -2133,6 +2137,39 @@ What a `Theme::route_map` draws, in logical pixels on a plane of the app's own, 
 - `.parks: Vec<Rect>` Parks and other green places.
 - `.water: Vec<(Vec<Point>, f32)>` Rivers and lakes, each as the points that it goes through and its width.
 - `.route: Vec<Point>` The way, from its start to its end.
+
+### FlowRibbons
+
+Ribbons between places, each as wide as the amount that goes there.
+
+- `.color(name: impl Into<String>, color: Color) -> FlowRibbons` Draws the place `name` in `color`.
+- `.format(format: impl Fn(f64) -> String) -> FlowRibbons` Writes an amount as `format` says, such as with a currency.
+- `.still() -> FlowRibbons` Has no light run along the ribbons, so that they ask for no frame once they are there.
+- `.el(&self) -> El` The ribbons for the page.
+- `.set<A: Into<String>, B: Into<String>>(&self, ui: &mut Ui, flows: impl IntoIterator<Item = (A, B, f64)>)` Shows other flows.
+
+### Globe
+
+A globe with places on it, and light that flies between them.
+
+- `.ways(ways: impl IntoIterator<Item = (usize, usize)>) -> Globe` Ways on which light flies again and again, each from one place to another by their numbers.
+- `.color(color: Color) -> Globe` The colour of the places and of the light.
+- `.spin(degrees: f32) -> Globe` How fast the globe turns by itself, in degrees a second to the east.
+- `.facing(latitude: f64, longitude: f64) -> Globe` The latitude and the longitude that face the user at first.
+- `.on_pick(f: impl FnMut(&mut Ui, usize)) -> Globe` Calls `f` with the number of a place that the user presses, or that is marked when they press Enter.
+- `.el(&self) -> El` The globe for the page.
+- `.send(&self, ui: &mut Ui, from: usize, to: usize)` Has a light fly from the place `from` to the place `to` once, for something that happened now.
+- `.turn_to(&self, ui: &mut Ui, place: usize)` Turns the globe until the place `place` faces the user.
+- `.set(&self, ui: &mut Ui, places: impl IntoIterator<Item = GlobePlace>, ways: impl IntoIterator<Item = (usize, usize)>)` Shows other places and other ways between them.
+
+### GlobePlace
+
+A place on a `Globe`.
+
+- `GlobePlace::new(name: impl Into<String>, latitude: f64, longitude: f64) -> GlobePlace` A place with its name, which shows at the pointer, and where it is in degrees: `latitude` to the north and `longitude` to the east.
+- `.note(note: impl Into<String>) -> GlobePlace` Words that show after the name, such as how many are there.
+- `.size(size: f32) -> GlobePlace` How large its dot is: 1 is the usual size, and one from 1.5 on has a light around it.
+- `.color(color: Color) -> GlobePlace` Draws the place, and the light that starts from it, in `color` and not in that of the globe.
 
 ### Notice
 

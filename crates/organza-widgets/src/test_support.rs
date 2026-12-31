@@ -267,6 +267,11 @@ impl Film {
         frames
     }
 
+    /// Whether nothing wakes it before the next event.
+    pub fn sleeps(&self) -> bool {
+        !self.ui.wants_frame() && self.ui.next_wake().is_none()
+    }
+
     pub fn point_at(&mut self, x: f32, y: f32) {
         self.ui.dispatch(Event::MouseMove { pos: point(x, y) });
     }
@@ -327,10 +332,5 @@ impl Film {
     /// The name of what has the focus.
     pub fn focused(&self) -> String {
         self.ui.access_tree().into_iter().find(|node| node.focused).map(|node| node.label).unwrap_or_default()
-    }
-
-    /// Whether it asks for no frame and for no timer.
-    pub fn sleeps(&self) -> bool {
-        !self.ui.wants_frame() && self.ui.next_wake().is_none()
     }
 }

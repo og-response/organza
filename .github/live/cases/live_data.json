@@ -1,0 +1,22 @@
+{
+  "package": "organza-desktop",
+  "example": "live_data",
+  "steps": [
+    { "wait": 2.5 },
+    { "picture": "start" },
+    { "press": "tab" },
+    { "press": "right" },
+    { "press": "right", "wait": 2 },
+    { "picture": "place", "differs": "start" },
+    { "press": "tab" },
+    { "press": "home" },
+    { "press": "right", "wait": 1 },
+    { "picture": "day", "differs": "place" },
+    { "press": "tab" },
+    { "press": "right", "wait": 1.6 },
+    { "picture": "december", "differs": "day" },
+    { "press": "tab" },
+    { "press": "right", "wait": 1 },
+    { "picture": "ribbon", "differs": "december" }
+  ]
+}
