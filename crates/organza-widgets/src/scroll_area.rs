@@ -47,7 +47,7 @@ impl Theme {
     }
 
     /// Puts the track with the thumb beside `viewport`, or `over` its right edge.
-    fn with_track(&self, view: &Slot, viewport: El, over: bool) -> El {
+    pub(crate) fn with_track(&self, view: &Slot, viewport: El, over: bool) -> El {
         let (view, thumb) = (view.clone(), Slot::default());
         let drag = Local::new(None);
         let thumb_el = div()

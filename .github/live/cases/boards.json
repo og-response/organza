@@ -1,0 +1,26 @@
+{
+  "package": "organza-desktop",
+  "example": "boards",
+  "args": ["--driven"],
+  "tells": true,
+  "steps": [
+    { "wait": 1 },
+    { "picture": "start" },
+    { "drag": "Film of the boards", "to": ["Pick the typeface", 6, 140], "carried": "card-carried", "wait": 1 },
+    { "sees": { "values": { "Film of the boards": "Text(\"In work, 3/3\")" } } },
+    { "drag": "Sort them", "to": ["Sort them", 14, 60], "carried": "node-carried", "wait": 1 },
+    { "drag": ["Draw the pages", 40, 0], "to": ["Draw the pages", 80, 0], "carried": "bar-carried", "wait": 1 },
+    { "sees": { "values": { "Draw the pages": "Text(\"5 – 8 January, 75%\")", "Build them": "Text(\"9 – 13 January, 30%\")" } } },
+    { "picture": "moved", "differs": "start" },
+    { "click": "Sketch the first page" },
+    { "press": "alt-right", "wait": 1 },
+    { "sees": { "values": { "Sketch the first page": "Text(\"In work, 1/4\")" } } },
+    { "click": "Sort them", "button": "right", "wait": 1 },
+    { "picture": "menu", "differs": "moved" },
+    { "press": "down" },
+    { "press": "right" },
+    { "press": "enter", "wait": 1 },
+    { "sees": { "values": { "Sort them": "Text(\"→ Report, Tell the team\")" } } },
+    { "picture": "end", "differs": "moved" }
+  ]
+}

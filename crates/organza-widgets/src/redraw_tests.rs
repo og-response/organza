@@ -8,9 +8,10 @@ use organza::{Color, El, Event, Key, Menu, MenuItem, NodeId, Slot, Ui, View, div
 
 use crate::test_support::*;
 use crate::{
-    CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions, DockPanel, RoutePlan, Series,
-    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value,
-    Voice, Work,
+    BoardCard, BoardColumn, CalendarOptions, ColorOptions, Column, Date, DiffOptions, DockLayout, DockOptions,
+    DockPanel, GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask, RoutePlan, Series, Setting,
+    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, Theme, Time, TimeOptions, TreeItem, Value, Voice,
+    Work,
 };
 
 /// A generator of numbers for the random test.
@@ -598,6 +599,28 @@ fn unheard_show(dark: &bool, _: &View<bool>) -> El {
     div().bg(theme.background).child(theme.confetti(page, 0))
 }
 
+/// Boards to work on, in the same way.
+fn unheard_boards(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let named = || NAMES.into_iter().zip(0..);
+    let cards = named().map(|(name, id)| BoardCard::new(id, name, text(name)));
+    let nodes = named().map(|(name, id)| GraphNode::new(id, name, text(name)).removable());
+    let places = named().map(|(_, id)| (id, point(id as f32 * 90., (id % 2) as f32 * 80.)));
+    let layout = GraphLayout::new(places).links([GraphLink::new(0, 1), GraphLink::new(1, 2)]);
+    let tasks =
+        named().map(|(name, id)| if id == 0 { PlanTask::new(id, name) } else { PlanTask::new(id, name).after(id - 1) });
+    let day = Date::new(2026, 12, 29).unwrap();
+    let spans: Vec<_> = (0..3).map(|id| PlanSpan::new(id, day.plus_days(id as i64 * 2), 2)).collect();
+    let rows = [
+        theme
+            .board([BoardColumn::new("One"), BoardColumn::new("Two")], cards, vec![vec![0, 1], vec![2, 3]], |_, _| {})
+            .h(300.),
+        theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).h(400.),
+        theme.day_plan(day, 20, tasks, spans, &CalendarOptions::default(), |_, _| {}).h(300.),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
 fn story() -> El {
     div().flex_col().child(div().h(300.)).child(Theme::light().button("Six"))
 }
@@ -605,6 +628,11 @@ fn story() -> El {
 #[test]
 fn a_page_of_what_moves_drawn_again_keeps_what_the_user_did() {
     keeps_what_the_user_did(unheard_show);
+}
+
+#[test]
+fn a_page_of_boards_drawn_again_keeps_what_the_user_did() {
+    keeps_what_the_user_did(unheard_boards);
 }
 
 #[test]

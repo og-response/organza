@@ -1569,6 +1569,9 @@ fn drag_pad(readout: Slot) -> organza::El {
 }
 ```
 
+A node with both `on_click` and `on_drag` gets the click too when the pointer comes back over it. `Ui::cancel_click`, called at a
+move, makes the press a drag alone.
+
 A value can be carried from one node to another. `drag_value` gives the node
 a value. A press on it, or on a node under it that has no value of its own,
 carries the value once the pointer moves more than 4 logical pixels. `on_drop`
@@ -2813,6 +2816,72 @@ stops the work.
 An idle ball, a box that is not busy and steps that are finished ask for no frame. With reduced motion the ball stands still and
 only its light tells what it does, and the border of the box shines all round.
 `cargo run --release -p organza-desktop --example assistant` shows them at work.
+
+### Boards to work on
+
+Three widgets on which people arrange their work: cards in columns, nodes with links between them, and a plan by days. All that
+is on them is carried by the pointer, and glides where it goes. The app holds the places as plain data and gets them again after
+each change, so to store them is all that it does. Give a [`Value`](#a-page-that-follows-from-its-state) in their place to set
+them from outside, as for an undo.
+
+```rust
+use organza::{El, div, point, text};
+use organza_widgets::{
+    BoardCard, BoardColumn, CalendarOptions, Date, GraphLayout, GraphLink, GraphNode, PlanSpan, PlanTask, Theme,
+};
+
+fn cards(theme: &Theme) -> El {
+    let columns = [BoardColumn::new("Ideas"), BoardColumn::new("In work").most(2), BoardColumn::new("Done")];
+    let cards = [(1, "Draw a logo"), (2, "Write the text"), (3, "Buy the domain")];
+    let cards = cards.map(|(id, name)| BoardCard::new(id, name, text(name)));
+    // For each column the ids of its cards, from the top down.
+    theme.board(columns, cards, vec![vec![1, 2], vec![], vec![3]], |_, moved| {
+        println!("{} is in column {}, at {}", moved.card, moved.column, moved.index);
+    })
+}
+
+fn flow(theme: &Theme) -> El {
+    let nodes = [
+        GraphNode::new(1, "Orders", text("Orders")).inputs(0).flows(true),
+        GraphNode::new(2, "Only paid", text("Only paid")).removable(),
+        GraphNode::new(3, "Report", text("Report")).outputs(0),
+    ];
+    let places = [(1, point(0., 40.)), (2, point(180., 0.)), (3, point(380., 40.))];
+    let layout = GraphLayout::new(places).links([GraphLink::new(1, 2), GraphLink::new(2, 3)]);
+    theme.node_graph(nodes, layout, &Default::default(), |_, layout| println!("{} links", layout.links.len()))
+}
+
+fn plan(theme: &Theme, monday: Date) -> El {
+    let tasks = [PlanTask::new(1, "Draw the pages").done(0.6), PlanTask::new(2, "Build them").after(1)];
+    let spans = vec![PlanSpan::new(1, monday, 3), PlanSpan::new(2, monday.plus_days(3), 5)];
+    let options = CalendarOptions { today: Some(monday.plus_days(1)), ..Default::default() };
+    theme.day_plan(monday, 14, tasks, spans, &options, |_, spans| println!("{spans:?}"))
+}
+
+fn page(theme: &Theme, monday: Date) -> El {
+    let boards = [cards(theme), flow(theme), plan(theme, monday)];
+    div().size_full().flex_col().gap(16.).p(24.).bg(theme.surface).children(boards.map(|board| board.flex_1()))
+}
+```
+
+A card of the `board` is lifted and leans as it moves, and the others make room. `most` is how many cards a column should have:
+the number beside its title warns when there are more. `foot` puts an element under the last card, such as a button that adds one.
+
+In the `node_graph` a link is drawn from the port at the right of a node to one at the left of another, and snaps to it. An end that is
+pulled off its port goes elsewhere, or away. `inputs` and `outputs` say how many ports a node has. While `flows` is on, light
+runs along the links that leave the node. The wheel or a drag moves the ground, Command or Control with the wheel looks from nearer or
+further off, and a double press shows all. The graph lets the user make a circle: an app that wants none sets the layout back.
+
+In the `day_plan` a bar is carried to other days or pulled at its ends, by whole days. A task that comes `after` another one is moved
+along when that ends later, and cannot begin before that has ended. A task without a span has its name in an empty row, and a drag
+over that gives it some days. The names of the days and months come from the [options of a
+calendar](#numbers-dates-colours-and-long-choices).
+
+Escape leaves what is carried where it was. A finger scrolls a board and a plan, and carries something once it has rested on it.
+With the keyboard Tab stops at one thing on each board, the arrow keys go to the others, and Option (Alt) with an arrow key moves it, which
+a screen reader says. Space opens the menu of a node, which links it without a drag. Shift with Left and Right changes the last
+day of a task. At rest none of the three asks for a frame, but for a graph in which something flows.
+`cargo run --release -p organza-desktop --example boards` shows them at work.
 
 ### Texts that move
 

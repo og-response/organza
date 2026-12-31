@@ -304,6 +304,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.hit_test(&self, p: Point) -> Option<NodeId>` The topmost node under `p`, in window coordinates.
 - `.drags_at(&self, p: Point) -> bool` Whether a press at `p`, in window coordinates, starts a drag of a node with `crate::El::on_drag`.
 - `.dispatch(&mut self, event: Event) -> bool` Routes an input event.
+- `.cancel_click(&mut self)` Has the press that is down now click nothing when it ends: for a handler of `crate::El::on_drag` that has taken what was pressed away, and with it what in it would be clicked at the release.
 - `.cursor(&self) -> Cursor` The pointer shape under the pointer: the nearest node that sets one.
 - `.pointer_is_finger(&self) -> bool` Whether the pointer is a finger, which rests over nothing: what comes for a pointer that rests, such as a tooltip, leaves it alone.
 - `.set_pointer_is_finger(&mut self, is_finger: bool)` Says whether the pointer is a finger from now on.
@@ -1599,6 +1600,9 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.avatar(&self, name: &str, picture: Option<ImageId>) -> El` A round picture of someone, or the first letters of `name` while there is no picture.
 - `.toolbar(&self) -> El` A bar of controls, such as `Theme::icon_button`, `Theme::icon_toggle` and `Theme::select`.
 - `.status_bar(&self) -> El` A thin bar for the state of what a window shows, such as "Saved" or the place of the caret.
+- `.board(&self, columns: impl IntoIterator<Item = BoardColumn>, cards: impl IntoIterator<Item = BoardCard>, places: impl Into<Value<Vec<Vec<u64>>>>, on_move: impl FnMut(&mut Ui, BoardMove)) -> El` A kanban board: `cards` in `columns`, which the user carries from one place to another.
+- `.node_graph(&self, nodes: impl IntoIterator<Item = GraphNode>, layout: impl Into<Value<GraphLayout>>, options: &GraphOptions, on_change: impl FnMut(&mut Ui, GraphLayout)) -> El` Nodes with links between them, on a ground without an end: for a flow of steps, a pipeline or a mind map that the user builds.
+- `.day_plan(&self, first: Date, days: usize, tasks: impl IntoIterator<Item = PlanTask>, spans: impl Into<Value<Vec<PlanSpan>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Vec<PlanSpan>)) -> El` A plan by days: a row for each of the `tasks`, with a bar over the days that it takes.
 - `.breadcrumb(&self, path: &[&str], on_open: impl FnMut(&mut Ui, usize)) -> El` The way to where the user is, such as Home › Projects › Organza.
 - `.button(&self, label: &str) -> El` A button with `label`, centred when the button is wider than the label.
 - `.primary_button(&self, label: &str) -> El` A button in the accent colour, for the main action of a view.
@@ -1791,6 +1795,96 @@ The steps that an assistant thinks in.
 ### Voice
 
 What the one behind a `Theme::voice_bead` does. One of `Idle`, `Listening`, `Thinking`, `Speaking`.
+
+### BoardCard
+
+A card of a `Theme::board`.
+
+- `BoardCard::new(id: u64, name: impl Into<String>, content: impl Into<El>) -> BoardCard` A card with `content` on it.
+- `.on_open(f: impl FnMut(&mut Ui)) -> BoardCard` Calls `f` when the user opens the card, by a click or with Enter.
+
+### BoardColumn
+
+A column of a `Theme::board`.
+
+- `BoardColumn::new(title: impl Into<String>) -> BoardColumn` A column with `title` over its cards, and their number beside that.
+- `.mark(color: Color) -> BoardColumn` Puts a dot of a colour before the title.
+- `.most(cards: usize) -> BoardColumn` Says how many cards the column should have at most, such as the work that is done at once.
+- `.foot(foot: impl Into<El>) -> BoardColumn` Puts an element under the last card, such as a button that adds one.
+
+### BoardMove
+
+A card that the user has put in another place of a `Theme::board`.
+
+- `.card: u64` The id of the card.
+- `.column: usize` The column that it is in now, counted from 0.
+- `.index: usize` Its place there, counted from 0 at the top.
+- `.places: Vec<Vec<u64>>` Where all the cards are now: for each column the ids of its cards.
+
+### GraphLayout
+
+Where the nodes of a `Theme::node_graph` are, and the links between them: plain data, for the app to store. Has `Default`.
+
+- `.places: Vec<(u64, Point)>` The ids of the nodes, each with the place of its top left corner, in logical pixels on a ground without an end.
+- `.links: Vec<GraphLink>` The links.
+- `GraphLayout::new(places: impl IntoIterator<Item = (u64, Point)>) -> GraphLayout` A layout with the nodes at their places, and without links.
+- `.links(links: impl IntoIterator<Item = GraphLink>) -> GraphLayout` Adds links to it.
+- `.place(&self, id: u64) -> Option<Point>` Where the node `id` is, if it is there.
+- `.put(&mut self, id: u64, at: Point)` Puts the node `id` somewhere, also one that was not there.
+- `.remove(&mut self, id: u64)` Takes the node `id` away, with its links.
+
+### GraphLink
+
+A link from an output of one node to an input of another one, in a `GraphLayout`.
+
+- `.from: u64` The id of the node that it comes from.
+- `.output: usize` Which output of that, counted from 0 at the top.
+- `.to: u64` The id of the node that it goes to.
+- `.input: usize` Which input of that, counted from 0 at the top.
+- `GraphLink::new(from: u64, to: u64) -> GraphLink` A link from the first output of the node `from` to the first input of the node `to`.
+- `.output(output: usize) -> GraphLink` The same from another output, counted from 0.
+- `.input(input: usize) -> GraphLink` The same to another input, counted from 0.
+
+### GraphNode
+
+A node of a `Theme::node_graph`.
+
+- `GraphNode::new(id: u64, name: impl Into<String>, content: impl Into<El>) -> GraphNode` A node with `content` on it, one input at its left and one output at its right.
+- `.inputs(count: usize) -> GraphNode` How many inputs it has, under each other at its left: 0 for one that only gives.
+- `.outputs(count: usize) -> GraphNode` How many outputs it has, under each other at its right: 0 for one that only takes.
+- `.fill(color: Color) -> GraphNode` Fills it with another colour than the surface of the theme.
+- `.removable() -> GraphNode` Lets the user take it away, with Delete or by its menu.
+- `.flows(flows: bool) -> GraphNode` Has light run along the links that leave it, while something goes through them.
+- `.on_open(f: impl FnMut(&mut Ui)) -> GraphNode` Calls `f` when the user opens the node, by a click or with Enter.
+
+### GraphOptions
+
+The words in the menu of a node of a `Theme::node_graph`, for an app in another language. Has `Default`.
+
+- `.connect: String` The item that has the nodes under it to which a link can go.
+- `.disconnect: String` The item that has the links under it that can be taken away.
+- `.remove: String` The item that takes the node away.
+- `.show_all: String` The item that shows all the nodes.
+
+### PlanSpan
+
+The days that a task of a `Theme::day_plan` takes: plain data, for the app to store.
+
+- `.task: u64` The id of the task.
+- `.first: Date` Its first day.
+- `.last: Date` Its last day, which is the first one for a task of one day.
+- `PlanSpan::new(task: u64, first: Date, days: u32) -> PlanSpan` The task `task` from the day `first` on, for a number of days, at least one.
+- `.days(&self) -> u32` How many days it takes.
+
+### PlanTask
+
+A task of a `Theme::day_plan`, with a row of its own.
+
+- `PlanTask::new(id: u64, name: impl Into<String>) -> PlanTask` A task.
+- `.color(color: Color) -> PlanTask` Gives its bar another colour than the accent of the theme.
+- `.after(id: u64) -> PlanTask` Says that it begins only after the task `id` has ended.
+- `.done(share: f32) -> PlanTask` Shows how much of it is done, from 0 to 1.
+- `.on_open(f: impl FnMut(&mut Ui)) -> PlanTask` Calls `f` when the user opens the task, by a click on its bar or with Enter.
 
 ### CalendarOptions
 

@@ -80,7 +80,7 @@ impl Date {
     }
 
     /// The days from the start of 1970. A year counts from March here, so that the leap day is its last.
-    fn days(self) -> i64 {
+    pub(crate) fn days(self) -> i64 {
         let (month, day) = (i64::from(self.month), i64::from(self.day));
         let year = i64::from(self.year) - i64::from(month <= 2);
         let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;

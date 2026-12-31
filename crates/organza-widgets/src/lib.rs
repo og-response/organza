@@ -17,6 +17,8 @@
 //! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //! For an assistant there are a ball that moves with a voice ([`Theme::voice_bead`]), a box to ask in ([`PromptBox`]) and
 //! the steps of its thoughts ([`ThinkingSteps`]).
+//! To work on there are cards in columns ([`Theme::board`]), nodes with links between them ([`Theme::node_graph`]) and a plan by
+//! days ([`Theme::day_plan`]), on which all is carried by the pointer.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
 //! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
@@ -41,6 +43,7 @@
 mod assistant;
 mod badge;
 mod bar;
+mod boards;
 mod breadcrumb;
 mod button;
 mod calendar;
@@ -118,6 +121,9 @@ mod redraw_tests;
 mod test_support;
 
 pub use assistant::{Attachment, Prompt, PromptBox, PromptOptions, ThinkingSteps, Voice};
+pub use boards::{
+    BoardCard, BoardColumn, BoardMove, GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask,
+};
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
 pub use chart::{Chart, Series};
@@ -145,18 +151,24 @@ pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Slot, div, size};
+    use organza::{Menu, Slot, div, point, size};
 
     use crate::test_support::*;
     use crate::{
-        CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout, DockOptions, DockPanel, Series,
-        SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
+        BoardCard, BoardColumn, CalendarOptions, ChatMessage, ColorOptions, Column, Date, DockLayout, DockOptions,
+        DockPanel, GraphLayout, GraphNode, GraphOptions, PlanSpan, PlanTask, Series, SettingsOptions, SettingsPage,
+        ShortcutOptions, Theme, TimeOptions, TreeItem,
     };
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
         let theme = Theme::light();
         let slots: Vec<Slot> = (0..7).map(|_| Slot::default()).collect();
+        // Boards, each with one stop too.
+        let cards = [(1, "A"), (2, "B")].map(|(id, name)| BoardCard::new(id, name, div()));
+        let nodes = [(1, "A"), (2, "B")].map(|(id, name)| GraphNode::new(id, name, div()));
+        let layout = GraphLayout::new([(1, point(0., 0.)), (2, point(90., 0.))]);
+        let (tasks, span) = ([PlanTask::new(1, "A"), PlanTask::new(2, "B")], PlanSpan::new(1, Date::MIN, 2));
         let page = div()
             .flex_col()
             .gap(8.)
@@ -241,11 +253,14 @@ mod keyboard_tests {
             .child(theme.confetti(theme.button("Three"), 0))
             .child(theme.prompt_box("Ask", |_, _, _| {}).el())
             .child(theme.thinking_steps("Thinking").el())
+            .child(theme.board([BoardColumn::new("A")], cards, vec![vec![1, 2]], |_, _| {}).size(200.))
+            .child(theme.node_graph(nodes, layout, &GraphOptions::default(), |_, _| {}).size(200.))
+            .child(theme.day_plan(Date::MIN, 7, tasks, vec![span], &CalendarOptions::default(), |_, _| {}).size(200.))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..64 {
+                for _ in 0..67 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }
