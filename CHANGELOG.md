@@ -344,7 +344,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   `PictureOptions`, `Theme::open_tour` with `TourStep` and `TourOptions`, and `Theme::dark_switch` with `theme_wave`. The example
   `everyday` shows them on a page.
 - `Ui::let_press_through`: a press outside an overlay dismisses it and goes on to what it lands on. `Ui::overlay_owner`
-  gives the node that an open overlay belongs to.
+  gives the node that an open overlay belongs to, and `Ui::is_button_down` says whether a hand still holds something.
 - Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
   `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, and `Theme::flow_menu` with
   `FlowItem` and `FlowLink`. The example `studio` shows them on a page.

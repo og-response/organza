@@ -231,6 +231,12 @@ impl Ui {
         self.pointer.filter(|&p| viewport.contains(p))
     }
 
+    /// Whether the primary button or a finger is down. The handlers of its press find it so, and those of its release
+    /// do not. For something that goes away by itself, but not while a hand still holds what is on it.
+    pub fn is_button_down(&self) -> bool {
+        self.button_down
+    }
+
     /// The modifier keys that are held now, for a handler that does something
     /// else with one, as a Shift-click that selects a range. A click runs at
     /// the release of the button, so its handler gets the keys held then, as on
@@ -389,6 +395,7 @@ impl Ui {
             }
             Event::MouseExit => {
                 self.pointer = None;
+                self.button_down = false;
                 self.wake_shaders();
                 let cancelled = self.leave_value();
                 // A value that goes on outside may come back.
@@ -402,6 +409,7 @@ impl Ui {
             Event::ButtonDown { pos, button } => self.press(pos, button),
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
+                self.button_down = false;
                 self.release_window();
                 let ended = self.end_node_drag(pos);
                 let hovered = self.update_hover();
@@ -457,6 +465,7 @@ impl Ui {
 
     /// The system had the release of the button, at `pos`: the press ends, and clicks nothing.
     pub(crate) fn end_press(&mut self, pos: Point) {
+        self.button_down = false;
         self.end_node_drag(pos);
         self.release_drag();
         self.release_selection();
@@ -483,6 +492,7 @@ impl Ui {
         self.pointer = Some(pos);
         self.key_last = false;
         if primary {
+            self.button_down = true;
             self.press_window(pos);
         }
         let moved = self.update_hover();

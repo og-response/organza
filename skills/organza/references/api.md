@@ -299,6 +299,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.remove_image(&mut self, id: ImageId)` Removes an image.
 - `.image(&self, id: ImageId) -> Option<&Image>` The image with this id, if it is still added.
 - `.pointer(&self) -> Option<Point>` Where the pointer is in window coordinates, or None outside the window.
+- `.is_button_down(&self) -> bool` Whether the primary button or a finger is down.
 - `.modifiers(&self) -> KeyModifiers` The modifier keys that are held now, for a handler that does something else with one, as a Shift-click that selects a range.
 - `.set_modifiers(&mut self, modifiers: KeyModifiers)` Says which modifier keys are held.
 - `.hit_test(&self, p: Point) -> Option<NodeId>` The topmost node under `p`, in window coordinates.
