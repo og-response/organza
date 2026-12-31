@@ -1459,6 +1459,21 @@ fn title_bar(ui: &Ui) -> El {
 }
 ```
 
+`El::window_maximize_button` tells the system which button of the page maximizes the window. Windows 11 then shows its
+snap layouts while the pointer rests there, as over a button of its own. The click stays the page's:
+
+```rust
+use organza::{El, Ui, div};
+
+fn maximize() -> El {
+    let button = div().w(46.).h_full().access_label("Maximize").window_maximize_button();
+    button.on_click(|ui: &mut Ui, _| ui.toggle_maximize_window())
+}
+```
+
+On Windows the menu of the window opens by Alt with the space bar, and by a press of the right button on a place that moves
+the window, unless an `on_press` there takes it.
+
 On Windows, a maximized window without decorations fills the screen except the taskbar.
 When the taskbar hides itself, that is the whole screen, so the page also covers the edge
 that brings the taskbar back by mouse. The Windows key still shows it.

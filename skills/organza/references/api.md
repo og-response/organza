@@ -247,6 +247,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.local<T: 'static>(local: &Local<T>)` Lets the element drawn in the place of this one go on with what `local` remembers.
 - `.keep_children()` Leaves what is in the element to its widget: when a `View` draws it again, the nodes in it stay as they are.
 - `.window_drag()` Makes the node move the window, as a title bar does: a press on it that moves drags the window, and a double press maximizes the window or gives it its size back.
+- `.window_maximize_button()` Tells the system that the node is the button that maximizes the window, in a page with a title bar of its own.
 
 ### Slot
 
@@ -426,6 +427,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_window(&mut self, size: Size, scale: f32)` Tells the page the size of its window and the device pixels per pixel of `size`, both without the zoom, and applies the zoom asked for.
 - `.window_to_page(&self, p: Point) -> Point` The place on the page of the point `p` of the window, which is given without the zoom.
 - `.page_to_window(&self, r: Rect) -> Rect` Where the rectangle `r` of the page is in the window, without the zoom.
+- `.is_maximize_button_at(&self, pos: Point) -> bool` Whether the point `pos` of the page is on the button that maximizes the window: see `El::window_maximize_button`.
+- `.moves_window(&self, pos: Point) -> bool` Whether a press at `pos` moves the window: the nearest node there that takes a press is one with `El::window_drag`.
 - `.open_window(&mut self, options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> WindowId` Opens another window, with a page and an `App` of its own, once this event or frame is over.
 - `.window_id(&self) -> WindowId` Names the window that this page is in.
 - `.in_window(&mut self, window: WindowId, f: impl FnOnce(&mut Ui))` Runs `f` on the page of another window, once this event or frame is over, and draws what it changed.

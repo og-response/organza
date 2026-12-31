@@ -22,6 +22,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Headless::close` run an app on without a window, and `organza_shell::edit_by_key` types a key into the page.
 - An app can take the edits and the keys of a text input itself, as a code editor and a terminal do: `El::on_edit`,
   `El::keys_first`, `El::caret_color`, `Ui::copied_text`, `Ui::set_input_steps` and `Ui::text_offset_at`.
+- A title bar of the page's own does on Windows what that of the system does: `El::window_maximize_button` names the button over
+  which Windows 11 shows its snap layouts, and the right button on a place with `El::window_drag` opens the menu of the window.
+  Alt with the space bar opens it in every window. New for a platform: `Ui::is_maximize_button_at` and `Ui::moves_window`.
 - Frosted glass: `El::backdrop_blur` blurs what the page draws behind an element, in its box and its rounded corners, on every
   system and in a browser. A page without one costs what it did.
 - `El::text_gradient`: a text or an icon in the colours of a linear gradient.

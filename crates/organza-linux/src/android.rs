@@ -281,8 +281,8 @@ impl Live {
         match what {
             1 => _ = self.shell.button(true),
             2 => _ = self.shell.button(false),
-            3 => self.shell.other_button(PointerButton::Secondary),
-            4 => self.shell.other_button(PointerButton::Middle),
+            3 => _ = self.shell.other_button(PointerButton::Secondary),
+            4 => _ = self.shell.other_button(PointerButton::Middle),
             5 => self.shell.pointer_left(),
             6 => self.shell.wheel(Wheel::Lines { x: at.x, y: at.y }),
             _ => {}

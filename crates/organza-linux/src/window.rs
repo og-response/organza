@@ -539,7 +539,7 @@ impl Live {
                     self.host.resize_by_pointer(edge);
                 }
             }
-            Event::Other(button) => self.shell.other_button(button),
+            Event::Other(button) => _ = self.shell.other_button(button),
             Event::Key(press) => {
                 self.shell.key(&press);
             }
