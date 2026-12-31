@@ -28,11 +28,12 @@ pub struct Canvas<'a> {
 const UPRIGHT: f32 = 1e-4;
 
 /// The place nearest to `x` that is not in the middle of a pixel, at any usual scale. Of two shapes that share an edge
-/// there, each may find that the middle is outside of it, as they round it differently. So none would fill the pixel.
+/// there, none may fill the pixel, or both, as each rounds the place of the middle in its own way. A GPU may be off by 1/256
+/// of a pixel in that.
 fn beside_middles(x: f32) -> f32 {
-    // Steps of 1/32 are at no less than 1/128 of a pixel from each other or on top of the middle of one, also at a scale
-    // such as 1.25. This is a little to the right of each.
-    (x * 32.).round() / 32. + 0.00125
+    // At a scale of quarters, steps of 1/8 are on the middle of a pixel or at least 1/32 of one away from it. This is a
+    // little to the right of each step, by more than the GPU is off and by less than that.
+    (x * 8.).round() / 8. + 0.01
 }
 
 impl Canvas<'_> {
