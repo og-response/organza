@@ -14,8 +14,8 @@ In this folder, or under the same address if you read this on the web:
 
 - `references/api.md`: every public name with its signature and one sentence. **If it is not there, it does not exist.**
   Search it, do not read it whole: `grep -n "scroll" references/api.md`.
-- `references/recipes.md`: 29 whole pieces that compile: a page from its state, panes, form, errors in a form, dialog, menu, list with search, long list, table, tree,
-  number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a card
+- `references/recipes.md`: 33 whole pieces that compile: a page from its state, panes, form, errors in a form, dialog, menu, list with search, long list, table, tree,
+  number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a moving background, a card
   with people and what to show when there is none.
 - `assets/starter/`: a small finished app with a model, a page, tests and `--shot`. Copy it to begin a new one. Its `Cargo.toml`
   takes Organza from GitHub; if the project already names the crates another way, keep that.
@@ -138,8 +138,16 @@ control of a form, in place of a text and a border of your own.
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
 of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
 `organza-terminal`, which runs the shell of the user, or any `Command`.
+A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
+first page, a cover or an empty place, and not under text to read.
+
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
+
+Texts that move, for one or two places on a page: `reveal_text("Hello", Reveal::Focus)` `decode_text(value)` `stream_text(value)` for the
+answer of a language model `shimmer_text("Thinking…")` `morph_text(value)` `morph_code("rust", value)` `lens_text("Hello")`. At the
+pointer: `pointer_ring(page)` `pointer_trail(page)` `press_burst(page)` around a page, `lit_card(content)` and `leaning(button)`.
+An effect of your own is `text("…").letter_effect(|letter| …)`.
 
 Those that hold a state (a checkbox, a slider, tabs, a progress bar) take a plain value, or a `Value` that the app reads and
 sets later. A `Value`

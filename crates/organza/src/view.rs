@@ -120,7 +120,7 @@ fn is_same(a: &Rc<dyn Drawn>, b: &Rc<dyn Drawn>) -> bool {
     std::ptr::addr_eq(Rc::as_ptr(a), Rc::as_ptr(b))
 }
 
-/// What an element has only in or for a view. Few elements have it, so it is apart.
+/// What few elements have, so it is apart: most of it is only in or for a view.
 #[derive(Default)]
 pub(crate) struct Own {
     /// The view the element stands for.
@@ -128,6 +128,10 @@ pub(crate) struct Own {
     locals: Vec<Rc<dyn Remembered>>,
     /// Whether what is in the element is the widget's own. See [`El::keep_children`].
     keeps_children: bool,
+    /// How the app draws the letters of the text. See [`El::letter_effect`].
+    pub(crate) letters: Option<crate::scene::LetterPaint>,
+    /// The animation of the widget. See [`El::animate_own`].
+    pub(crate) animation: Option<Box<Animation>>,
 }
 
 impl<S: 'static> View<S> {
@@ -432,6 +436,14 @@ impl Parts {
     fn keeps_children(&self) -> bool {
         self.own.as_ref().is_some_and(|own| own.keeps_children)
     }
+
+    fn has_own_animation(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.animation.is_some())
+    }
+
+    fn has_letters(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.letters.is_some())
+    }
 }
 
 type Memories<'a> = Vec<&'a Rc<dyn Remembered>>;
@@ -515,11 +527,19 @@ impl Kept {
         old.text.is_some() == new.text.is_some()
             && old.icon.is_some() == new.icon.is_some()
             && old.painter.is_some() == new.painter.is_some()
+            && old.has_letters() == new.has_letters()
             && old.layer == new.layer
             && kind(&old.input) == kind(&new.input)
             && glass(&old.handlers) == glass(&new.handlers)
             && old.keeps_children() == new.keeps_children()
-            && handed_on(old, new).0.iter().all(|(old, next)| old.fits(&***next))
+            && old.has_own_animation() == new.has_own_animation()
+            && {
+                let (pairs, left) = handed_on(old, new);
+                let locals = new.own.as_ref().map_or(0, |own| own.locals.len());
+                // The animation of a widget starts with its node, so another widget needs a node of its own.
+                let same = left.is_empty() && pairs.len() == locals;
+                pairs.iter().all(|(old, next)| old.fits(&***next)) && (same || !new.has_own_animation())
+            }
     }
 
     /// Whether the node looks like the one that `el` describes, to find out which of the elements without a key are new.
@@ -572,10 +592,15 @@ fn copy_of(parts: &Parts) -> Parts {
         }),
         access: parts.access.clone(),
         key: None,
-        own: parts
-            .own
-            .as_ref()
-            .map(|own| Box::new(Own { view: None, locals: own.locals.clone(), keeps_children: own.keeps_children })),
+        own: parts.own.as_ref().map(|own| {
+            Box::new(Own {
+                view: None,
+                locals: own.locals.clone(),
+                keeps_children: own.keeps_children,
+                letters: own.letters.as_ref().map(|_| no_letters()),
+                animation: own.animation.as_deref().map(mark_of),
+            })
+        }),
     }
 }
 
@@ -584,9 +609,14 @@ fn no_painter() -> crate::canvas::Painter {
     Rc::new(|_| {})
 }
 
+/// As [`no_painter`], for the effect of a text.
+fn no_letters() -> crate::scene::LetterPaint {
+    Rc::new(|_| {})
+}
+
 /// When and how an animation runs, without its call.
 fn mark_of(animation: &Animation) -> Box<Animation> {
-    Box::new(Animation { timing: animation.timing, looping: animation.looping, call: Box::new(|_, _, _| {}) })
+    Box::new(Animation { looping: animation.looping, ..Animation::new(animation.timing, |_, _, _| {}) })
 }
 
 /// What `handlers` say that is not a handler and that a setter or a selection depends on.
@@ -620,7 +650,8 @@ fn change_style(old: &Style, new: &Style, live: &mut Style) {
 fn change_paint(old: &Paint, new: &Paint, live: &mut Paint) {
     change_fields! {
         Paint, old, new, live,
-        bg, border_color, radius, shadows, ring, gradient, image, text_color, text_gradient, backdrop_blur,
+        bg, border_color, radius, shadows, ring, gradient, image, shader, text_color, text_gradient,
+        backdrop_blur,
         opacity, transform, pose,
     }
 }
@@ -859,6 +890,10 @@ impl Ui {
         } else {
             new.painter = None;
         }
+        if let Some(letters) = new.own.as_mut().and_then(|own| own.letters.as_mut()) {
+            self.nodes[n as usize].rare.letters = Some(std::mem::replace(letters, no_letters()));
+            self.queue_paint(n);
+        }
         if new.grid != old.grid {
             self.nodes[n as usize].rare.grid = new.grid.clone();
             self.lay_out_anew(n);
@@ -976,7 +1011,7 @@ impl Ui {
         *mark = new.as_ref().map(mark_of);
         match (old, new) {
             (Some(old), Some(new)) if (old.timing, old.looping) == (new.timing, new.looping) => {
-                if let Some(running) = self.timed.iter_mut().find(|t| t.node == id && t.call.is_some()) {
+                if let Some(running) = self.timed.iter_mut().find(|t| t.node == id && !t.own && t.call.is_some()) {
                     running.call = Some(new.call);
                 }
             }

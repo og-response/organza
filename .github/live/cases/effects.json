@@ -1,0 +1,23 @@
+{
+  "package": "organza-desktop",
+  "example": "effects",
+  "steps": [
+    { "wait": 2 },
+    { "picture": "start" },
+    { "move": [150, 205] },
+    { "wait": 1 },
+    { "picture": "lens", "differs": "start" },
+    { "move": [571, 289], "wait": 1.5 },
+    { "picture": "ring", "differs": "lens" },
+    { "click": [571, 289], "wait": 0.05 },
+    { "picture": "changing", "differs": "ring" },
+    { "wait": 2 },
+    { "picture": "changed", "differs": "ring" },
+    { "click": [571, 289], "wait": 0.3 },
+    { "picture": "changing-again" },
+    { "move": [130, 420], "wait": 1 },
+    { "picture": "light", "differs": "changed" },
+    { "click": [480, 445], "wait": 0.05 },
+    { "picture": "sparks" }
+  ]
+}

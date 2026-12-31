@@ -16,6 +16,7 @@ organza-shell.workspace = true
 
 # Makes the SPIR-V in `src/shaders`, which a test compares with its source.
 [dev-dependencies]
+organza-shaders.workspace = true
 organza-widgets.workspace = true
 naga = { version = "30.0", default-features = false, features = ["wgsl-in", "spv-out"] }
 

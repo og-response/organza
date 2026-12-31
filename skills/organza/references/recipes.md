@@ -1048,6 +1048,35 @@ fn with_palette(t: &Theme, page: El) -> El {
 }
 ```
 
+## A first page with a moving background
+
+One moving background on a page is enough, and none belongs behind text that somebody reads for long. The words lie on frosted
+glass, so that they are read over every colour.
+
+```rust
+use organza::{El, div, rgb, rgba, text};
+use organza_shaders::borealis;
+
+pub fn welcome(title: &str, line: &str, start: El) -> El {
+    let white = rgb(0xffffff);
+    let card = div()
+        .w(420.)
+        .p(28.)
+        .rounded(20.)
+        .bg(rgba(0x0c0c1466))
+        .border(1.)
+        .border_color(rgba(0xffffff29))
+        .backdrop_blur(18.)
+        .flex_col()
+        .items_start()
+        .gap(12.)
+        .child(text(title).text_size(34.).font_weight(700).text_color(white))
+        .child(text(line).text_size(15.).text_color(white.opacity(0.8)))
+        .child(start);
+    div().size_full().bg_shader(borealis().speed(0.7).max_fps(30.)).flex_col().items_center().justify_center().child(card)
+}
+```
+
 ## A panel beside a button, or from the edge
 
 A popover for a few settings, a drawer for more. Both give the focus back when they close. Their content is made when they open,

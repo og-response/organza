@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use organza::Ui;
-use organza::scene::{Instance, LAST_KIND, buffer_room};
+use organza::scene::{Instance, KIND_SHADER, KIND_SHADER_MORE, LAST_KIND, buffer_room};
 
 use crate::ranges::Ranges;
 
@@ -53,9 +53,14 @@ impl<B> Default for Layers<B> {
     }
 }
 
-/// The bit of a kind, or every bit for one that this crate does not know.
+/// The bit of a kind, or every bit for one that this crate does not know. None for the box of a shader, which
+/// that shader draws and no other.
 pub fn kind_bit(kind: u32) -> u32 {
-    if kind <= LAST_KIND { 1 << kind } else { u32::MAX }
+    match kind {
+        KIND_SHADER | KIND_SHADER_MORE => 0,
+        kind if kind <= LAST_KIND => 1 << kind,
+        _ => u32::MAX,
+    }
 }
 
 /// How many instances a layer of `count` gets room for.

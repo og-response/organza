@@ -25,7 +25,11 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Frosted glass: `El::backdrop_blur` blurs what the page draws behind an element, in its box and its rounded corners, on every
   system and in a browser. A page without one costs what it did.
 - `El::text_gradient`: a text or an icon in the colours of a linear gradient.
-- `Paint` has two more fields for these, `backdrop_blur` and `text_gradient`, and `DrawItem` has `blur`: code that writes one
+- Moving backgrounds that the GPU draws: `El::bg_shader` with a `ShaderFill`, on every system and in a browser. The new crate
+  `organza-shaders` has twelve: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+  `lagoon` and `mosaic`. Colours, scale, speed and more can be set, most answer to the pointer, and none asks for a frame while
+  nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
+- `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one
   out field by field names them.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
@@ -76,6 +80,13 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::settings` with `SettingsPage` and `Setting`, `Theme::chat` with `ChatMessage`, and `Theme::dock` with `DockPanel` and
   a `DockLayout` that the app saves as a text.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
+- `El::letter_effect` draws a text letter by letter, each moved, scaled, faded, blurred, in other colours or as another letter, as a
+  closure says with a `Letter`. `Canvas::outline` draws a line around a rectangle with round corners, and `Canvas::glow` a soft light.
+- `Ui::animate_own` and `El::animate_own`: an animation of a widget, beside the one that the app may start on the same element.
+- Texts that move: `Theme::reveal_text` with `Reveal`, `Theme::decode_text`, `Theme::stream_text` for the answer of a language
+  model, `Theme::shimmer_text`, `Theme::morph_text` with `Theme::morph_code`, and `Theme::lens_text`.
+- Effects at the pointer: `Theme::pointer_trail`, `Theme::pointer_ring`, `Theme::press_burst`, `Theme::lit_card` and
+  `Theme::leaning`. They ask for frames only while something moves, and heed reduced motion as the texts do.
 - An overlay with an `Anchor` stays in the window also when its least width asks for more.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that

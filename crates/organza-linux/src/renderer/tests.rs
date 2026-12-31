@@ -1,6 +1,7 @@
 //! What the renderer draws, uploads and keeps.
 
 mod blur;
+mod fill;
 #[cfg(windows)]
 mod shown;
 #[cfg(windows)]

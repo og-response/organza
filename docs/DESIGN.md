@@ -155,6 +155,26 @@ What the pointer finds is the way back: `Moved::inverse` undoes the map. A node 
 A clip above a node in depth is upright in the window and stays exact; a cut of the node itself is upright in its layer.
 What reaches behind the eye has no box, so its damage is the whole clip.
 
+## Shaders of their own
+
+A box with `El::bg_shader` is drawn by a pipeline of its own: the renderer's vertex shader places the box, and the fragment
+shader comes from the app as an `organza::Shader`. What that is told fits into two instances, so it is uploaded, patched and
+copied as any other paint. All its shaders get the same input and have no texture and no buffer, so one layout serves them.
+
+In depth the scale of the box is another one at each pixel. The vertex shader then says 0 for it, and `fill` works it out
+from the derivatives before the shader's own `paint` reads it, so a shader does not have to know where its box stands.
+
+Organza has no compiler for shaders in it. A shader is written once, in WGSL, and a test makes SPIR-V, Metal, HLSL and plain
+WGSL from it with `naga`, and the bytecode of Direct3D with the compiler of Windows. All of that is in the repository, and the
+tests fail when it is not what the WGSL gives. An app holds the code for its own system alone.
+
+A renderer makes the pipeline when it first draws the shader. Code that a system does not take, or that is not there, is left
+out, and the background of the element shows.
+
+The clock is in the core. It goes on only in frames where the box is seen, and at most a tenth of a second in one, so that after
+a rest the picture goes on from where it was. In an `f32` a time of days has no fractions left to move by, so the number the
+shader gets goes up for an hour and then down again.
+
 ## Frames drawn over the last one
 
 A swap chain has a few buffers that take turns, and each still holds the frame that was drawn
@@ -333,6 +353,7 @@ same events the window sends.
 | `organza-web` | yes (the memory it shares with the script) | a canvas, WebGPU renderer, glyph atlas with the browser's fonts |
 | `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
 | `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and Android, `organza-macos` on macOS and iOS, and `organza-web` in a browser |
+| `organza-shaders` | forbidden | the WGSL of the moving backgrounds, and its code for each system |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through

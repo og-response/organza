@@ -19,6 +19,7 @@ app. Speed claims are measured.
 - Canvas: strokes, polygons, arcs
 - Shadows (Gaussian, spread, inset, several on one node), linear gradients on boxes, texts and icons, eased transitions
 - Backdrop blur (frosted glass): `El::backdrop_blur`
+- Moving backgrounds that a shader draws (`El::bg_shader`), and twelve that are ready (`organza-shaders`)
 - Motion: curves, springs, enter transitions, and timed animations that run
   each frame or loop. Reduced motion follows the system setting on macOS
 - Headless PNG snapshots; benchmarks against GPUI and GPUI Fast

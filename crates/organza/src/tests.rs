@@ -201,6 +201,15 @@ fn random_margin(rng: &mut Rng) -> style::Rect<style::LengthPercentageAuto> {
     style::Rect { left: side(), right: side(), top: side(), bottom: side() }
 }
 
+fn random_shader(rng: &mut Rng) -> ShaderFill {
+    let shader = [&crate::shader_tests::SEA, &crate::shader_tests::SKY][rng.below(2)];
+    let colors = std::array::from_fn(|_| rgb(rng.next() as u32 & 0xffffff));
+    ShaderFill::new(shader, colors, [rng.below(9) as f32; 4])
+        .speed(rng.below(3) as f32)
+        .follow_pointer(rng.below(2) == 0)
+        .max_fps([0., 30.][rng.below(2)])
+}
+
 pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     let mut el = div();
     el = match rng.below(5) {
@@ -402,6 +411,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     }
     if rng.below(8) == 0 {
         el = el.backdrop_blur(rng.below(12) as f32);
+    }
+    if rng.below(8) == 0 {
+        el = el.bg_shader(random_shader(rng));
     }
     if rng.below(5) == 0 {
         let timing = if rng.below(2) == 0 {
@@ -780,7 +792,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(63);
+            let op = rng.below(64);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -835,6 +847,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     } else {
                         ui.set_paint(n, move |p| p.shadows = shadows);
                     }
+                }
+                63 => {
+                    let fill = (rng.below(3) > 0).then(|| Box::new(random_shader(&mut rng)));
+                    ui.set_paint(n, move |p| p.shader = fill);
                 }
                 61 | 62 => {
                     let color = (rng.below(3) > 0).then(|| rgb(rng.next() as u32 & 0xffffff));

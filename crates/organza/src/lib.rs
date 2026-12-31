@@ -109,6 +109,7 @@ mod root_layout;
 pub mod scene;
 mod scroll_metrics;
 mod selection;
+mod shader;
 mod shadow;
 mod shared;
 mod shelves;
@@ -150,7 +151,9 @@ pub use path::{Path, Segment};
 pub use pose::{Pose, Warp};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
+pub use scene::Letter;
 pub use scroll_metrics::ScrollMetrics;
+pub use shader::{Shader, ShaderFill};
 pub use shadow::{Shadow, Shadows};
 pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
@@ -194,6 +197,8 @@ mod layout_scratch_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod letters_tests;
+#[cfg(test)]
 mod link_tests;
 #[cfg(test)]
 mod menu_tests;
@@ -211,6 +216,8 @@ mod rotate_tests;
 mod scroll_metrics_tests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod shader_tests;
 #[cfg(test)]
 mod shadow_tests;
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! What a node that stands in depth looks like, as the renderer of the system draws it with no window.
 
-use organza::{Color, El, Pose, Ui, Warp, WindowOptions, div, img, point, rgb};
+use organza::{Color, El, Pose, ShaderFill, Ui, Warp, WindowOptions, div, img, point, rgb};
 use organza_desktop::Headless;
+use organza_shaders::{mosaic, satin};
 
 const SIDE: f32 = 200.;
 const BG: Color = rgb(0x000000);
@@ -169,4 +170,60 @@ fn letters_with_a_gradient_stand_in_depth_with_their_card() {
         seen += 1;
     }
     assert!(seen > 200, "{seen} pixels of letters");
+}
+
+#[test]
+fn a_shader_in_depth_covers_what_a_plain_card_does() {
+    // Tiles of one colour with no light on them are that colour everywhere.
+    let red = rgb(0xc02020);
+    let fill = ShaderFill { params: [1., 0., 0., 0.], ..mosaic() }.colors([red; 4]);
+    for (corner, scale) in [(0., 1.), (0., 2.), (20., 1.), (20., 2.)] {
+        let drawn = |by_shader: bool| {
+            picture(scale, move |_| {
+                let el = card().rounded(corner).pose(LEAN);
+                if by_shader { el.bg_shader(fill) } else { el.bg(red) }
+            })
+        };
+        let (plain, filled) = (drawn(false), drawn(true));
+        let apart = |(a, b): (&u8, &u8)| a.abs_diff(*b);
+        let most = plain.pixels.iter().zip(&filled.pixels).map(apart).max();
+        // Of the 192 steps of the colour: the two work out how soft an edge is in two ways.
+        assert!(most <= Some(24), "corners of {corner} at {scale}: {most:?}");
+    }
+}
+
+#[test]
+fn a_shader_a_blur_and_letters_with_a_gradient_lie_on_one_card_in_depth() {
+    let warp = lean();
+    let all = |pose: Pose| {
+        picture(2., move |ui| {
+            ui.set_reduced_motion(true);
+            let words = organza::text("MM").text_size(34.).text_gradient(90., rgb(0xffffff), rgb(0x20ff20));
+            let glass = div().w(80.).h(50.).rounded(10.).backdrop_blur(4.).flex_col().items_center().justify_center();
+            let fill = satin().grain(0.).start(5.);
+            card()
+                .rounded(12.)
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .bg_shader(fill)
+                .pose(pose)
+                .child(glass.child(words))
+        })
+    };
+    let (flat, lean) = (all(Pose::FLAT), all(LEAN));
+    let (mut far, mut seen, mut letters) = (0, 0, 0);
+    // Each point of the card has the colour that it has on a card that stands straight.
+    for (x, y) in (56..145).flat_map(|x| (56..145).map(move |y| (x as f32, y as f32))) {
+        let to = warp.map(point(x, y)).unwrap();
+        let (a, b) = (flat.at(x, y), lean.at(to.x, to.y));
+        seen += 1;
+        letters += usize::from(b[1] > 200);
+        far += usize::from(a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 40));
+    }
+    assert!(letters > 100, "{letters} points of letters");
+    // Only the edges of the letters are not the same, which are smoothed in other pixels.
+    assert!(far * 12 < seen, "{far} of {seen} points have another colour");
+    let outside = warp.map(point(47., 100.)).unwrap();
+    assert_eq!([lean.at(outside.x, outside.y), lean.at(100., 20.)], [[0; 3]; 2], "nothing beside the card");
 }

@@ -1,0 +1,82 @@
+//! What follows the pointer: springs that run while something moves, and no longer.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use organza::{Curve, NodeId, Timing, Ui};
+
+/// The longest step of a spring, in seconds. A frame that comes later counts as this.
+const LONGEST: f32 = 0.05;
+
+/// A value on a spring, which moves to its aim.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Spring {
+    pub now: f32,
+    pub aim: f32,
+    speed: f32,
+}
+
+impl Spring {
+    pub fn at(value: f32) -> Spring {
+        Spring { now: value, aim: value, speed: 0. }
+    }
+
+    /// Moves on by `secs`. `quick` is how fast it is, in radians a second, and `calm` is 1 without any overshoot.
+    pub fn step(&mut self, secs: f32, quick: f32, calm: f32) {
+        // Small steps keep it stable at any rate of frames.
+        let steps = (secs / 0.004).ceil().max(1.);
+        let dt = secs / steps;
+        for _ in 0..steps as u32 {
+            self.speed += ((self.aim - self.now) * quick * quick - 2. * calm * quick * self.speed) * dt;
+            self.now += self.speed * dt;
+        }
+    }
+
+    /// Whether it has come to rest, to within `near` of its aim. It is then on it.
+    pub fn rests(&mut self, near: f32) -> bool {
+        let rests = (self.aim - self.now).abs() < near && self.speed.abs() < near * 8.;
+        if rests {
+            *self = Spring::at(self.aim);
+        }
+        rests
+    }
+
+    /// Goes to its aim at once.
+    pub fn jump(&mut self) {
+        *self = Spring::at(self.aim);
+    }
+}
+
+/// Whether something is on the move, so that what it does next needs no second clock.
+#[derive(Clone, Default)]
+pub(super) struct Moves(Rc<Cell<bool>>);
+
+/// Calls `step` in each frame with the seconds since the last one, until it says that nothing moves any more. While it
+/// runs for `moves` already, that goes on alone. With reduced motion `step` is called once, with `None`: everything goes to
+/// its end at once.
+pub(super) fn run(
+    ui: &mut Ui,
+    id: NodeId,
+    moves: &Moves,
+    step: impl Fn(&mut Ui, NodeId, Option<f32>) -> bool + 'static,
+) {
+    if ui.reduced_motion() {
+        moves.0.set(false);
+        ui.stop_own_animation(id);
+        step(ui, id, None);
+        return;
+    }
+    if moves.0.replace(true) {
+        return;
+    }
+    let (moves, last) = (moves.clone(), Cell::new(None::<f32>));
+    // The place in a loop of a second tells how long it is since the last frame.
+    ui.animate_own_loop(id, Timing::ease(Duration::from_secs(1), Curve::Linear), move |ui, id, t| {
+        let since = last.replace(Some(t)).map_or(0., |last| (t - last).rem_euclid(1.).min(LONGEST));
+        if !step(ui, id, (!ui.reduced_motion()).then_some(since)) {
+            moves.0.set(false);
+            ui.stop_own_animation(id);
+        }
+    });
+}

@@ -310,7 +310,7 @@ impl Look for Paint {
 
     fn print(&self) -> u64 {
         let Paint { bg, border_color, radius, shadows, ring, gradient, image, .. } = self;
-        let Paint { text_color, text_gradient, backdrop_blur, opacity, transform, pose, .. } = self;
+        let Paint { shader, text_color, text_gradient, backdrop_blur, opacity, transform, pose, .. } = self;
         let mut print = Print::default();
         print.color(*bg);
         print.color(*border_color);
@@ -349,6 +349,15 @@ impl Look for Paint {
         }
         if *backdrop_blur != 0. {
             print.floats(11., *backdrop_blur);
+        }
+        if let Some(fill) = shader {
+            print.word(12);
+            print.word(std::ptr::from_ref(fill.shader) as u64);
+            fill.colors.iter().for_each(|&c| print.color(c));
+            let [a, b, c, d] = fill.params;
+            print.floats(a, b);
+            print.floats(c, d);
+            print.floats(fill.speed, fill.start);
         }
         let Transform { scale, translate, rotate } = *transform;
         print.floats(*opacity, scale);

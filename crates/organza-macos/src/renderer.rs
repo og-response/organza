@@ -8,8 +8,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use organza::hash::FastMap;
-use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, buffer_room};
-use organza::{Color, ImageId, Trim, Ui};
+use organza::scene::{
+    Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADER, KIND_SHADER_MORE, KIND_SHADOW,
+    buffer_room,
+};
+use organza::{Color, ImageId, Shader, Trim, Ui};
 use organza_shell::blur::{self, Blur};
 use organza_shell::calls::{Mapped, mapped};
 
@@ -22,8 +25,8 @@ use crate::sys::foundation::{NSError, NSString};
 use crate::sys::geometry::{MTLClearColor, MTLScissorRect};
 use crate::sys::metal::{
     MTLBlendFactor, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLCompareFunction, MTLDataType,
-    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLFunctionConstantValues, MTLGPUFamily, MTLLibrary,
-    MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLFunction, MTLFunctionConstantValues, MTLGPUFamily,
+    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStorageMode, MTLStoreAction,
     MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
@@ -91,7 +94,8 @@ fn middle_area(instance: &Instance) -> f32 {
 }
 
 /// The kinds of the instances in `range` of `instances`, one bit each, and
-/// [`SOLID`] when one is solid with a large middle. A kind past 28 has no bit of
+/// [`SOLID`] when one is solid with a large middle. A box that a shader of its own fills has a call to itself, so it
+/// adds nothing to the calls around it. A kind past 28 has no bit of
 /// its own and sets every bit, so it gets the pipeline of every kind. The borders with no fill and a
 /// large middle go into `rings`, which holds the indices of those of the whole
 /// layer in order.
@@ -99,6 +103,9 @@ fn kinds_in(instances: &[Instance], range: Range<u32>, rings: &mut Vec<u32>) -> 
     let (mut kinds, mut ring) = (0, false);
     let is_ring = |instance: &Instance| hollow(instance) && middle_area(instance) >= LARGE_MIDDLE;
     for instance in &instances[range.start as usize..range.end as usize] {
+        if matches!(instance.kind, KIND_SHADER | KIND_SHADER_MORE) {
+            continue;
+        }
         kinds |= if instance.kind < TURNED.trailing_zeros() { 1 << instance.kind } else { u32::MAX };
         if solid(instance) && middle_area(instance) >= LARGE_MIDDLE {
             kinds |= SOLID;
@@ -179,6 +186,17 @@ struct Draw {
     scissor: MTLScissorRect,
     uniforms: Uniforms,
     image: Option<Retained<MTLTexture>>,
+    /// What fills the call's box, when that is a shader of its own.
+    shader: Option<&'static Shader>,
+}
+
+/// The pipeline of a box that a shader fills.
+struct Fill {
+    shader: &'static Shader,
+    /// Whether it is for a pass with a depth target.
+    has_depth: bool,
+    /// `None` when the shader has no code for Metal, or Metal does not take it.
+    pipeline: Option<Retained<MTLRenderPipelineState>>,
 }
 
 /// One buffer of a layer's instances, and the frame that last drew from it.
@@ -273,6 +291,8 @@ pub struct Renderer {
     /// One for each set of kinds in [`PIPELINE_KINDS`]: the first for a
     /// pass with no depth target, the second for one with.
     pipelines: [Vec<Retained<MTLRenderPipelineState>>; 2],
+    /// Those of the shaders that fill a box, each made when it is first drawn.
+    fills: Vec<Fill>,
     /// The solid pass: the colour and the depth of the middles of opaque boxes.
     solid_pipeline: Retained<MTLRenderPipelineState>,
     /// Keeps the nearest solid middle, and writes its depth.
@@ -365,6 +385,39 @@ fn refused() -> io::Error {
     io::Error::other("Metal gave no texture or command buffer")
 }
 
+/// What a pipeline of the vertex shader `vs` begins with, whose pixels are laid over what is there.
+fn laid_over(vs: &MTLFunction) -> Retained<MTLRenderPipelineDescriptor> {
+    let desc = MTLRenderPipelineDescriptor::new();
+    desc.set_vertex_function(Some(vs));
+    let attachment = desc.color_attachments().at(0);
+    attachment.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+    attachment.set_blending(true);
+    attachment.set_source_rgb_factor(MTLBlendFactor::One);
+    attachment.set_source_alpha_factor(MTLBlendFactor::One);
+    attachment.set_destination_rgb_factor(MTLBlendFactor::OneMinusSourceAlpha);
+    attachment.set_destination_alpha_factor(MTLBlendFactor::OneMinusSourceAlpha);
+    desc
+}
+
+/// The pipeline of a box that `shader` fills, with the vertex shader of `library`.
+fn fill(
+    device: &MTLDevice,
+    library: &MTLLibrary,
+    shader: &Shader,
+    has_depth: bool,
+) -> io::Result<Retained<MTLRenderPipelineState>> {
+    let missing = |name: &str| io::Error::other(format!("no shader function {name}"));
+    let place = library.function(&NSString::from_text("vs_fill")).ok_or_else(|| missing("vs_fill"))?;
+    let own = device
+        .compile(&NSString::from_text(shader.metal))
+        .map_err(|error| metal_error("it does not compile", &error))?;
+    let paint = own.function(&NSString::from_text("fill")).ok_or_else(|| missing("fill"))?;
+    let desc = laid_over(&place);
+    desc.set_fragment_function(Some(&paint));
+    desc.set_depth_format(if has_depth { MTLPixelFormat::Depth16Unorm } else { MTLPixelFormat::Invalid });
+    device.pipeline(&desc).map_err(|error| metal_error("no render pipeline", &error))
+}
+
 impl Renderer {
     /// A renderer on the system's Metal device. An error when the Mac has no
     /// device, command queue, shader, pipeline or atlas texture.
@@ -375,15 +428,7 @@ impl Renderer {
         let library = device.compile(&source).map_err(|error| metal_error("the shader does not compile", &error))?;
         let vs =
             library.function(&NSString::from_text("vs")).ok_or_else(|| io::Error::other("no shader function vs"))?;
-        let desc = MTLRenderPipelineDescriptor::new();
-        desc.set_vertex_function(Some(&vs));
-        let attachment = desc.color_attachments().at(0);
-        attachment.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
-        attachment.set_blending(true);
-        attachment.set_source_rgb_factor(MTLBlendFactor::One);
-        attachment.set_source_alpha_factor(MTLBlendFactor::One);
-        attachment.set_destination_rgb_factor(MTLBlendFactor::OneMinusSourceAlpha);
-        attachment.set_destination_alpha_factor(MTLBlendFactor::OneMinusSourceAlpha);
+        let desc = laid_over(&vs);
         let mut pipelines = [Vec::new(), Vec::new()];
         for kinds in PIPELINE_KINDS {
             let constants = MTLFunctionConstantValues::new();
@@ -407,7 +452,7 @@ impl Renderer {
         desc.set_vertex_function(Some(&*function("vs_solid")?));
         desc.set_fragment_function(Some(&*function("fs_solid")?));
         desc.set_depth_format(MTLPixelFormat::Depth16Unorm);
-        attachment.set_blending(false);
+        desc.color_attachments().at(0).set_blending(false);
         let solid_pipeline = device.pipeline(&desc).map_err(|error| metal_error("no solid pipeline", &error))?;
         let depth_state = |compare: MTLCompareFunction, write: bool| {
             let desc = MTLDepthStencilDescriptor::new();
@@ -429,6 +474,7 @@ impl Renderer {
             device,
             queue,
             pipelines,
+            fills: Vec::new(),
             solid_pipeline,
             depth_write,
             depth_test,
@@ -487,6 +533,21 @@ impl Renderer {
         return self.shortcuts.runs;
         #[cfg(not(test))]
         true
+    }
+
+    /// Makes the pipelines of the shaders that `draws` fill a box with, for a pass with a depth target or without. A
+    /// shader that Metal does not take is said once, and the background of its element shows.
+    fn make_fills(&mut self, draws: &[Draw], has_depth: bool) {
+        for shader in draws.iter().filter_map(|draw| draw.shader) {
+            if self.fills.iter().any(|fill| (fill.shader, fill.has_depth) == (shader, has_depth)) {
+                continue;
+            }
+            let made = (!shader.metal.is_empty()).then(|| fill(&self.device, &self.library, shader, has_depth));
+            let pipeline = made.and_then(|made| {
+                made.inspect_err(|error| eprintln!("organza: the shader {} is not drawn: {error}", shader.name)).ok()
+            });
+            self.fills.push(Fill { shader, has_depth, pipeline });
+        }
     }
 
     /// The depth target for a target of `width` by `height` pixels: the kept
@@ -724,6 +785,7 @@ impl Renderer {
         self.draws(ui, frame, (tw, th), backdrop.is_some(), draws);
         let solids = draws.iter().any(|d| d.solid);
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
+        self.make_fills(draws, solids);
         let commands = self.queue.command_buffer()?;
         let below = match backdrop {
             Some(c) => {
@@ -766,10 +828,17 @@ impl Renderer {
                 encoder = self.begin(&commands, drawn, None, None)?;
                 pipeline = None;
             }
-            let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
-            if pipeline != Some(wanted) {
-                encoder.set_pipeline(&pipelines[wanted]);
-                pipeline = Some(wanted);
+            if let Some(shader) = draw.shader {
+                let mut fills = self.fills.iter().filter(|fill| (fill.shader, fill.has_depth) == (shader, solids));
+                let Some(fill) = fills.next().and_then(|fill| fill.pipeline.as_ref()) else { continue };
+                encoder.set_pipeline(fill);
+                pipeline = None;
+            } else {
+                let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
+                if pipeline != Some(wanted) {
+                    encoder.set_pipeline(&pipelines[wanted]);
+                    pipeline = Some(wanted);
+                }
             }
             if let Some(texture) = &draw.image {
                 // SAFETY: the shader reads a flat texture at 1.
@@ -932,9 +1001,18 @@ impl Renderer {
                             across: [turn[2], turn[3], 0., 0.],
                         },
                         image: image.clone(),
+                        shader: item.shader,
                     });
                 }
             };
+            if item.shader.is_some() {
+                // The call reads the two halves of the box as one instance.
+                let halves = &ui.layer_instances(item.layer).0[start as usize..][..len as usize];
+                if halves.len() == 2 && !view.hides(blocks::bounds(&halves[0])) {
+                    push(start, 1, 0, [whole, [0; 4], [0; 4], [0; 4]]);
+                }
+                continue;
+            }
             for (start, len, ring) in parts(start, len, rings) {
                 if ring {
                     let instance = &ui.layer_instances(item.layer).0[start as usize];
@@ -980,6 +1058,9 @@ mod proofs {
         }
     }
 }
+
+#[cfg(test)]
+mod fill_tests;
 
 #[cfg(test)]
 mod tests {

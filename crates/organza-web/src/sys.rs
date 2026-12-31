@@ -36,6 +36,8 @@ calls! {
     fn image(number: u32, width: u32, height: u32, bytes: *const u8, size: usize);
     /// Lets go of it.
     fn drop_image(number: u32);
+    /// Gives the script a shader that fills a box: the vertex shaders of all of them, and its own fragment shader.
+    fn fill(number: u32, vertex: *const u8, vertex_size: usize, fragment: *const u8, fragment_size: usize);
     /// Makes the two textures that a blur is made in, or lets go of them for sizes of 0. See [`BLURRED`].
     fn blurs(width: u32, height: u32, second_width: u32, second_height: u32);
     /// Draws a frame of `calls` calls over a colour. Each has 64 numbers for the shader and 8 for the pass.
@@ -105,15 +107,23 @@ pub fn drop_image(number: u32) {
 pub type Numbers = [[f32; 4]; 16];
 
 /// Those for the pass: 1 for a turned call and else 0, the number of its image after 0 for none, its scissor, its first
-/// instance and how many it has. The first may also be [`COPY`] or [`STEP`].
+/// instance and how many it has. The first may also be [`COPY`], [`STEP`], or [`FILL`] and one more for a turned call,
+/// where the number is that of a shader.
 pub type Pass = [u32; 8];
 
 /// Copies the pixels of the scissor from the canvas to the corner of the first texture of a blur.
 pub const COPY: u32 = 2;
 /// A step of a blur, which reads one of its textures, whose number is that of the image, and fills the scissor in the other.
 pub const STEP: u32 = 3;
+/// Draws the two halves of a box that a shader fills.
+pub const FILL: u32 = 4;
 /// The numbers of the two textures of a blur, by which a call draws them as an image.
 pub const BLURRED: [u32; 2] = [u32::MAX - 1, u32::MAX];
+
+pub fn fill(number: u32, vertex: &str, fragment: &str) {
+    // SAFETY: both texts are borrowed until it returns.
+    unsafe { script::fill(number, vertex.as_ptr(), vertex.len(), fragment.as_ptr(), fragment.len()) }
+}
 
 /// Gives the textures of a blur these sizes. `None`: there is no blur.
 pub fn blurs(sizes: Option<[(u32, u32); 2]>) {
