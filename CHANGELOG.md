@@ -4,6 +4,14 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
+  `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, and `Theme::flow_menu` with
+  `FlowItem` and `FlowLink`. The example `studio` shows them on a page.
+- `Ui::let_press_through`: a press outside an overlay dismisses it and goes on to what it lands on. `Ui::overlay_owner`
+  gives the node that an open overlay belongs to, and `Ui::is_button_down` says whether a hand still holds something.
+
 ## 0.1.0, 31 December 2026
 
 The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.
@@ -366,11 +374,6 @@ This list was kept while Organza had no release.
   `Theme::activity_grid` with `ActivityOptions`, `Theme::picture_grid` and `Theme::open_pictures` with `Picture` and
   `PictureOptions`, `Theme::open_tour` with `TourStep` and `TourOptions`, and `Theme::dark_switch` with `theme_wave`. The example
   `everyday` shows them on a page.
-- `Ui::let_press_through`: a press outside an overlay dismisses it and goes on to what it lands on. `Ui::overlay_owner`
-  gives the node that an open overlay belongs to, and `Ui::is_button_down` says whether a hand still holds something.
-- Four larger widgets: `Theme::tiles` with `Tile`, `TilePlace` and `TileOptions`, `Theme::week_schedule` with `ScheduleEvent`,
-  `ScheduleAct` and `ScheduleOptions`, `Theme::picture_crop` with `CropOptions` and `crop_image`, and `Theme::flow_menu` with
-  `FlowItem` and `FlowLink`. The example `studio` shows them on a page.
 - Toasts lie on each other as a pile that spreads under the pointer, and a pull to the right takes one away. `Toasts::add` shows a
   `Toast` with a sign, more words and a button, `Toasts::task` one for something that goes on, with a `ToastTask`, and
   `Toasts::set_theme` gives the next ones another look. They have the surface and the border of the theme.
