@@ -790,3 +790,45 @@ fn an_overlay_that_asks_for_it_is_dismissed_when_the_window_changes_its_size() {
     ui.set_viewport(size(700., 600.), 2.);
     assert_eq!(ui.overlays(), [dialog]);
 }
+
+#[test]
+fn a_press_goes_on_past_an_overlay_that_lets_it_through() {
+    let (pressed, closed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (heard, page) = (pressed.clone(), Slot::default());
+    let mut ui = ui_of(div().slot(&page).size_full().on_click(move |_, _| heard.set(heard.get() + 1)));
+    let open = |ui: &mut Ui, goes_on: bool| {
+        let closed = closed.clone();
+        let on_dismiss = dismiss(move |ui, id| {
+            closed.set(closed.get() + 1);
+            ui.close_overlay(id);
+        });
+        let id = ui.open_overlay(div().w(50.).h(30.), Overlay { on_dismiss, owner: page.get(), ..Default::default() });
+        ui.let_press_through(id, goes_on);
+        id
+    };
+    let at = point(300., 200.);
+    let press = |ui: &mut Ui| {
+        ui.dispatch(Event::MouseDown { pos: at });
+        ui.dispatch(Event::MouseUp { pos: at });
+    };
+    let first = open(&mut ui, true);
+    ui.prepare();
+    assert_eq!(ui.overlay_owner(first), page.get());
+    press(&mut ui);
+    assert_eq!((closed.get(), pressed.get(), ui.overlays().len()), (1, 1, 0));
+    assert_eq!(ui.overlay_owner(first), None, "it is closed");
+    // One under it that keeps the press.
+    open(&mut ui, false);
+    open(&mut ui, true);
+    ui.prepare();
+    press(&mut ui);
+    assert_eq!((closed.get(), pressed.get(), ui.overlays().len()), (3, 1, 0));
+    let last = open(&mut ui, true);
+    ui.let_press_through(last, false);
+    ui.prepare();
+    press(&mut ui);
+    assert_eq!((closed.get(), pressed.get()), (4, 1));
+    open(&mut ui, true);
+    assert!(key(&mut ui, "escape"));
+    assert_eq!((closed.get(), ui.overlays().len()), (5, 0));
+}

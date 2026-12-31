@@ -43,6 +43,8 @@ pub(crate) struct OpenOverlay {
     pub anchor: Option<AnchorState>,
     /// See [`Ui::dismiss_on_resize`].
     pub ends_on_resize: bool,
+    /// See [`Ui::let_press_through`].
+    pub press_goes_on: bool,
 }
 
 /// What lies under a point when the overlays are looked at first.
@@ -84,6 +86,7 @@ impl Ui {
             owner: options.owner,
             anchor,
             ends_on_resize: false,
+            press_goes_on: false,
         });
         if modal {
             self.set_focus(NONE, false);
@@ -100,6 +103,21 @@ impl Ui {
         if let Some(open) = self.open_overlays.iter_mut().find(|o| o.id == id) {
             open.ends_on_resize = true;
         }
+    }
+
+    /// Has a press outside the overlay `id` go on to what it lands on, once the dismiss handler has run. Without it, and
+    /// with false, that press only dismisses. For a panel that comes by itself where the pointer rests: it closes by a
+    /// press elsewhere and by Escape, and keeps no press from what it is for. Does nothing for one that is not open.
+    pub fn let_press_through(&mut self, id: NodeId, goes_on: bool) {
+        if let Some(open) = self.open_overlays.iter_mut().find(|o| o.id == id) {
+            open.press_goes_on = goes_on;
+        }
+    }
+
+    /// The node that the open overlay `id` belongs to, see [`Overlay::owner`]: for one that asks which of the others
+    /// were opened from what is in it.
+    pub fn overlay_owner(&self, id: NodeId) -> Option<NodeId> {
+        self.open_overlays.iter().find(|o| o.id == id)?.owner
     }
 
     /// Dismisses the overlays that end with the size of the window, the topmost first.
@@ -199,14 +217,17 @@ impl Ui {
     /// handler took it, Some(false) when a modal overlay swallowed it.
     pub(crate) fn press_overlays(&mut self, p: Point) -> Option<bool> {
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        for i in (0..self.open_overlays.len()).rev() {
-            let OpenOverlay { id, modal, .. } = self.open_overlays[i];
+        // A handler may close others too.
+        for id in self.overlays().into_iter().rev() {
+            let Some(&OpenOverlay { modal, press_goes_on, .. }) = self.open_overlays.iter().find(|o| o.id == id) else {
+                continue;
+            };
             let Some(n) = self.resolve(id) else { continue };
             let origin = self.origin_of(n);
             if self.hit(n, origin, viewport, p).is_some() {
                 return None;
             }
-            if self.call_handler(n, |h| &mut h.on_dismiss, |ui, id, h| h(ui, id)).is_some() {
+            if self.call_handler(n, |h| &mut h.on_dismiss, |ui, id, h| h(ui, id)).is_some() && !press_goes_on {
                 return Some(true);
             }
             if modal {
