@@ -46,7 +46,7 @@ use crate::files;
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
-use crate::messages::{self, Event};
+use crate::messages::{self, Event, Part};
 use crate::notifications::{Heard, Notices};
 use crate::pointer;
 use crate::program;
@@ -191,6 +191,10 @@ pub(crate) struct Window {
     /// The pointer's last place, in device pixels of the page.
     pub(crate) pointer: Cell<Option<POINT>>,
     pub(crate) inside: Cell<bool>,
+    /// The part of the window that it was over last.
+    pub(crate) part: Cell<Part>,
+    /// Whether the last point that the system asked about was on the page's maximize button.
+    on_maximize_button: Cell<bool>,
     /// The number of the pointer's shape.
     pub(crate) shape: Cell<u16>,
     /// Whether the main button went down on the page and did not come up yet.
@@ -223,6 +227,8 @@ impl Window {
             modifiers: Cell::default(),
             pointer: Cell::new(None),
             inside: Cell::new(false),
+            part: Cell::default(),
+            on_maximize_button: Cell::new(false),
             shape: Cell::new(IDC_ARROW),
             pressed: Cell::new(false),
             handed: Cell::new(false),
@@ -339,6 +345,24 @@ impl Window {
         let mut at = POINT { x: at.x, y: at.y };
         ScreenToClient(self.handle(), &mut at);
         border::point_in_points(at, border::scale(GetDpiForWindow(self.handle())))
+    }
+
+    /// Whether a point of the screen is on the page's button that maximizes the
+    /// window. While a step has the page, it is where it was before.
+    pub(crate) fn is_maximize_button_at(&self, at: POINT) -> bool {
+        if let Ok(live) = self.live.try_borrow() {
+            let at = self.point_of_screen(POINTL { x: at.x, y: at.y });
+            self.on_maximize_button.set(live.as_ref().is_some_and(|live| live.shell.is_maximize_button_at(at)));
+        }
+        self.on_maximize_button.get()
+    }
+
+    /// Asks for the menu of the system at the pointer. The page is in use until this step is over.
+    fn ask_title_menu(&self) {
+        let mut at = POINT::default();
+        GetCursorPos(&mut at);
+        // SAFETY: the message has a point, and no pointer.
+        unsafe { PostMessageW(self.handle(), messages::WM_TITLE_MENU, 0, argument_of(at)) };
     }
 
     /// Files are held over the window. Returns whether a node there takes them.
@@ -491,7 +515,11 @@ impl Live {
                     window.hand_over(pointer::frame_part(edge));
                 }
             }
-            Event::Other(button) => self.shell.other_button(button),
+            Event::Other(button) => {
+                if self.shell.other_button(button) {
+                    window.ask_title_menu();
+                }
+            }
             Event::ButtonLost => {
                 // The pointer leaves first, and the release is outside of the page, so nothing is clicked.
                 self.shell.pointer_left();

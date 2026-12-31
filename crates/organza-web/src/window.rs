@@ -314,7 +314,7 @@ for_the_script! {
     /// Another button went down: 1 for the right one, 2 for the middle one.
     fn organza_other_button(button: u32) {
         let button = if button == 1 { PointerButton::Secondary } else { PointerButton::Middle };
-        with((), |live| live.shell.other_button(button));
+        with((), |live| _ = live.shell.other_button(button));
     }
 
     /// A finger came to the canvas (0), moved (1), went (2), or the browser took it (3).

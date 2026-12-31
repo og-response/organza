@@ -534,6 +534,8 @@ pub(crate) struct Handlers {
     pub marks: Marks,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
     pub window_drag: bool,
+    /// Whether the node is the window's maximize button. See [`El::window_maximize_button`].
+    pub window_maximize_button: bool,
     /// The drag and drop of the node, if it has any.
     pub drops: Option<Box<Drops>>,
 }

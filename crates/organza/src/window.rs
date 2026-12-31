@@ -89,6 +89,16 @@ impl El {
         self.0.handlers.get_or_insert_default().window_drag = true;
         self
     }
+
+    /// Tells the system that the node is the button that maximizes the window, in
+    /// a page with a title bar of its own. Windows 11 then shows its snap layouts
+    /// while the pointer rests there. The click stays the page's: give the node an
+    /// [`El::on_click`] with [`Ui::toggle_maximize_window`]. Other systems have
+    /// nothing to show, so there it changes nothing.
+    pub fn window_maximize_button(mut self) -> Self {
+        self.0.handlers.get_or_insert_default().window_maximize_button = true;
+        self
+    }
 }
 
 /// Whether the node moves the window.
@@ -221,6 +231,13 @@ impl Ui {
         Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom)
     }
 
+    /// Whether the point `pos` of the page is on the button that maximizes the
+    /// window: see [`El::window_maximize_button`]. What covers it takes its place.
+    pub fn is_maximize_button_at(&self, pos: Point) -> bool {
+        let is_button = |n: &Node| n.rare.handlers.as_ref().is_some_and(|h| h.window_maximize_button);
+        self.hit_test(pos).is_some_and(|hit| self.nearest(hit.idx, is_button) != NONE)
+    }
+
     /// Keeps `command` for the platform. A command that waits already is not
     /// kept twice, and a second toggle takes the first one back.
     fn ask_window(&mut self, command: WindowCommand) {
@@ -236,7 +253,7 @@ impl Ui {
 
     /// Whether a press at `pos` moves the window: the nearest node there that
     /// takes a press is one with [`El::window_drag`].
-    fn moves_window(&self, pos: Point) -> bool {
+    pub fn moves_window(&self, pos: Point) -> bool {
         let Some(hit) = self.hit_test(pos) else { return false };
         if self.link_at(hit.idx, pos).is_some() {
             return false;
@@ -445,6 +462,18 @@ mod tests {
         ui.open_overlay(div().size(20.), Overlay { modal: true, ..Default::default() });
         ui.prepare();
         assert!(press_and_move(&mut ui, BAR).is_empty());
+    }
+
+    #[test]
+    fn the_maximize_button_is_where_it_is_seen_with_what_is_in_it() {
+        let button = div().w(40.).h(30.).window_maximize_button().child(div().size(10.));
+        let mut ui = ui(page(button));
+        let at =
+            |ui: &Ui| [(5., 5.), (30., 20.), (50., 5.), (5., 40.)].map(|(x, y)| ui.is_maximize_button_at(point(x, y)));
+        assert_eq!(at(&ui), [true, true, false, false]);
+        ui.open_overlay(div().size(20.), Overlay { modal: true, ..Default::default() });
+        ui.prepare();
+        assert_eq!(at(&ui), [false; 4], "a modal covers it");
     }
 
     #[test]

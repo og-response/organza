@@ -37,8 +37,21 @@ pub(crate) const WM_LOOK: u32 = WM_APP + 1;
 /// The icon of a notification says what the user did with it: its number, and then what.
 pub(crate) const WM_NOTICE: u32 = WM_APP + 2;
 
+/// The page left a press of the secondary button on its title bar to the system, at this point of the screen.
+pub(crate) const WM_TITLE_MENU: u32 = WM_APP + 4;
+
 /// The timer that asks for a step inside the system's loop.
 const STEP_TIMER: usize = 1;
+
+/// The part of the window that the system takes the pointer to be over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The page.
+    #[default]
+    Page,
+    /// The frame, which a button of the page is said to belong to.
+    Frame,
+}
 
 /// What the page is told, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +133,10 @@ impl Window {
             }
             // The system would draw its title bar over the page of a window without one.
             WM_NCACTIVATE if !self.border.decorations => return Some(default(w, -1)),
+            // Windows 11 shows its snap layouts over a button that is said to maximize the window.
+            WM_NCHITTEST if !self.border.decorations && self.is_maximize_button_at(point_in(l)) => {
+                return Some(HTMAXBUTTON as isize);
+            }
             WM_GETMINMAXINFO => {
                 // SAFETY: the message has the limits, for the window to change.
                 self.border.limit(unsafe { &mut *(l as *mut MINMAXINFO) }, GetDpiForWindow(window));
@@ -204,8 +221,9 @@ impl Window {
                     self.tell(Event::Key(press));
                 }
             }
-            // The system would look for a menu, and beep.
-            WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => {}
+            // The system would look for a menu, and beep. With the space bar it opens the one of the window.
+            WM_SYSCHAR if w != usize::from(VK_SPACE) => {}
+            WM_DEADCHAR | WM_SYSDEADCHAR => {}
             WM_MENUCHAR => return Some(MNC_CLOSE << 16),
             WM_IME_SETCONTEXT => return Some(default(w, l & !ISC_SHOWUICOMPOSITIONWINDOW)),
             WM_IME_STARTCOMPOSITION => self.method.started(window),
@@ -220,29 +238,32 @@ impl Window {
                     self.pointer.set(None);
                     self.tell(Event::ButtonLost);
                 }
-                self.pointer_at(point_in(l));
+                self.pointer_at(point_in(l), Part::Page);
             }
-            WM_MOUSELEAVE => {
-                self.inside.set(false);
-                self.pointer.set(None);
-                self.tell(Event::Left);
+            // The messages of a button that is said to belong to the frame have points of the screen.
+            WM_NCMOUSEMOVE if w == usize::from(HTMAXBUTTON) => {
+                self.pointer_at(self.on_page(point_in(l)), Part::Frame);
+                return None;
             }
-            WM_LBUTTONDOWN => {
-                self.pointer_at(point_in(l));
-                self.ask_modifiers();
-                SetCapture(window);
-                self.pressed.set(true);
-                self.tell(Event::Button(true));
+            // The one of the part that the pointer went to may come before the one of the part that it left.
+            WM_MOUSELEAVE => self.pointer_left(Part::Page),
+            WM_NCMOUSELEAVE => {
+                self.pointer_left(Part::Frame);
+                return None;
+            }
+            WM_LBUTTONDOWN => self.press_at(point_in(l), Part::Page),
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w == usize::from(HTMAXBUTTON) => {
+                self.press_at(self.on_page(point_in(l)), Part::Frame);
             }
             WM_LBUTTONUP => {
-                self.pointer_at(point_in(l));
+                self.pointer_at(point_in(l), Part::Page);
                 self.ask_modifiers();
                 self.pressed.set(false);
                 ReleaseCapture();
                 self.tell(Event::Button(false));
             }
             WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
-                self.pointer_at(point_in(l));
+                self.pointer_at(point_in(l), Part::Page);
                 self.ask_modifiers();
                 if let Some(button) = pointer::other_button(message, w) {
                     self.tell(Event::Other(button));
@@ -275,6 +296,7 @@ impl Window {
                 self.ask_step_when_nested();
             }
             WM_WAKE if MENU.get().is_null() => self.ask_step_when_nested(),
+            WM_TITLE_MENU => return Some(self.systems_loop(WM_POPUPSYSTEMMENU, 0, l)),
             WM_NOTICE => self.tell(Event::Notice(w as u32, l as u32)),
             WM_LOOK => {
                 program::stir();
@@ -326,21 +348,46 @@ impl Window {
         }
     }
 
-    /// The pointer is at `at` in the page, in device pixels.
-    fn pointer_at(&self, at: POINT) {
+    /// A point of the screen on the page, in device pixels.
+    fn on_page(&self, mut at: POINT) -> POINT {
+        ScreenToClient(self.handle(), &mut at);
+        at
+    }
+
+    /// The main button went down at `at` in the page, in device pixels.
+    fn press_at(&self, at: POINT, part: Part) {
+        self.pointer_at(at, part);
+        self.ask_modifiers();
+        SetCapture(self.handle());
+        self.pressed.set(true);
+        self.tell(Event::Button(true));
+    }
+
+    /// The pointer left a part of the window. It may be over the other one by now.
+    fn pointer_left(&self, part: Part) {
+        if self.part.get() == part {
+            self.inside.set(false);
+            self.pointer.set(None);
+            self.tell(Event::Left);
+        }
+    }
+
+    /// The pointer is at `at` in the page, in device pixels, which the system takes for this part.
+    fn pointer_at(&self, at: POINT, part: Part) {
         self.may_be_seen();
         let window = self.handle();
         let mut page = RECT::default();
         GetClientRect(window, &mut page);
         let inside = (0..page.right).contains(&at.x) && (0..page.bottom).contains(&at.y);
-        match (self.inside.replace(inside), inside) {
-            (false, true) => {
-                let size = size_of::<TRACKMOUSEEVENT>() as u32;
-                TrackMouseEvent(&mut TRACKMOUSEEVENT { size, flags: TME_LEAVE, window, hover: 0 });
-            }
+        let was_inside = self.inside.replace(inside);
+        if inside && (self.part.replace(part) != part || !was_inside) {
+            let size = size_of::<TRACKMOUSEEVENT>() as u32;
+            let flags = if part == Part::Frame { TME_LEAVE | TME_NONCLIENT } else { TME_LEAVE };
+            TrackMouseEvent(&mut TRACKMOUSEEVENT { size, flags, window, hover: 0 });
+        }
+        if was_inside && !inside {
             // It left while the button is down, so the window still has it.
-            (true, false) => self.tell(Event::Left),
-            _ => {}
+            self.tell(Event::Left);
         }
         // The system repeats the last place when a window near it changes.
         if self.pointer.replace(Some(at)) != Some(at) {

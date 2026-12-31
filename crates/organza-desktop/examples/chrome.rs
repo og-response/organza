@@ -87,6 +87,7 @@ fn build(ui: &mut Ui, theme: &Theme, family: Option<String>) -> Chrome {
         .child(caption(theme, "Minimize", |ui, _| ui.minimize_window()).child(centred(minimize, theme)))
         .child(
             caption(theme, "Maximize", |ui, _| ui.toggle_maximize_window())
+                .window_maximize_button()
                 .child(centred(maximize, theme).slot(own))
                 .child(centred(restore, theme).slot(full)),
         )
