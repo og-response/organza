@@ -2273,9 +2273,9 @@ it when the user saves, not on each change.
 `FlowItem::link` opens nothing and is pressed. It opens under the pointer after a short while and at once by a press,
 and stays open on the way from the name to the panel, and while a hand holds something on it. A press elsewhere, Escape
 and another size of the window close it. If the focus was in it, that goes back to the name. The list of a select or a
-popover on the panel belongs to it, and keeps it open. An open panel stays as it is when the app draws the page again.
-The panel is never wider than the window: text on it breaks, and links stand in one column where there is no room for
-two.
+popover on the panel belongs to it, and keeps it open. An open panel stays as it is when the app draws the page again,
+and its links do what they say. The panel is never wider than the window: text on it breaks, and links stand in one
+column where there is no room for two.
 
 None of them asks for a frame when nobody uses it. With reduced motion everything is at its new place at once.
 `cargo run --release -p organza-desktop --example studio` shows all four on one page, with a graph and a globe.

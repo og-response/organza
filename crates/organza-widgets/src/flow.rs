@@ -663,10 +663,7 @@ impl Flow {
     }
 
     fn make_page(&self, item: usize) -> Page {
-        let count = match &self.items.get()[item].opens {
-            Opens::Links(links) => links.len(),
-            _ => 0,
-        };
+        let count = links_of(&self.items.get(), item).len();
         Page {
             item,
             sheet: Slot::default(),
@@ -685,7 +682,7 @@ impl Flow {
         let wide = (ui.viewport().w - 2. * EDGE - 2.).max(0.);
         let content = match opens {
             Opens::Panel(content) => div().p(16.).child(content()),
-            Opens::Links(links) => self.links(&theme, page, links, wide),
+            Opens::Links(_) => self.links(&theme, page, &items, wide),
             Opens::Nothing(_) => div(),
         };
         let me = self.me.clone();
@@ -712,15 +709,16 @@ impl Flow {
     }
 
     /// The links of a name, in one column where the panel can not be `wide` enough for two.
-    fn links(&self, theme: &Theme, page: &Page, links: &[FlowLink], wide: f32) -> El {
+    fn links(&self, theme: &Theme, page: &Page, items: &Rc<Vec<FlowItem>>, wide: f32) -> El {
         const AROUND: f32 = 8.;
         const BETWEEN: f32 = 4.;
+        let links = links_of(items, page.item);
         let has_two = links.len() > COLUMN && 2. * (WIDTH + AROUND) + BETWEEN <= wide;
         let columns = if has_two { 2 } else { 1 };
         let rows = links.len().div_ceil(columns).max(1);
         let clear = Color::TRANSPARENT;
         let link = |i: usize| {
-            let (me, item, link) = (self.me.clone(), page.item, &links[i]);
+            let (me, item, shown, link) = (self.me.clone(), page.item, items.clone(), &links[i]);
             // What it is known by after a redraw: its name, and which one of that name it is.
             let nth = links[..i].iter().filter(|other| other.name == link.name).count();
             let known = link.name.clone();
@@ -747,12 +745,11 @@ impl Flow {
                 .on_click(move |ui, _| {
                     let Some(me) = me.upgrade() else { return };
                     me.escape(ui);
-                    // An open panel shows the links that there were. One that the app has taken away does nothing.
-                    if let Some(FlowItem { opens: Opens::Links(links), .. }) = me.items.get().get(item)
-                        && let Some(link) = links.iter().filter(|link| link.name == known).nth(nth)
-                    {
-                        link.on_press.call(ui, ());
-                    }
+                    // An open panel shows the links that there were. One without a new link of its name, as when that
+                    // has a number in it, still does what it did.
+                    let now = me.items.get();
+                    let link = links_of(&now, item).iter().filter(|link| link.name == known).nth(nth);
+                    link.unwrap_or(&links_of(&shown, item)[i]).on_press.call(ui, ());
                 })
                 .children(sign)
                 .child(words)
@@ -762,6 +759,14 @@ impl Flow {
             div().flex_col().gap(2.).children(links.collect::<Vec<_>>())
         };
         div().p(AROUND).flex_row().items_start().gap(BETWEEN).children((0..columns).map(column).collect::<Vec<_>>())
+    }
+}
+
+/// The links that a name opens.
+fn links_of(items: &[FlowItem], item: usize) -> &[FlowLink] {
+    match items.get(item) {
+        Some(FlowItem { opens: Opens::Links(links), .. }) => links,
+        _ => &[],
     }
 }
 
@@ -1368,7 +1373,40 @@ mod tests {
             std::mem::take(&mut *log.borrow_mut())
         };
         assert_eq!(choose(&mut film, &["Letter", "Report", "Plan"], "Report"), ["Report"]);
-        assert_eq!(choose(&mut film, &["Letter"], "Report"), [""; 0], "it is gone");
+        assert_eq!(choose(&mut film, &["Letter"], "Report"), ["Report"], "it still says so");
+    }
+
+    #[test]
+    fn a_link_with_a_number_in_its_name_is_pressed_while_that_changes() {
+        let log = Log::<u32>::default();
+        let view = View::new(3, {
+            let log = log.clone();
+            move |&letters: &u32, _: &View<u32>| {
+                let log = log.clone();
+                let inbox = FlowLink::new(format!("Inbox ({letters})"), move |_| log.borrow_mut().push(letters));
+                let links = [inbox, FlowLink::new("Sent", |_| {})];
+                div().p(20.).child(Theme::light().flow_menu([FlowItem::links("Mail", links)], None))
+            }
+        });
+        let mut film = Film::of(view.el());
+        film.rest();
+        point_to(&mut film, "Mail");
+        film.go(0.5);
+        view.update(&mut film.ui, |letters| *letters = 4);
+        film.go(0.1);
+        let at = on(&film, "Inbox (3)");
+        move_to(&mut film.ui, at);
+        click(&mut film.ui, at);
+        film.rest();
+        assert_eq!(*log.borrow(), [3], "as the link that is on the panel");
+        // The next panel has the name of now.
+        move_to(&mut film.ui, point(390., 290.));
+        point_to(&mut film, "Mail");
+        film.go(0.5);
+        let at = on(&film, "Inbox (4)");
+        move_to(&mut film.ui, at);
+        click(&mut film.ui, at);
+        assert_eq!(*log.borrow(), [3, 4]);
     }
 
     #[test]
