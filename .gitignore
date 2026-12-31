@@ -1,7 +1,6 @@
 /target
 *.xcresult
 .DS_Store
-/site/dist*
 # What single runs of a benchmark gave. The summary beside them is kept.
 /bench/results/**/runs.json
 /bench/results/**/*-[0-9].txt

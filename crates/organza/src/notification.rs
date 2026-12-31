@@ -72,8 +72,8 @@ impl Ui {
     ///
     /// The user decides whether the system shows it: macOS asks them at the first one, and every system has a setting
     /// for it. So say nothing in a notification alone. macOS shows them only for a program in an app bundle, as
-    /// [the guide](https://og-response.github.io/organza/guide/notifications.html) tells. In a headless run the test takes them, see
-    /// [`Ui::take_notification`].
+    /// [the guide](https://github.com/og-response/organza/blob/main/docs/GUIDE.md#notifications) tells. In a headless run
+    /// the test takes them, see [`Ui::take_notification`].
     pub fn notify(&mut self, notification: Notification) {
         let center = self.window.notifications.get_or_insert_default();
         center.asked += 1;
