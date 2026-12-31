@@ -143,11 +143,15 @@ fn hides_a_taskbar(edge: u32, screen: RECT) -> bool {
     SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0
 }
 
-/// Lets the border of the system reach into the page. With `glass` it is all of the page, so that the material of
-/// the border is behind it. Else a window without decorations has one pixel of it, which gives it the shadow and
-/// the round corners of one that has them.
+/// Lets the border of the system reach into the page. A window without `decorations` has one pixel of it, which gives
+/// it the shadow and the round corners of one that has them. In one with them it is all of the page while there is
+/// `glass`, so that the material is behind it. The system would draw its buttons on such a page without decorations.
 pub(crate) fn reach_in(window: Hwnd, glass: bool, decorations: bool) {
-    let all = if glass { -1 } else { i32::from(!decorations) };
+    let all = match (decorations, glass) {
+        (true, true) => -1,
+        (true, false) => 0,
+        (false, _) => 1,
+    };
     // Without the compositor there are no shadows, and nothing to report.
     let _ = DwmExtendFrameIntoClientArea(window, &MARGINS { left: all, right: all, top: all, bottom: all });
 }
