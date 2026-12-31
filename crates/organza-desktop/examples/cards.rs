@@ -598,11 +598,16 @@ fn hello(t: &Theme, _: &Kit) -> (El, organza_widgets::Eyes) {
 fn page(ui: &mut Ui, t: &Theme) {
     let kit = Kit::new(ui);
     let (hello, eyes) = hello(t, &kit);
-    let column = |cards: Vec<El>| div().flex_1().min_w_0().flex_col().justify_between().children(cards);
+    // In a window with no room for four columns the last ones go below, and the page scrolls.
+    let column = |cards: Vec<El>| {
+        div().flex_shrink_0().w(291.).min_h(SIZE.1 as f32 - 56.).flex_col().justify_between().children(cards)
+    };
     let on = |card: fn(&Theme, &Kit) -> El| card(t, &kit);
     let page = div()
         .size_full()
         .flex_row()
+        .flex_wrap()
+        .overflow_y_scroll()
         .gap(20.)
         .p(28.)
         .bg(t.background)

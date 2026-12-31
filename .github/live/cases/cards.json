@@ -12,13 +12,12 @@
     { "drag": [893, 265], "to": [893, 300] },
     { "click": [899, 130] },
     { "press": "left" },
-    { "click": [760, 230] },
-    { "click": [1098, 203], "wait": 1.5 },
+    { "click": [760, 230], "wait": 1 },
     { "picture": "set", "differs": "plays" },
-    { "click": [277, 640] },
     { "click": [194, 460], "wait": 0.2 },
     { "picture": "on-the-way", "differs": "set" },
-    { "move": [740, 667], "wait": 1.5 },
+    { "move": [640, 480] },
+    { "scroll": [0, 700], "wait": 1.5 },
     { "picture": "end", "differs": "on-the-way" }
   ]
 }

@@ -81,6 +81,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::level`, `Theme::waveform`, `Theme::sparkline`, `Theme::dot_columns`, `Theme::pick_bars`, `Theme::day_strip`,
   `Theme::play_button`, `Theme::round_toggle`, `Theme::avatar_group`, `Theme::countdown`, `Theme::journey`, `Theme::route_map`
   with `RoutePlan`, `Theme::pulse_line` with `PulseLine`, and `Theme::eyes` with `Eyes`. The example `cards` shows them on a page.
+- `Theme::rolling_number` shows its digits in their place also where a row makes it higher than its line.
 - `Ui::frame_time` is the time of the frame that runs, for an app that moves things itself.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
 - `El::letter_effect` draws a text letter by letter, each moved, scaled, faded, blurred, in other colours or as another letter, as a
