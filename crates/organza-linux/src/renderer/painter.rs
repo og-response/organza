@@ -5,8 +5,9 @@ use std::io;
 use organza::{Color, Ui};
 use organza_shell::atlas::{Atlas, SharedAtlas};
 use organza_shell::blur::{self, Blur};
-use organza_shell::calls::{CallNumbers, below, clamp_range, device_clip, frame_numbers, meet, numbers};
+use organza_shell::calls::{self, CallNumbers, clamp_range, device_clip, frame_numbers, meet, numbers};
 use organza_shell::damage::Px;
+use organza_shell::floor::{Floor, Floors};
 use organza_shell::layers::{INSTANCE_SIZE, Layers};
 use organza_shell::partial::Damage;
 
@@ -74,6 +75,9 @@ pub struct Painter {
     pub layers: Layers<Buffer>,
     pub pictures: Pictures,
     pub blurs: Blurs,
+    floors: Floors,
+    /// The memory for the parts of a frame, each with its floor.
+    parts: Vec<(Px, Option<Floor>)>,
     pipelines: Pipelines,
     /// The format of what is drawn into.
     pub format: Format,
@@ -104,6 +108,8 @@ impl Painter {
             layers: Layers::default(),
             pictures,
             blurs: Blurs::default(),
+            floors: Floors::default(),
+            parts: Vec::new(),
             pipelines,
             format,
             is_software: gpu.is_software(),
@@ -164,7 +170,7 @@ impl Painter {
         let backdrop = ui.backdrop(size.0, size.1);
         #[cfg(test)]
         let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
-        let below = below(target.clear, backdrop);
+        let below = calls::below(target.clear, backdrop);
         self.begin(commands, target, size, target.damage.is_none().then_some(below));
         let sides = atlases.map(|atlas| 1. / atlas.size() as f32);
         self.push::<FRAME_NUMBERS>(commands, CALL_NUMBERS, &frame_numbers(size, scale, sides, None));
@@ -177,12 +183,26 @@ impl Painter {
         let mut bound = Bound::default();
         let source = target.picture.source().filter(|_| self.blurs.are_ready());
         let mut blurred = None;
+        self.floors.find(ui, size);
+        #[cfg(test)]
+        if !self.shortcuts.floor {
+            self.floors = Floors::default();
+        }
+        let mut parts = std::mem::take(&mut self.parts);
+        parts.clear();
+        // A blur reads what other parts have drawn.
+        let cuts = self.is_software && !blur::any(plan);
         for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
-            if target.damage.is_some() {
+            self.floors.cut(rect, cuts, &mut parts);
+        }
+        for &(rect, floor) in &parts {
+            // What lies under an opaque box is not drawn, and the clear draws the box.
+            let ground = calls::below(target.clear, floor.map(|floor| floor.colour).or(backdrop));
+            if target.damage.is_some() || ground != below {
                 // Right before the rectangle is drawn: another may have drawn a part of it already.
-                clear(commands, rect, below);
+                clear(commands, rect, ground);
             }
-            for (index, item) in plan.iter().enumerate() {
+            for (index, item) in plan.iter().enumerate().skip(floor.map_or(0, |floor| floor.item)) {
                 let Some(bounds) = device_clip(item.clip, scale, size) else { continue };
                 let Some(clip) = meet(bounds, rect) else { continue };
                 if item.blur.is_some() {
@@ -203,6 +223,9 @@ impl Painter {
                 let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
                 if index == 0 && backdrop.is_some() {
                     (start, len) = (start + 1, len - 1);
+                }
+                if let Some(floor) = floor {
+                    (start, len) = floor.over(index, (start, len));
                 }
                 if let Some(damage) = target.damage {
                     let reach = damage.reach(item, scale, clip, (start, start + len));
@@ -254,6 +277,7 @@ impl Painter {
             }
         }
         end(commands);
+        self.parts = parts;
         Ok(())
     }
 
@@ -340,11 +364,13 @@ pub struct Shortcuts {
     pub backdrop: bool,
     /// Each call is drawn by the shader with the fewest kinds.
     pub shader: bool,
+    /// A part of a frame is drawn from the uppermost box that all of it lies in.
+    pub floor: bool,
 }
 
 #[cfg(test)]
 impl Default for Shortcuts {
     fn default() -> Shortcuts {
-        Shortcuts { backdrop: true, shader: true }
+        Shortcuts { backdrop: true, shader: true, floor: true }
     }
 }
