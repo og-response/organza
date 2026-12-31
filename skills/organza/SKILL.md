@@ -137,11 +137,11 @@ control of a form, in place of a text and a border of your own.
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
 of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
 `organza-terminal`, which runs the shell of the user, or any `Command`.
-These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
-`open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
-
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
+
+These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
+`open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
 Texts that move, for one or two places on a page: `reveal_text("Hello", Reveal::Focus)` `decode_text(value)` `stream_text(value)` for the
 answer of a language model `shimmer_text("Thinking…")` `morph_text(value)` `morph_code("rust", value)` `lens_text("Hello")`. At the
