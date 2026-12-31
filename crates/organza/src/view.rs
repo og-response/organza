@@ -865,7 +865,7 @@ impl Ui {
         kept.key = el.0.key;
         let slots = std::mem::take(&mut el.0.slots);
         for slot in &slots {
-            slot.set(Some(id));
+            slot.set(id, self.window_id());
         }
         if let Some(place) = &kept.place {
             // The view inside draws itself when its state changes.

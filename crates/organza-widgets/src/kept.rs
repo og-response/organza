@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
-use organza::{DrawRun, NodeId, Ui, draw_run};
+use organza::{DrawRun, Slot, Ui, draw_run};
 
 /// The data `S` of a widget: what the app gave to it, and what the user did with it. `W` is the state of the nodes that
 /// show it, which are made anew for each page that the widget comes to.
@@ -45,14 +45,27 @@ impl<S, W> Kept<S, W> {
         is_other
     }
 
-    /// The states of other nodes in the page of `ui` that show it, such as those in a dialog. A change in `page` is to be
-    /// seen there too.
-    pub fn others(&self, ui: &Ui, page: &W) -> Vec<Rc<W>>
+    /// Runs `change` on the states of the nodes that show it beside `page`: at once on those in the page of `ui`, such as
+    /// the ones in a dialog, and on those in other windows when this event or frame is over.
+    pub fn elsewhere(&self, ui: &mut Ui, page: &W, change: impl Fn(&Rc<W>, &mut Ui) + Clone + 'static)
     where
         W: OnPage,
     {
-        let is_other = |other: &Rc<W>| other.is_there(ui) && other.node() != page.node();
-        self.shown_by.borrow().iter().filter_map(Weak::upgrade).filter(is_other).collect()
+        let pages: Vec<Rc<W>> = self.shown_by.borrow().iter().filter_map(Weak::upgrade).collect();
+        for other in pages {
+            if other.is_there(ui) {
+                if other.view().get() != page.view().get() {
+                    change(&other, ui);
+                }
+            } else if let Some(window) = other.view().window().filter(|&window| window != ui.window_id()) {
+                let (other, change) = (Rc::downgrade(&other), change.clone());
+                ui.in_window(window, move |ui| {
+                    if let Some(other) = other.upgrade().filter(|other| other.is_there(ui)) {
+                        change(&other, ui);
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -139,13 +152,13 @@ impl<S, W> Handle<S, W> {
 }
 
 /// The state of nodes that show a widget.
-pub(crate) trait OnPage {
-    /// One of the nodes, which is there as long as the widget is on the page.
-    fn node(&self) -> Option<NodeId>;
+pub(crate) trait OnPage: 'static {
+    /// The slot of one of the nodes, which is there as long as the widget is on the page.
+    fn view(&self) -> &Slot;
 
-    /// Whether the nodes are in the page of `ui`.
+    /// Whether the nodes are in the page of `ui`. Those in another window may have the ids of others here.
     fn is_there(&self, ui: &Ui) -> bool {
-        self.node().is_some_and(|node| ui.is_live(node))
+        self.view().window() == Some(ui.window_id()) && self.view().get().is_some_and(|view| ui.is_live(view))
     }
 }
 

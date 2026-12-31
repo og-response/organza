@@ -4,14 +4,14 @@
 
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use organza::style::LengthPercentageAuto;
 use organza::text::{FontSpec, TextStyle, columns};
 use organza::{
-    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, NodeId, Point,
-    PointerButton, PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
+    Color, Cursor, DragEvent, DragPhase, EditCommand, El, GridShape, Key, Lasting, Local, Motion, Point, PointerButton,
+    PressEvent, Slot, Span, Ui, VirtualGrid, div, rich_text, span, text, text_input,
 };
 
 use super::CODE_FONT;
@@ -116,6 +116,8 @@ struct Source {
     buffer: OnceCell<RefCell<Buffer>>,
     /// How far the code is scrolled. None when it goes to the caret as soon as there are nodes.
     scroll: Cell<Option<Point>>,
+    /// The nodes in which an input method composes text, or did last.
+    composer: RefCell<Weak<State>>,
     on_change: RefCell<Option<Callback<CodeEditor>>>,
 }
 
@@ -164,6 +166,7 @@ impl Theme {
             first: Given::new(code.into()),
             buffer: OnceCell::new(),
             scroll: Cell::new(Some(Point::default())),
+            composer: RefCell::default(),
             on_change: RefCell::new(None),
         }))
     }
@@ -313,8 +316,8 @@ impl CodeEditor {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.view.get()
+    fn view(&self) -> &Slot {
+        &self.view
     }
 }
 
@@ -343,7 +346,7 @@ impl Lasting for State {
         }
         if looks {
             self.renew(ui);
-            this.others(ui, self).iter().for_each(|other| other.renew(ui));
+            this.elsewhere(ui, self, State::renew);
         }
         self.refresh(ui, false);
     }
@@ -453,6 +456,12 @@ impl Source {
 
     fn buffer(&self) -> RefMut<'_, Buffer> {
         self.buffer.get_or_init(|| RefCell::new(Buffer::new(&self.first.get(), self.habits()))).borrow_mut()
+    }
+
+    /// Whether the nodes in which an input method composed last are there still. Of another window it is not known here.
+    fn has_composer(&self, ui: &Ui) -> bool {
+        let composer = self.composer.borrow().upgrade();
+        composer.is_some_and(|page| page.is_there(ui) || page.view.window() != Some(ui.window_id()))
     }
 }
 
@@ -610,7 +619,7 @@ impl State {
         let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
         if rows.is_none() {
             let is_new = self.input.get().is_none();
-            if is_new {
+            if is_new && !self.source.has_composer(ui) {
                 // What an input method composed on the page before stays as it is.
                 self.buffer().composing = None;
             }
@@ -624,7 +633,7 @@ impl State {
             }
         }
         let Some(rows) = rows.as_mut() else { return };
-        // The app may have changed the code in another window, which cannot reach these rows.
+        // What changed the code in another window reaches these rows only when its event is over.
         if rows.lines.count() != self.source.buffer().len() {
             self.fit(ui, rows);
         }
@@ -712,7 +721,7 @@ impl State {
     /// caret here.
     fn refresh(&self, ui: &mut Ui, reveal: bool) {
         self.show(ui, reveal);
-        self.source.others(ui, self).iter().for_each(|other| other.show(ui, false));
+        self.source.elsewhere(ui, self, |other, ui| other.show(ui, false));
     }
 
     /// The same in these nodes alone.
@@ -825,8 +834,17 @@ impl State {
         }
     }
 
+    /// Whether these are the nodes in which an input method composed last.
+    fn is_composer(&self) -> bool {
+        std::ptr::eq(self.source.composer.borrow().as_ptr(), self)
+    }
+
     /// Makes an edit of the keyboard. Returns whether the input leaves it.
     fn edit(self: &Rc<Self>, ui: &mut Ui, edit: &EditCommand) -> bool {
+        if !self.is_composer() {
+            // What is composed in another place stays as it is.
+            self.buffer().composing = None;
+        }
         let read_only = self.options().read_only;
         match edit {
             EditCommand::Move(motion, extend) => {
@@ -929,6 +947,7 @@ impl State {
 
     /// Shows what an input method composes.
     fn compose(self: &Rc<Self>, ui: &mut Ui, text: &str, selected: Range<usize>) {
+        self.source.composer.replace(Rc::downgrade(self));
         self.buffer().compose(text, selected);
         self.refresh(ui, true);
         // The input gets the line without the composed text, which it puts there by itself.
@@ -985,7 +1004,8 @@ impl State {
             let border = if on { theme.focus } else { theme.border };
             ui.set_paint(root, |p| p.border_color = border);
         }
-        let composed = !on && self.buffer().composing.take().is_some();
+        let ends = !on && (self.is_composer() || !self.source.has_composer(ui));
+        let composed = ends && self.buffer().composing.take().is_some();
         if composed {
             self.refresh(ui, false);
         }

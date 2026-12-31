@@ -1456,7 +1456,7 @@ impl Ui {
             self.nodes[idx as usize].children.push(c);
         }
         for slot in &slots {
-            slot.set(Some(self.id(idx)));
+            slot.set(self.id(idx), self.window_id());
         }
         for animation in [animation, own_animation].into_iter().flatten() {
             self.start_timed(self.id(idx), *animation);

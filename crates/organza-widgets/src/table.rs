@@ -338,7 +338,7 @@ impl State {
         let width = width.round().max(LEAST);
         if self.source.widths[column].replace(width) != width {
             self.fit(ui, column);
-            self.others(ui).iter().for_each(|other| other.fit(ui, column));
+            self.elsewhere(ui, move |other, ui| other.fit(ui, column));
         }
     }
 
@@ -375,7 +375,7 @@ impl State {
         let down = source.sorted.get().is_some_and(|(at, down)| at == column && !down);
         source.sorted.set(Some((column, down)));
         self.mark_titles(ui);
-        self.others(ui).iter().for_each(|other| other.mark_titles(ui));
+        self.elsewhere(ui, |other, ui| other.mark_titles(ui));
         if let Some(on_sort) = &*source.on_sort.borrow() {
             on_sort.call(ui, (column, down));
         }
@@ -424,8 +424,8 @@ impl State {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.rows.view.get()
+    fn view(&self) -> &Slot {
+        &self.rows.view
     }
 }
 
@@ -460,8 +460,8 @@ impl Listed for State {
         &self.rows
     }
 
-    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
-        self.source.others(ui, self)
+    fn elsewhere(&self, ui: &mut Ui, change: impl Fn(&Rc<State>, &mut Ui) + Clone + 'static) {
+        self.source.elsewhere(ui, self, change);
     }
 
     fn body(&self, body: El) -> El {
@@ -976,6 +976,62 @@ mod tests {
             ui.scroll_to(list, 2000.);
             settle(ui);
         }
+    }
+
+    #[test]
+    fn a_table_in_two_windows_shows_each_change_in_both() {
+        let data = Rc::new(RefCell::new((0..100).collect::<Vec<i32>>()));
+        let (shown, sorted) = (data.clone(), data.clone());
+        let table = Theme::light()
+            .table([Column::new("N", 80.), Column::new("M", 80.)], 100, move |row, column| match column {
+                0 => shown.borrow()[row].to_string(),
+                _ => "-".into(),
+            })
+            .on_sort(move |_, _, down| sorted.borrow_mut().sort_by_key(|&n| if down { -n } else { n }));
+        let mut windows = two_windows(|| table.el().h(150.));
+        let seen = |ui: &Ui| {
+            let row = |n: AccessNode| if n.selected { format!(">{}", n.label) } else { n.label };
+            let rows: Vec<_> = rows(ui).into_iter().take(4).map(row).collect();
+            let cell = ui.children(super::tests::rows(ui)[0].id)[0];
+            (rows.join(" "), titles(ui)[0].label.clone(), ui.bounds(cell).unwrap().w)
+        };
+        let both = |windows: &[Ui; 2], rows: &str, title: &str, width: f32| {
+            for ui in windows {
+                assert_eq!(seen(ui), (rows.into(), title.into(), width));
+            }
+        };
+        both(&windows, "0 - 1 - 2 - 3 -", "N", 80.);
+        for (at, numbers, title) in [(0, [0, 1, 2, 3], "N ▲"), (1, [3, 2, 1, 0], "N ▼")] {
+            let width = 80. + at as f32 * super::STEP;
+            data.borrow_mut().truncate(4);
+            table.refresh(&mut windows[at], 4);
+            let row = rows(&windows[at])[1].id;
+            click_on(&mut windows[at], row);
+            // The window of the user shows it at once, and the other one when that event is over.
+            assert_eq!(rows(&windows[at]).iter().filter(|n| n.selected).count(), 1);
+            let after = seen(&windows[at]);
+            hear(&mut windows);
+            both(&windows, &after.0, &after.1, width);
+            let title_node = titles(&windows[at])[0].id;
+            click_on(&mut windows[at], title_node);
+            hear(&mut windows);
+            both(&windows, &numbers.map(|n| format!("{n} -")).join(" "), title, width);
+            windows[at].focus(title_node);
+            windows[at].key(&Key { name: "right".into(), shift: true, ..Default::default() });
+            hear(&mut windows);
+            both(&windows, &numbers.map(|n| format!("{n} -")).join(" "), title, width + super::STEP);
+        }
+        // The later one of two changes counts, also where the earlier one is heard of after it.
+        table.select(&mut windows[0], Some(1));
+        table.select(&mut windows[1], Some(2));
+        hear(&mut windows);
+        both(&windows, "3 - 2 - >1 - 0 -", "N ▼", 80. + 2. * super::STEP);
+        // One that has left its page by then hears of nothing.
+        table.select(&mut windows[0], None);
+        let root = windows[1].root();
+        windows[1].clear_children(root);
+        hear(&mut windows);
+        assert_eq!((rows(&windows[1]).len(), seen(&windows[0]).0.as_str()), (0, "3 - 2 - 1 - 0 -"));
     }
 
     #[test]

@@ -24,10 +24,8 @@ pub(crate) trait Listed: Sized + 'static {
     fn fill(&self, ui: &mut Ui, parts: &Self::Parts, index: usize);
     /// The row `index` was pressed, `count` times in a row.
     fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, count: u32);
-    /// The same list in other places of the page. What changes in this one changes there too.
-    fn others(&self, _: &Ui) -> Vec<Rc<Self>> {
-        Vec::new()
-    }
+    /// Runs `change` on the same list in other places. What changes in this one changes there too.
+    fn elsewhere(&self, _: &mut Ui, _change: impl Fn(&Rc<Self>, &mut Ui) + Clone + 'static) {}
 }
 
 /// A row that is a node. It shows one item after another as the view scrolls.
@@ -78,6 +76,7 @@ pub(crate) struct Rows<P> {
     look: Given<Look>,
 }
 
+#[derive(Clone, Copy)]
 struct Look {
     chosen: Color,
     hover: Color,
@@ -148,14 +147,12 @@ impl<P: 'static> Rows<P> {
         }
     }
 
-    /// Fills the row `before` no more, and the row `at` from now on.
-    fn mark_other(&self, ui: &mut Ui, before: Option<usize>, at: Option<usize>) {
+    /// Fills each of the rows `changed` or not, by whether it is the chosen one now.
+    fn mark_again(&self, ui: &mut Ui, changed: [Option<usize>; 2]) {
         let Ok(grid) = self.grid.try_borrow() else { return };
         let Some(grid) = grid.as_ref() else { return };
-        for (index, on) in [(before, false), (at, true)] {
-            if let Some(cell) = index.and_then(|index| grid.cell(index)) {
-                self.mark(ui, cell.node, on);
-            }
+        for cell in changed.into_iter().flatten().filter_map(|index| grid.cell(index)) {
+            self.mark(ui, cell.node, self.at() == Some(cell.index));
         }
     }
 
@@ -194,7 +191,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
     let (Some(view), Some(body)) = (rows.view.get(), rows.body.get()) else { return };
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return };
     let grid = grid.get_or_insert_with(|| VirtualGrid::new(body, rows.shape));
-    // The app may have changed the list in another window, which cannot reach these rows.
+    // What changed the list in another window reaches these rows only when its event is over.
     if grid.count() != rows.count() {
         grid.set_count(rows.count());
     }
@@ -234,23 +231,26 @@ pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Opti
     let rows = list.rows();
     rows.listing.count.set(count);
     rows.listing.at.set(at.filter(|&at| at < count));
-    let others = list.others(ui);
-    let lists = || std::iter::once(list).chain(&others);
-    lists().for_each(|list| list.rows().count_again());
-    lists().for_each(|list| update(list, ui));
+    rows.count_again();
+    list.elsewhere(ui, |other, _| other.rows().count_again());
+    update(list, ui);
+    list.elsewhere(ui, update);
 }
 
 /// Has the rows made anew in the look of `next`. A reset has to follow.
 pub(crate) fn renew<L: Listed>(list: &Rc<L>, ui: &mut Ui, next: &L) {
-    for list in std::iter::once(list).chain(&list.others(ui)) {
+    let look = next.rows().look.get();
+    let renew = move |list: &Rc<L>, ui: &mut Ui| {
         let rows = list.rows();
-        rows.look.take(&next.rows().look);
+        rows.look.take(&Given::new(*look));
         if let (Some(body), Ok(mut grid)) = (rows.body.get(), rows.grid.try_borrow_mut())
             && grid.take().is_some()
         {
             ui.clear_children(body);
         }
-    }
+    };
+    renew(list, ui);
+    list.elsewhere(ui, renew);
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
@@ -260,8 +260,8 @@ pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) ->
     let rows = list.rows();
     let at = at.filter(|&at| at < rows.count());
     let before = rows.listing.at.replace(at);
-    rows.mark_other(ui, before, at);
-    list.others(ui).iter().for_each(|other| other.rows().mark_other(ui, before, at));
+    rows.mark_again(ui, [before, at]);
+    list.elsewhere(ui, move |other, ui| other.rows().mark_again(ui, [before, at]));
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return before != at };
     if let Some(grid) = grid.as_mut() {
         if let Some(at) = at {

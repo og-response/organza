@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use organza::{Canvas, El, Key, Lasting, Local, NodeId, Slot, Ui, canvas, div};
+use organza::{Canvas, El, Key, Lasting, Local, Slot, Ui, canvas, div};
 
 use crate::Theme;
 use crate::callback::Callback;
@@ -331,8 +331,8 @@ impl State {
 }
 
 impl OnPage for State {
-    fn node(&self) -> Option<NodeId> {
-        self.rows.view.get()
+    fn view(&self) -> &Slot {
+        &self.rows.view
     }
 }
 
@@ -363,8 +363,8 @@ impl Listed for State {
         &self.rows
     }
 
-    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
-        self.source.others(ui, self)
+    fn elsewhere(&self, ui: &mut Ui, change: impl Fn(&Rc<State>, &mut Ui) + Clone + 'static) {
+        self.source.elsewhere(ui, self, change);
     }
 
     fn make(&self) -> (El, Parts) {
@@ -621,6 +621,42 @@ mod tests {
             key(&mut ui, "right");
             settle(&mut ui);
             twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
+        }
+    }
+
+    #[test]
+    fn a_tree_in_two_windows_shows_each_change_in_both() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let tree = theme.tree(items());
+            held.replace(Some(tree.clone()));
+            div().flex_col().child(tree.el().h(200.))
+        });
+        let tree = || last.borrow().clone().expect("a tree");
+        let mut windows = [ui_with(view.el()), ui_with(div())];
+        let root = windows[1].root();
+        windows[1].append(root, div().flex_col().children((0..5).map(|_| div().h(1.))).child(tree().el().h(200.)));
+        hear(&mut windows);
+        for at in [0, 1] {
+            let list = windows[at].access_tree().into_iter().find(|n| n.role == Role::List).unwrap().id;
+            windows[at].focus(list);
+            key(&mut windows[at], "down");
+            assert_eq!(rows(&windows[at]), [">src ui main.rs tests README.md", "src >ui main.rs tests README.md"][at]);
+            hear(&mut windows);
+            assert_eq!(rows(&windows[0]), rows(&windows[1]));
+        }
+        key(&mut windows[1], "right");
+        hear(&mut windows);
+        assert_eq!(rows(&windows[0]), "src >ui button.rs tree.rs main.rs tests README.md");
+        // The rows are made anew in other colours in both.
+        view.update(&mut windows[0], |now| *now = Theme::dark());
+        windows[0].prepare();
+        hear(&mut windows);
+        for ui in &windows {
+            assert_eq!(rows(ui), "src >ui button.rs tree.rs main.rs tests README.md");
+            let chosen = nodes(ui).into_iter().find(|n| n.selected).unwrap().id;
+            assert_eq!(ui.paint(chosen).unwrap().bg, Theme::dark().pressed);
         }
     }
 
