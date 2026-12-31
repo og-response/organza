@@ -137,6 +137,7 @@ control of a form, in place of a text and a border of your own.
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
 of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
 `organza-terminal`, which runs the shell of the user, or any `Command`.
+
 A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 
