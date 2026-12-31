@@ -232,6 +232,11 @@ impl Stage {
         }
     }
 
+    /// Lets the page hear what the window knows already, and leaves the messages that wait.
+    fn steps(&self) {
+        while matches!(self.window().step(), Rest::Not) {}
+    }
+
     /// Runs the loop with its sleeps until `done`, for no more than ten seconds.
     fn run_until(&self, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
@@ -683,10 +688,7 @@ fn the_pointer_leaves_the_page() {
 fn send_of_frame(stage: &Stage, message: u32, place: (f32, f32)) -> isize {
     let mut at = point_in(stage.at(place));
     ClientToScreen(stage.handle(), &mut at);
-    let answer = stage.send(message, usize::from(HTMAXBUTTON), argument_of(at));
-    // As in `move_to`, the real pointer is not there.
-    PeekMessageW(&mut MSG::default(), stage.handle(), WM_NCMOUSELEAVE, WM_NCMOUSELEAVE, PM_REMOVE);
-    answer
+    stage.send(message, usize::from(HTMAXBUTTON), argument_of(at))
 }
 
 #[test]
@@ -706,8 +708,9 @@ fn the_system_knows_the_maximize_button_of_a_page_without_decorations() {
 fn a_maximize_button_that_the_system_knows_is_hovered_and_clicked_as_any_other() {
     on_hidden_desktop(|| {
         let stage = Stage::new(bare());
+        // Without the messages that wait, by which the system says that the real pointer is not there.
         let is_over = || {
-            stage.settle();
+            stage.steps();
             stage.ask(|ui| ui.pointer()).is_some()
         };
         stage.move_to(BAR, 0);
@@ -718,7 +721,7 @@ fn a_maximize_button_that_the_system_knows_is_hovered_and_clicked_as_any_other()
             send_of_frame(&stage, message, BUTTON);
             assert_eq!(GetCapture(), stage.handle());
             stage.send(WM_LBUTTONUP, 0, stage.at(BUTTON));
-            stage.settle();
+            stage.steps();
             assert_eq!(stage.log.borrow().clicks, clicks);
         }
         send_of_frame(&stage, WM_NCMOUSEMOVE, BUTTON);
@@ -895,7 +898,7 @@ fn opens_a_menu(stage: &Stage, ask: impl FnOnce()) -> bool {
 fn asks_for_the_menu(stage: &Stage, place: (f32, f32)) -> bool {
     stage.move_to(place, 0);
     stage.send(WM_RBUTTONDOWN, 0, stage.at(place));
-    while matches!(stage.window().step(), Rest::Not) {}
+    stage.steps();
     PeekMessageW(&mut MSG::default(), stage.handle(), WM_TITLE_MENU, WM_TITLE_MENU, PM_REMOVE) != 0
 }
 
