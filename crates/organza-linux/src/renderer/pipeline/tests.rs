@@ -1,4 +1,4 @@
-//! The SPIR-V in `shaders` is what the compiler makes of `shader.wgsl` now.
+//! The SPIR-V in `shaders` is what the compiler makes of `shader.wgsl` and `fill.wgsl` now.
 //! With `ORGANZA_WRITE_SHADERS=1` the test writes it there.
 
 use std::fs;
@@ -13,14 +13,18 @@ use organza_shell::layers::kind_bit;
 
 use super::*;
 
-/// The SPIR-V of `shader`, a vertex shader or a fragment shader.
-fn code(shader: &Shader, stage: ShaderStage) -> Vec<u8> {
+/// `shader.wgsl` for the kinds of `shader`.
+fn shapes(shader: &Shader) -> String {
     let source = include_str!("../../shader.wgsl").replace("\r\n", "\n");
     let set = |kinds: u32| format!("const KINDS: u32 = {kinds:#x}u;");
     assert!(source.contains(&set(EVERY)), "the shader has the set of kinds");
-    let source = source.replace(&set(EVERY), &set(shader.kinds));
+    source.replace(&set(EVERY), &set(shader.kinds))
+}
+
+/// The SPIR-V of `shader`, a vertex shader or a fragment shader of `source`.
+fn code(source: &str, shader: &Shader, stage: ShaderStage) -> Vec<u8> {
     let mut module =
-        naga::front::wgsl::parse_str(&source).unwrap_or_else(|err| panic!("{}", err.emit_to_string(&source)));
+        naga::front::wgsl::parse_str(source).unwrap_or_else(|err| panic!("{}", err.emit_to_string(source)));
     let entry = shader.entry.to_str().expect("a name in ASCII");
     module.entry_points.retain(|point| point.name == entry);
     compact(&mut module, KeepUnused::No);
@@ -49,13 +53,15 @@ fn the_spirv_is_made_from_the_shader_as_it_is() {
     let vertex = VERTEX.iter().map(|s| (s, ShaderStage::Vertex));
     let fragment = FRAGMENT.iter().map(|s| (s, ShaderStage::Fragment));
     let step = STEP.iter().zip([ShaderStage::Vertex, ShaderStage::Fragment]);
-    for (shader, stage) in vertex.chain(fragment).chain(step) {
-        let made = code(shader, stage);
+    let made = vertex.chain(fragment).chain(step).map(|(s, stage)| (s, code(&shapes(s), s, stage)));
+    let fill = include_str!("../../fill.wgsl").replace("\r\n", "\n");
+    let fills = FILL.iter().map(|s| (s, code(&fill, s, ShaderStage::Vertex)));
+    for (shader, made) in made.chain(fills) {
         if write {
             fs::write(path(shader), &made).expect("the SPIR-V is written");
         } else {
-            let hint = "run this test with ORGANZA_WRITE_SHADERS=1 after a change of shader.wgsl";
-            assert!(made == shader.code, "{} is not made from shader.wgsl: {hint}", shader.name);
+            let hint = "run this test with ORGANZA_WRITE_SHADERS=1 after a change of the WGSL";
+            assert!(made == shader.code, "{} is not made from its WGSL: {hint}", shader.name);
         }
     }
 }

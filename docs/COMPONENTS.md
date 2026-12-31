@@ -23,7 +23,8 @@ and command palette), and 11 small ones, such as a card, a badge and an icon but
 with them, and the colour picker and the code editor after them. The fourth batch is what only gpui-component had: 3 kinds
 for forms (the field with a label, a hint and an error, the one-time code field and the time field) and 12 more, such as a sidebar,
 a toolbar and a button with a menu. The fifth batch is the 6 large ones: charts, a diff, a carousel, a settings page, chat
-messages and a dock with panels to move. Organza has every kind in this table.
+messages and a dock with panels to move. Organza has every kind in this table. It also has eleven effects, which are no controls and
+are not counted: [texts that move](GUIDE.md#texts-that-move) and [effects at the pointer](GUIDE.md#effects-at-the-pointer).
 
 ## Buttons and choices
 

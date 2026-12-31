@@ -324,6 +324,9 @@ impl Paint {
             g.from = clamp_color(g.from);
             g.to = clamp_color(g.to);
         }
+        if let Some(fill) = &mut self.shader {
+            fill.colors = fill.colors.map(clamp_color);
+        }
     }
 }
 
@@ -339,6 +342,14 @@ pub(crate) struct Animation {
     pub timing: Timing,
     pub looping: bool,
     pub call: Box<AnimFn>,
+    /// Whether a widget has started it for itself. See [`Ui::animate_own`].
+    pub own: bool,
+}
+
+impl Animation {
+    pub(crate) fn new(timing: impl Into<Timing>, call: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Animation {
+        Animation { timing: timing.into(), looping: false, call: Box::new(call), own: false }
+    }
 }
 
 /// A timed animation that is running.
@@ -346,6 +357,8 @@ pub(crate) struct Timed {
     /// Tells this animation apart from the one that replaces it.
     pub serial: u64,
     pub node: NodeId,
+    /// A node has one of its widget and one of the app.
+    pub own: bool,
     pub timing: Timing,
     pub looping: bool,
     /// When the clock started. None until the next call.
@@ -416,7 +429,7 @@ impl Ui {
     /// shown in that frame. A node has one timed animation: this one replaces
     /// the node's own. Does nothing for a node that is not live.
     pub fn animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) {
-        self.start_timed(id, Animation { timing: timing.into(), looping: false, call: Box::new(f) });
+        self.start_timed(id, Animation::new(timing, f));
     }
 
     /// Like [`Ui::animate`], but starts over at the end of each round and goes
@@ -428,12 +441,40 @@ impl Ui {
         timing: impl Into<Timing>,
         f: impl FnMut(&mut Ui, NodeId, f32) + 'static,
     ) {
-        self.start_timed(id, Animation { timing: timing.into(), looping: true, call: Box::new(f) });
+        self.start_timed(id, Animation { looping: true, ..Animation::new(timing, f) });
     }
 
-    /// Ends the timed animation of the node. It is not called again.
+    /// Ends the timed animation of the node. It is not called again. One of [`Ui::animate_own`] goes on.
     pub fn stop_animation(&mut self, id: NodeId) {
-        self.timed.retain(|t| t.node != id);
+        self.timed.retain(|t| t.node != id || t.own);
+    }
+
+    /// Like [`Ui::animate`], for a widget that moves something in an element that it gives to the app. The app may
+    /// animate that element too, and neither takes the place of the other: a node has one animation of its widget beside
+    /// the one of the app. An app has no use for it.
+    pub fn animate_own(
+        &mut self,
+        id: NodeId,
+        timing: impl Into<Timing>,
+        f: impl FnMut(&mut Ui, NodeId, f32) + 'static,
+    ) {
+        self.start_timed(id, Animation { own: true, ..Animation::new(timing, f) });
+    }
+
+    /// Like [`Ui::animate_own`], but starts over at the end of each round, as [`Ui::animate_loop`] does, and goes on until
+    /// [`Ui::stop_own_animation`].
+    pub fn animate_own_loop(
+        &mut self,
+        id: NodeId,
+        timing: impl Into<Timing>,
+        f: impl FnMut(&mut Ui, NodeId, f32) + 'static,
+    ) {
+        self.start_timed(id, Animation { own: true, looping: true, ..Animation::new(timing, f) });
+    }
+
+    /// Ends the animation that [`Ui::animate_own`] or [`Ui::animate_own_loop`] has started. It is not called again.
+    pub fn stop_own_animation(&mut self, id: NodeId) {
+        self.timed.retain(|t| t.node != id || !t.own);
     }
 
     /// Turns reduced motion on or off. While it is on, a change of paint
@@ -458,12 +499,13 @@ impl Ui {
         if !self.is_live(id) {
             return;
         }
-        self.timed.retain(|t| t.node != id);
+        let Animation { timing, looping, call, own } = animation;
+        self.timed.retain(|t| t.node != id || t.own != own);
         self.timed_serial += 1;
-        let Animation { timing, looping, call } = animation;
         self.timed.push(Timed {
             serial: self.timed_serial,
             node: id,
+            own,
             timing,
             looping,
             start: None,

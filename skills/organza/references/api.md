@@ -154,6 +154,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
 - `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
 - `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
+- `.animate_own(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, for a widget that moves something in an element that it gives to the app, which may animate that too.
 - `.animate_loop(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, but starts over at the end of each round.
 - `.scale(scale: f32)` Moves the node by `scale` about the centre of its box, and everything in it.
 - `.rotate(degrees: f32)` Turns the node and everything in it by `degrees` clockwise about the centre of its box: its fill, border and shadows, its text, icons and images, and its children, with the cut of the node if it clips.
@@ -195,6 +196,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.line_height_times(times: f32)` Sets the distance between lines as so many times the font size, whatever that is: 1.2 is close, and 1.618 is what a text has without it.
 - `.letter_spacing(px: f32)` Adds `px` logical pixels after each character, the last one of a line included, as CSS `letter-spacing`.
 - `.whitespace_nowrap()` Keeps the text on one line.
+- `.letter_effect(f: impl Fn(&mut Letter))` Draws each letter of the text as `f` says, for an effect: moved, scaled, faded, blurred, in other colours, or as another letter.
 - `.line_clamp(n: u32)` Limits the text to `n` lines.
 - `.truncate()` Keeps the text on one line, ending it in "…" when it does not fit.
 - `.truncate_middle()` Keeps the text on one line, with "…" in its middle when it does not fit, so that both its start and its end stay in view.
@@ -240,6 +242,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
 - `.glass(glass: Glass)` Puts the system's glass behind the node.
 - `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
+- `.bg_shader(fill: ShaderFill)` Fills the element with what a shader draws, over its background and under its border and what is in it, cut to its rounded corners.
 - `.key(key: impl Hash)` Names the element among its siblings, for a `View`: the element with the same key in the next description is the same node, wherever it is among them.
 - `.local<T: 'static>(local: &Local<T>)` Lets the element drawn in the place of this one go on with what `local` remembers.
 - `.keep_children()` Leaves what is in the element to its widget: when a `View` draws it again, the nodes in it stay as they are.
@@ -357,6 +360,9 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` once a frame with the position of `timing`, from 0 at the first frame to 1 at the last.
 - `.animate_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, but starts over at the end of each round and goes on until `Ui::stop_animation`.
 - `.stop_animation(&mut self, id: NodeId)` Ends the timed animation of the node.
+- `.animate_own(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, for a widget that moves something in an element that it gives to the app.
+- `.animate_own_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate_own`, but starts over at the end of each round, as `Ui::animate_loop` does, and goes on until `Ui::stop_own_animation`.
+- `.stop_own_animation(&mut self, id: NodeId)` Ends the animation that `Ui::animate_own` or `Ui::animate_own_loop` has started.
 - `.set_reduced_motion(&mut self, reduced: bool)` Turns reduced motion on or off.
 - `.reduced_motion(&self) -> bool` Whether reduced motion is on.
 - `Ui::new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui` Builds a tree with `root` as the page, for a window of `viewport` logical pixels at `scale` device pixels per logical pixel.
@@ -385,7 +391,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.children(&self, id: NodeId) -> Vec<NodeId>` The children of the node, in order.
 - `.parent(&self, id: NodeId) -> Option<NodeId>` The parent of a node.
 - `.set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint))` Changes paint without changing layout: patched in place when the node keeps the same number of instances.
-- `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, for data it reads that changed.
+- `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, or the `El::letter_effect` of a text, for data it reads that changed.
 - `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
 - `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
 - `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
@@ -864,6 +870,8 @@ What a `Painter` draws on.
 - `.size: Size` The node's border box size.
 - `.rect(&mut self, r: Rect, color: Color)` Fills the rectangle `r`, in logical pixels from the node's top-left corner.
 - `.rounded_rect(&mut self, r: Rect, radii: Corners, color: Color)` Fills the rectangle `r` with its corners rounded by `radii`, each by at most half of its shorter side.
+- `.outline(&mut self, r: Rect, radii: Corners, width: f32, color: Color)` The outline of the rectangle `r`, `width` wide and inside of its edge, with corners as those of `Canvas::rounded_rect`.
+- `.glow(&mut self, centre: Point, radius: f32, color: Color, within: Rect, radii: Corners)` A soft light: `color` at `centre`, which fades out to nothing at `radius`.
 - `.line(&mut self, a: Point, b: Point, width: f32, color: Color)` A straight stroke with round ends.
 - `.polyline(&mut self, points: &[Point], width: f32, color: Color)` Strokes through the points, one round-ended segment between each pair.
 - `.dashed_line(&mut self, a: Point, b: Point, width: f32, dash: f32, gap: f32, color: Color)` Dashes `dash` long with `gap` between them, from `a` towards `b`.
@@ -1279,6 +1287,23 @@ A string with its own styles, for `rich_text` and `crate::Ui::set_rich_text`. Ha
 - `.line_through() -> Span` Puts a rule through the span, in its colour.
 - `.link() -> Span` Makes the span clickable: a click on it calls the text's `crate::El::on_span_click` handler.
 
+### Letter
+
+One letter of a text, as `crate::El::letter_effect` gets it.
+
+- `.index: usize` Its number in the text, from 0, in the order of reading.
+- `.count: usize` How many letters the text has.
+- `.at: usize` The offset of its first byte in the text.
+- `.line: usize` The number of its line, from 0.
+- `.cell: Rect` Its place in the box of the text, from the top left corner: as wide as the letter and as high as the line.
+- `.translate: Point` How far it is moved, in logical pixels.
+- `.scale: f32` Its scale about the middle of its cell.
+- `.opacity: f32` Its opacity, from 0 to 1, on top of that of the text.
+- `.blur: f32` How far it is blurred, in logical pixels, as `blur()` in CSS.
+- `.color: Color` Its colour.
+- `.color_end: Option<Color>` Its colour at the right side of its cell, when it is not one colour: that at the left is `color`.
+- `.instead: Option<char>` A letter that is drawn in its place, in the middle of its cell.
+
 ### ScrollMetrics
 
 How far a scroll container is scrolled, on each axis.
@@ -1286,6 +1311,38 @@ How far a scroll container is scrolled, on each axis.
 - `.offset: Point` How far the content is scrolled, in logical pixels: x sideways, y down.
 - `.view: Size` The size the container shows.
 - `.content: Size` The size of the content.
+
+### Shader
+
+The code of a fill, compiled for each of the systems.
+
+- `.name: &str` A name for error messages.
+- `.spirv: &[u8]` For Vulkan: SPIR-V with the entry point `fill`.
+- `.dxbc: &[u8]` For Direct3D 11: the bytecode of a pixel shader.
+- `.metal: &str` For Metal: the source, with the function `fill`.
+- `.wgsl: &str` For WebGPU: the source, with the entry point `fill`.
+
+### ShaderFill
+
+A shader with what it is told: its colours, its numbers, and how fast it goes.
+
+- `.shader: &Shader` What works the pixels out.
+- `.colors: [Color; 4]` The colours, whose places mean what the shader says.
+- `.params: [f32; 4]` The numbers that `ShaderFill::scale`, `ShaderFill::strength`, `ShaderFill::grain` and `ShaderFill::detail` set, or whatever else the shader takes them for.
+- `.speed: f32` How fast the time of the shader goes: 1 is as its author meant it, and at 0 it stands still.
+- `.start: f32` The time in seconds at which the shader begins, and where it stays while motion is reduced.
+- `.follows_pointer: bool` Whether the shader is told where the pointer is.
+- `.max_fps: f32` The most frames in a second. 0: as many as the display shows.
+- `ShaderFill::new(shader: &Shader, colors: [Color; 4], params: [f32; 4]) -> Self` A fill by `shader`, at speed 1 and from the time 0, that does not follow the pointer.
+- `.colors(colors: [Color; 4])` Other colours.
+- `.scale(scale: f32)` How large its shapes are: 1 is as its author meant them, and 2 is twice as large.
+- `.strength(strength: f32)` How strong its effect is: 1 is as its author meant it.
+- `.grain(grain: f32)` How much film grain lies over it, from 0 to 1.
+- `.detail(detail: f32)` The number that each shader has a use of its own for, which it names.
+- `.speed(speed: f32)` How fast it goes: 1 is as its author meant it, 0.5 half as fast, and at 0 it stands still.
+- `.start(seconds: f32)` Begins at `seconds` of the shader's time, so that two of a kind on one page differ.
+- `.follow_pointer(follows: bool)` Whether it answers to the pointer, if its shader can.
+- `.max_fps(fps: f32)` Draws at most `fps` frames in a second.
 
 ### Shadow
 
@@ -1347,6 +1404,7 @@ What a node draws of itself, apart from text. Has `Default`.
 - `.ring: Option<Ring>` The focus ring, if any.
 - `.gradient: Option<Gradient>` The gradient fill, if any.
 - `.image: Option<ImageFill>` The image drawn over the background.
+- `.shader: Option<Box<ShaderFill>>` The shader that fills the box over the background, in place of the image.
 - `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
 - `.text_gradient: Option<Gradient>` The gradient that the node's own text or icon is filled with, in place of its colour.
 - `.backdrop_blur: f32` How much of what is drawn behind the node is blurred in its box, as the radius of CSS `backdrop-filter: blur()`, in logical pixels. 0 for none.
@@ -1528,6 +1586,19 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.dock(&self, panels: impl IntoIterator<Item = DockPanel>, layout: impl Into<Value<DockLayout>>, options: &DockOptions, on_change: impl FnMut(&mut Ui, DockLayout)) -> El` Panels in places side by side, as in an editor, which the user moves.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
+- `.pointer_trail(&self, page: impl Into<El>) -> El` `page` with a trail behind the pointer, which is thin at its end and gone a third of a second later.
+- `.pointer_ring(&self, page: impl Into<El>) -> El` `page` with a ring that follows the pointer on a spring.
+- `.press_burst(&self, page: impl Into<El>) -> El` `page` on which each click sends out sparks.
+- `.decode_text(&self, value: impl Into<Value<String>>) -> El` A text that is found out: its letters run through others, and one after the other stops at the right one.
+- `.lens_text(&self, words: impl Into<String>) -> El` A text whose letters grow towards the pointer, as if it held a lens over them, in the colour of the theme's focus.
+- `.lit_card(&self, content: impl Into<El>) -> El` A card, as `Theme::card` is, on which a soft light follows the pointer, and lights its border where it is near.
+- `.leaning(&self, el: impl Into<El>) -> El` Has `el` lean towards the pointer while that is over it, and swing back when it leaves, as if one drew the other.
+- `.morph_text(&self, value: impl Into<Value<String>>) -> El` A text that turns into the next one: the letters that both have glide to their new places, the others go and come.
+- `.morph_code(&self, lang: &str, code: impl Into<Value<String>>) -> El` Code in the colours of its language that turns into the next version of it, for a tour or a lesson: the words that both have glide to their new lines.
+- `.reveal_text(&self, value: impl Into<Value<String>>, how: Reveal) -> El` A text that comes on the page as `how` says: its letters rise, come into focus, pop up or fly together.
+- `.shimmer_text(&self, words: impl Into<String>) -> El` A text with a band of light that runs over it, for a line that says what goes on, such as "Thinking…".
+- `.shimmer_text_in(&self, words: impl Into<String>, rest: Color, bright: Color) -> El` `Theme::shimmer_text` in the colour `rest` with a light in the colour `bright`.
+- `.stream_text(&self, value: impl Into<Value<String>>) -> El` A text that grows while it is written, as the answer of a language model does.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
@@ -1800,6 +1871,10 @@ A text that is no `DockLayout`.
 
 The edge of the window that a drawer comes from. One of `Left`, `Right`, `Bottom`.
 
+### Reveal
+
+How a text comes on the page. One of `Rise`, `Focus`, `Pop`, `Gather`.
+
 ### Field
 
 A control with a label, made with `Theme::field`.
@@ -1935,12 +2010,30 @@ Where the user puts items of a `Tree`, by the id of another item: see `Tree::on_
 - `TreePlace::After(usize)` Below the item and all that is under it, under what holds that.
 - `TreePlace::Into(usize)` Under the item, after those that are there.
 
+## organza-shaders
+
+Moving backgrounds for `El::bg_shader`.
+
+- `satin() -> ShaderFill` Satin in slow folds, with light that runs over it.
+- `borealis() -> ShaderFill` Curtains of light over a night sky.
+- `bloom() -> ShaderFill` Four colours that flow into each other like ink in water, and make room for the pointer.
+- `pond() -> ShaderFill` A field of dots that waves run through, and that swells around the pointer.
+- `skylight() -> ShaderFill` Shafts of light that fall from above, with dust in them, and lean to the pointer.
+- `drift() -> ShaderFill` A flight among the stars, with a nebula behind them, that leans with the pointer.
+- `mercury() -> ShaderFill` Liquid metal that mirrors a room of soft lamps, and dents under the pointer.
+- `terrain() -> ShaderFill` The lines of a map of hills that slowly change, and rise under the pointer.
+- `strings() -> ShaderFill` Threads of light that swing together and pass over each other, and that the pointer plucks.
+- `dune() -> ShaderFill` Hills of sand one behind the other, each lit along its ridge, with the grain of a film.
+- `lagoon() -> ShaderFill` Sunlight on the floor of shallow water, where the pointer makes rings.
+- `mosaic() -> ShaderFill` Small tiles that light up as clouds pass under them, and around the pointer.
+- `all() -> [(&str, ShaderFill); 12]` Each of the backgrounds, with its name.
+
 ## organza-desktop
 
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -1958,7 +2051,7 @@ An app with no window.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
 - `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
 ## organza-markdown

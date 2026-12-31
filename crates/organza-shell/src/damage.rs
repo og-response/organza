@@ -709,6 +709,7 @@ mod tests {
             opacity: 1.,
             image: None,
             blur: None,
+            shader: None,
         };
         let all = [0, 1, 2, 3, 4];
         assert_eq!(held_by(&item(1, 3), &all), [1, 2, 3]);

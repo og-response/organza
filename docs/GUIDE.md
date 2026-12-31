@@ -513,6 +513,41 @@ letters may show only the first part of the gradient: `items_start` on the paren
 the box as wide as the words. Emoji and spans with a colour of their own keep their colours. An
 element that is not a text or an icon passes nothing on: set the gradient on the text itself.
 
+### Letters that move
+
+`letter_effect` draws a text letter by letter, each as a closure says: moved, scaled, faded, blurred, in one colour or two, or
+as another letter. The text stays one node, which is wrapped, selected and read as any other, and its layout does not change.
+The closure runs when the text is drawn: call `Ui::repaint` when what it reads has changed, as an animation does.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use organza::{Curve, El, Timing, text};
+
+/// The letters roll as a wave, one after the other.
+fn wave() -> El {
+    let turn = Rc::new(Cell::new(0.));
+    let now = turn.clone();
+    text("Hello")
+        .text_size(40.)
+        .letter_effect(move |letter| {
+            let behind = letter.index as f32 / letter.count as f32;
+            letter.translate.y = ((now.get() - behind) * std::f32::consts::TAU).sin() * 4.;
+        })
+        .animate_loop(Timing::ease(Duration::from_secs(2), Curve::Linear), move |ui, id, t| {
+            turn.set(t);
+            ui.repaint(id);
+        })
+}
+```
+
+A `Letter` says its number, its offset in the text, its line and its place in the box of the text. A letter with an accent, or
+several that the font draws as one, are one `Letter`. A text without an effect is drawn as before. One with an effect is
+drawn anew as a whole at each repaint, which suits a title and not a page of text, and a letter that is blurred costs as much as
+twenty. [Ready effects](#texts-that-move) are in `organza-widgets`.
+
 ## Rich text
 
 `rich_text(spans)` is one text leaf whose parts have their own styles. Each
@@ -780,6 +815,55 @@ pixels, and it eases with a `transition` as other paint does. From code it is
 
 `cargo run -p organza-desktop --example glass` shows a list that scrolls under a header and a card.
 
+### Moving backgrounds
+
+`bg_shader(fill)` fills an element with what a shader draws, and that moves with the time. The crate `organza-shaders`
+has twelve that are ready: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+`lagoon` and `mosaic`.
+
+```rust
+use organza::{El, div, rgb};
+use organza_shaders::{borealis, bloom};
+
+fn welcome(words: El) -> El {
+    div().size_full().bg_shader(borealis().speed(0.6)).child(words)
+}
+
+fn cover() -> El {
+    let warm = [rgb(0xff6a3d), rgb(0xffc371), rgb(0xe0457b), rgb(0x4a2be0)];
+    div().w(320.).h(180.).rounded(16.).bg_shader(bloom().colors(warm).grain(0.3).max_fps(30.))
+}
+```
+
+It lies over the background of the element and under its border and children, and is cut to the rounded corners. Opacity,
+transforms and clips count for it as for any other paint. What can be changed:
+
+| Method | What it does |
+| --- | --- |
+| `colors` | Four colours. The doc of each background says what they are for |
+| `scale` | How large the shapes are |
+| `strength` | How strong the effect is |
+| `grain` | How much film grain lies over it, from 0 to 1 |
+| `detail` | A number that each has a use of its own for |
+| `speed` | How fast it goes. At 0 it stands still |
+| `start` | The second it begins at, so that two of a kind differ |
+| `follow_pointer` | Whether it answers to the pointer |
+| `max_fps` | The most frames in a second |
+
+With a `transition`, new colours and numbers of the same shader ease:
+`ui.set_paint(id, |p| p.shader = Some(Box::new(borealis().strength(1.4))))`.
+
+- A frame is drawn as long as any part of it is seen. Hidden, clear, scrolled out of view or in a window that nobody sees, it
+  draws none, and goes on from where it was.
+- It stands still with [reduced motion](#motion), at the time that `start` gives it.
+- The GPU works out each pixel of the box in each frame, and no other pixel. A slow background looks the same at
+  `max_fps(30.)`, for half the work or less. An app that saves the battery sets its `speed` to 0 when it is not in use.
+- Without a GPU the processor does that work: a background over a whole window is then too much for it.
+- Words on it need a colour that is far from all of its colours, or a [frosted glass](#frosted-glass) between.
+
+The README of `organza-shaders` says how to write one of your own.
+`cargo run -p organza-desktop --example backgrounds` shows all twelve.
+
 ## Motion
 
 `transition` takes a duration, which eases with `Curve::Out`, or a `Timing`. A
@@ -847,7 +931,8 @@ what it changes shows in that frame. `Ui::animate_loop` starts over at the end
 of each round and goes on until `stop_animation`. A node has one timed animation,
 and a new one replaces it. Removing the node ends it too. A hidden node's loop
 goes on and keeps asking for frames, so stop it with `stop_animation`.
-`El::animate` and `El::animate_loop` start one when the node is built.
+`El::animate` and `El::animate_loop` start one when the node is built. A widget of your own that moves something in the element it
+gives to an app takes `El::animate_own` or `Ui::animate_own`: that runs beside the one of the app.
 
 ```rust
 use std::time::Duration;
@@ -2462,6 +2547,64 @@ in. The closure runs again when the chat comes back to the page. `picture` shows
 full, and only once until `add_older` puts some over it, without a jump. The text can be selected across
 messages, and a screen reader says each new one. Every message is a node, so load a long chat in parts.
 
+### Texts that move
+
+These are texts that draw attention: a title that greets, a state that changes, an answer that is being written. Each has its
+place from the start, so nothing around it moves, a screen reader hears it as a plain text, and with reduced motion it is there
+at once. `cargo run --release -p organza-desktop --example effects` shows all of them.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Reveal, Theme, Value};
+
+fn welcome(theme: &Theme, state: &Value<String>, answer: &Value<String>) -> El {
+    div()
+        .flex_col()
+        .gap(12.)
+        .text_color(theme.text)
+        .child(theme.reveal_text("Good morning, Ada", Reveal::Focus).text_size(32.).font_weight(700))
+        .child(theme.decode_text(state))
+        .child(theme.shimmer_text("Thinking…"))
+        .child(theme.stream_text(answer))
+}
+```
+
+- `Theme::reveal_text(words, how)` comes in as `Reveal` says: `Rise`, `Focus`, `Pop` or `Gather`.
+- `Theme::decode_text` runs each letter through others until it is the right one, and only those that changed.
+- `Theme::stream_text` is for the answer of a language model. Set the `Value` to the whole text so far: each new word comes into
+  focus, and words that come in a lump are spread over half a second.
+- `Theme::shimmer_text` has a band of light that runs over it while something goes on. Remove it when that is done, as it asks for
+  frames. `shimmer_text_in` takes the two colours.
+- `Theme::morph_text` turns into the next text: the letters that both have glide to their new places. `Theme::morph_code(lang, code)`
+  does it with the words of code in its colours, for a tour or a lesson.
+- `Theme::lens_text` grows under the pointer, letter by letter.
+
+All but the last and the shimmer take a plain text or a `Value`, and play again when that is set. Size, weight and colour chain on them
+as on `text`. Use one or two on a page, for what matters most there.
+
+### Effects at the pointer
+
+Three wrap a page and draw over it, and take no press from it: `Theme::pointer_trail(page)` leaves a trail behind the pointer,
+`Theme::pointer_ring(page)` has a ring follow it on a spring, which frames each button it comes to, and
+`Theme::press_burst(page)` sends out sparks at each click. Two are for one element: `Theme::lit_card(content)` is a card
+that a light follows, also on its border, and `Theme::leaning(button)` leans towards the pointer.
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::Theme;
+
+fn page(theme: &Theme) -> El {
+    let card = theme.lit_card(text("Team plan").text_color(theme.text)).w(240.);
+    let start = theme.leaning(theme.primary_button("Get started").on_click(|_, _| println!("start")));
+    let page = div().size_full().flex_col().items_start().gap(24.).p(32.).child(card).child(start);
+    theme.pointer_ring(theme.press_burst(page))
+}
+```
+
+They have the colour of the theme's focus and ask for frames only while something moves. With reduced motion the ring and the light are
+where the pointer is at once, and the others do not show. The pointer of the system stays: chain `cursor(Cursor::Hidden)` on
+the page to have the ring alone. A finger has no trail and no ring.
+
 ### Split panes
 
 `Theme::split_row(first, second, width, range, on_change)` puts two parts side by side with a line between them to drag,
@@ -2715,8 +2858,8 @@ fn badges(ui: &mut Ui) {
 
 ## Canvas
 
-`canvas` draws with a `Canvas` painter in the node's box: rectangles, also with round corners, lines,
-polylines, polygons and arcs. The painter runs when the layer of the node is
+`canvas` draws with a `Canvas` painter in the node's box: rectangles, also with round corners, their outlines, lines,
+polylines, polygons, arcs and a soft glow. The painter runs when the layer of the node is
 encoded. Call `Ui::repaint` on the node when the data the painter reads changed.
 
 ```rust
@@ -3538,6 +3681,7 @@ rest of the tree is left alone.
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
 | A `backdrop_blur` | no | patched | The node draws by two calls of its own. For the GPU it is one copy of the box and two passes over it for a small radius. A larger one adds a pass for each time that it doubles, and halves the size of the picture with each. When what is behind it changes, the whole box is drawn again. A change of the radius from or to 0 encodes a part of the layer. |
+| A `bg_shader` | no | patched per frame | Two instances that say the time and where the pointer is, and a draw call of its own. The GPU shades every pixel of the box in each frame, which is most of what it costs. |
 | A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
