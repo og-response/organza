@@ -1672,6 +1672,9 @@ The `backdrop_blur` puts the page behind the dialog out of focus. Leave it out f
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
 its owner is removed. `Ui::dismiss_on_resize` has `on_dismiss` run when the window
 changes its size too, for an overlay that stands at a point, such as a context menu.
+A press outside runs `on_dismiss` and ends there. After `Ui::let_press_through` it goes on
+to what it lands on: for a panel that has come by itself under the pointer.
+`Ui::overlay_owner` says which node an open one belongs to.
 
 An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
 anchor's border box, or above it when there is no room below, and follows the
@@ -2251,7 +2254,10 @@ they can. A tile is known by its name, so give each one of its own. What is on a
 **A week.** The events are the app's: `on_act` says what the user did as a `ScheduleAct`. A moved event stays where it
 was put. A new one shows once the app adds it, and one to be removed goes once the app takes it away.
 `ScheduleOptions::calendar` has the names of the days and the day of today, `now` the time for the line in it, and
-`days` makes it a single day or a week of work. The schedule has no clock and knows no time zones.
+`days` makes it a single day or a week of work. The schedule has no clock and knows no time zones. An event goes by
+whole steps from the time that it had, so one at 9:10 stays at 9:10 on another day. A finger scrolls the hours, and takes
+an event once it has rested on it for a moment. For a menu on an event chain `on_press` to the schedule: a press of the
+right button gets there from events and from free time.
 
 **Cropping.** The part is in shares of the picture, so it stays right for a larger copy of it. `CropOptions::aspect`
 keeps its form, `round` shows it as a circle, and `least` is the least size in pixels. `crop_image` copies pixels: call
@@ -2259,7 +2265,9 @@ it when the user saves, not on each change.
 
 **The menu.** `FlowItem::links` opens links with an icon and some words, `FlowItem::new` what the app makes for it, and
 `FlowItem::link` opens nothing and is pressed. It opens under the pointer after a short while and at once by a press,
-and stays open on the way from the name to the panel.
+and stays open on the way from the name to the panel. A press elsewhere, Escape and another size of the window close it.
+The list of a select or a popover on the panel belongs to it, and keeps it open. The panel is never wider than the
+window: text on it breaks, and links stand in one column where there is no room for two.
 
 None of them asks for a frame when nobody uses it. With reduced motion everything is at its new place at once.
 `cargo run --release -p organza-desktop --example studio` shows all four on one page, with a graph and a globe.

@@ -323,6 +323,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.notify_with(&mut self, notification: Notification, clicked: impl FnOnce(&mut Ui))` Like `Ui::notify`, and runs `clicked` when the user clicks on it, once the window is in front.
 - `.open_overlay(&mut self, el: El, options: Overlay) -> NodeId` Adds `el` above the whole page and returns its id.
 - `.dismiss_on_resize(&mut self, id: NodeId)` Has the dismiss handler of the overlay `id` called when the window changes its size, as a press outside does: for an overlay at a point, such as a context menu, which would be out of place then.
+- `.let_press_through(&mut self, id: NodeId, goes_on: bool)` Has a press outside the overlay `id` go on to what it lands on, once the dismiss handler has run.
+- `.overlay_owner(&self, id: NodeId) -> Option<NodeId>` The node that the open overlay `id` belongs to, see `Overlay::owner`: for one that asks which of the others were opened from what is in it.
 - `.close_overlay(&mut self, id: NodeId)` Removes an overlay.
 - `.overlays(&self) -> Vec<NodeId>` The open overlays, bottom first.
 - `.take_picture(&mut self, taken: impl FnOnce(&mut Ui, Result<Image, String>))` Draws the page into a picture, with the pixels that its window shows, and runs `taken` with it once this event or frame is over.
@@ -2133,7 +2135,7 @@ How it goes with a file, for the `state` of a `Theme::file_row`.
 A name in a `Theme::flow_menu`, and what it opens.
 
 - `FlowItem::new(name: impl Into<String>, content: impl Fn() -> El) -> FlowItem` A name that opens a panel with what `content` makes, each time anew.
-- `FlowItem::links(name: impl Into<String>, links: impl IntoIterator<Item = FlowLink>) -> FlowItem` A name that opens a panel with links, in two columns from five on.
+- `FlowItem::links(name: impl Into<String>, links: impl IntoIterator<Item = FlowLink>) -> FlowItem` A name that opens a panel with links, in two columns from five on where the window has the room.
 - `FlowItem::link(name: impl Into<String>, on_press: impl FnMut(&mut Ui)) -> FlowItem` A name that opens no panel, and calls `on_press` when it is pressed.
 
 ### FlowLink
