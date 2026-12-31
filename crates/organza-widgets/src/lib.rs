@@ -36,6 +36,7 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod activity;
 mod badge;
 mod bar;
 mod breadcrumb;
@@ -76,6 +77,7 @@ mod palette;
 mod popover;
 mod progress;
 mod radio;
+mod range;
 mod rating;
 mod rolling;
 mod rows;
@@ -96,6 +98,7 @@ mod tabs;
 mod text_field;
 mod theme;
 mod time;
+mod timeline;
 mod toast;
 mod toggle;
 mod toggle_group;
@@ -114,6 +117,7 @@ mod redraw_tests;
 #[cfg(test)]
 mod test_support;
 
+pub use activity::ActivityOptions;
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
 pub use chart::{Chart, Series};
@@ -128,6 +132,7 @@ pub use drawer::DrawerSide;
 pub use effects::Reveal;
 pub use field::Field;
 pub use glance::{Eyes, PulseLine, RoutePlan};
+pub use range::RangeOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use show::Work;
@@ -135,6 +140,7 @@ pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
 pub use theme::Theme;
 pub use time::{Time, TimeOptions};
+pub use timeline::TimelineItem;
 pub use toast::Toasts;
 pub use tree::{Tree, TreeItem, TreePlace};
 pub use value::Value;
