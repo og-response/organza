@@ -23,16 +23,10 @@ The examples use these crates:
 
 ### 1. Set up the project
 
-```toml
-[package]
-name = "hello"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-organza = { git = "https://github.com/og-response/organza" }
-organza-desktop = { git = "https://github.com/og-response/organza" }
-organza-widgets = { git = "https://github.com/og-response/organza" }
+```sh
+cargo new hello
+cd hello
+cargo add organza organza-desktop organza-widgets
 ```
 
 Organza needs Rust 1.90 or newer. What each system has to have is in the [README](../README.md#requirements).
@@ -3989,7 +3983,7 @@ others speak. With it an agent builds and starts the app, reads the page, clicks
 can see for itself whether what it wrote works.
 
 ```sh
-cargo install --git https://github.com/og-response/organza organza-devtools
+cargo install organza-devtools
 claude mcp add organza -- organza-mcp
 ```
 

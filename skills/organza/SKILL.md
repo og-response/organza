@@ -18,7 +18,7 @@ In this folder, or under the same address if you read this on the web:
   number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a moving background, a card
   with people and what to show when there is none.
 - `assets/starter/`: a small finished app with a model, a page, tests and `--shot`. Copy it to begin a new one. Its `Cargo.toml`
-  takes Organza from GitHub; if the project already names the crates another way, keep that.
+  takes Organza from crates.io; if the project already names the crates another way, keep that.
 
 ## How to work
 
@@ -32,7 +32,7 @@ In this folder, or under the same address if you read this on the web:
 5. **Use the app.** With the crate `organza-devtools` and `organza_devtools::run` in place of `organza_desktop::run`, a debug build
    can be used by you: `organza-mcp` is an MCP server with `start`, `page`, `click`, `type`, `key`, `picture` and `inspect`.
    When you have these tools, go through what you built as its user would; what you change in a `view!` is there at once. When not, tell the user how to add them:
-   `cargo install --git https://github.com/og-response/organza organza-devtools`, then `claude mcp add organza -- organza-mcp`.
+   `cargo install organza-devtools`, then `claude mcp add organza -- organza-mcp`.
 6. Test what happens on a click with `FakeText` (last recipe): no window, no GPU, a few milliseconds.
 
 ## The shape of an app

@@ -2,7 +2,7 @@
 
     python3 .github/publish.py VERSION           publishes them, with the token in CARGO_REGISTRY_TOKEN
     python3 .github/publish.py VERSION --check   says what it would publish
-    python3 .github/publish.py VERSION --notes   prints what CHANGELOG.md says of the version
+    python3 .github/publish.py VERSION --notes   prints what CHANGELOG.md says of the version, for its page on GitHub
 
 A version on crates.io stays there for good. So one that is there already is left alone, and a run that stopped halfway
 can be started again. crates.io takes only a few new names at a time: when it asks to wait, this waits.
@@ -72,12 +72,13 @@ def publish(name):
 
 
 def notes(version):
-    """The section of the version in CHANGELOG.md."""
+    """The section of the version in CHANGELOG.md up to its first `###`, and where to read all of it."""
     with open("CHANGELOG.md", encoding="utf-8") as file:
         parts = re.split(r"^## (.*)\n", file.read(), flags=re.MULTILINE)
     for title, text in zip(parts[1::2], parts[2::2]):
         if title.split()[0].strip("[],") == version and text.strip():
-            return text.strip()
+            whole = f"https://github.com/og-response/organza/blob/v{version}/CHANGELOG.md"
+            return f"{text.split(chr(10) + '### ')[0].strip()}\n\nEvery change is in [the changelog]({whole})."
     sys.exit(f"CHANGELOG.md has no section for {version}")
 
 

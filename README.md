@@ -38,7 +38,7 @@ A click changes the count, `draw` runs again, and the one text that differs is w
 thing to change, `ui.set_text` and the other setters do it with no description at all.
 
 Run it with `cargo run` in a project that has [the three crates](#add-it-to-a-project) as
-dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
+dependencies. The full guide is in [docs/GUIDE.md](https://github.com/og-response/organza/blob/main/docs/GUIDE.md).
 
 ## What it has
 
@@ -85,7 +85,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, ring, row and pile of cards in depth, card that leans, card with two sides, raised button, loading screen, bar of icons that grow, card that opens to a page, pill that grows, two pictures with a line between them, drum, button that shows its work, button to hold, card with a light round it, endless row, confetti, board of cards, list to put in order, range of days, slider with two knobs, place to drop files and rows for them, timeline, grid of activity, grid of pictures and wall of photos with a viewer, pile of notifications, tour of the app, switch from light to dark in a growing circle, settings page, dock with panels to move, table and tree with several selected rows and rows to drag, chart, diff, chat, ball that moves with a voice, box to ask an assistant in, steps of its thoughts, graph of nodes with links, plan by days, globe on which light flies between places, ribbons that show how much goes where, parts for the cards of a dashboard (progress ring, dial, level, waveform, sparkline, countdown and more), split pane, card, divider, avatar, badge, key cap, progress bar,
   meter, rolling number, spinner, skeleton, callout, empty state, description list, context menu with submenus, command palette, dialog, popover, hover card,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. Also texts that rise, come into focus, are
-  decoded or turn into each other, and effects at the pointer: a trail, a ring, sparks, a card with a light and a button that leans to it. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
+  decoded or turn into each other, and effects at the pointer: a trail, a ring, sparks, a card with a light and a button that leans to it. [What is ready here, in Blood and in gpui-component](https://github.com/og-response/organza/blob/main/docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::after` and `Ui::wake_at`, and `dark_appearance`.
@@ -118,10 +118,10 @@ frame (median, by scene). GPUI Fast takes 0.33–2.47 ms and GPUI 1.87–6.97 ms
 Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Organza
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
-every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
+every scenario and where Organza is slower are in [BENCHMARKS.md](https://github.com/og-response/organza/blob/main/BENCHMARKS.md).
 On an M5 Max, 29 December 2026, a frame takes 46–67 µs of GPU time at Retina scale, by scene, and
 57–93 µs with that day's GPUI Fast: Organza is ahead in eight of the nine scenes and level in
-the ninth, Spinner ([every scene](BENCHMARKS.md#each-panel-drawn-once)).
+the ninth, Spinner ([every scene](https://github.com/og-response/organza/blob/main/BENCHMARKS.md#each-panel-drawn-once)).
 On the owner's PC with Windows 11, 22 December 2026, a discrete GPU and a 240 Hz display,
 the same scenes in a window, with every program read from outside:
 
@@ -134,26 +134,27 @@ the same scenes in a window, with every program read from outside:
 | GPU memory at rest, dedicated and shared, MB | 22.0 + 0.7 | 34.1 + 1.5 | 29.8 + 1.2 |
 | Program file, MB | 2.1 | 21.8 | 10.1 |
 
-The program is a `release` build of 22 December. Built as [an app that ships](docs/GUIDE.md#a-smaller-program-file) it has
+The program is a `release` build of 22 December. Built as [an app that ships](https://github.com/og-response/organza/blob/main/docs/GUIDE.md#a-smaller-program-file) it has
 1.36 MB on Windows, 1.25 MB on macOS and 1.73 MB on Linux.
 
 Organza draws all 240 frames a second in the seven scenes that ask for them, and takes 1.2 to 3.4
 times less GPU time than GPUI Fast. On an integrated GPU, measured before its last change, it took
-2–4 % more in the three simplest scenes. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
+2–4 % more in the three simplest scenes. [BENCHMARKS.md](https://github.com/og-response/organza/blob/main/BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
 the software adapter, and what the numbers do not show.
 Nothing was measured on Linux with a real GPU yet.
 
 ## Add it to a project
 
-Organza is not on crates.io yet. Until it is, a project takes it from this repository:
-
 ```sh
 cargo new my-app
 cd my-app
-cargo add --git https://github.com/og-response/organza organza organza-desktop organza-widgets
+cargo add organza organza-desktop organza-widgets
 ```
 
 Put [the example](#example) into `src/main.rs`, and `cargo run` opens its window on macOS, Windows and Linux.
+The [starter project](https://github.com/og-response/organza/tree/main/skills/organza/assets/starter) is a small finished app
+to begin from. `cargo update` brings the fixes: from 0.1.0 to 0.1.1 an app stays as it is. From 0.1 to 0.2 it may have to
+follow a change, and [the changelog](https://github.com/og-response/organza/blob/main/CHANGELOG.md) says which.
 
 ## Crates
 
@@ -173,7 +174,7 @@ Put [the example](#example) into `src/main.rs`, and `cargo run` opens its window
 | `organza-reload` | A change of an app's code in the running app, with its state. For the time of writing only: a release build has nothing of it. |
 | `organza-devtools` | An inspector for the page of a running app, and `organza-mcp`, by which an AI agent starts the app, reads its page, clicks, types and takes pictures. A release build has nothing of it. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files, put them in the Trash and remove them for good. Knows nothing of windows. Calls the system through its own declarations. |
-| `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
+| `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](https://github.com/og-response/organza/blob/main/BENCHMARKS.md). |
 
 ## Requirements
 
@@ -182,23 +183,23 @@ Put [the example](#example) into `src/main.rs`, and `cargo run` opens its window
 - Windows 10 or newer, for `organza-windows`. Without a GPU it draws with the system's software adapter.
 - Linux with Vulkan, HarfBuzz, FreeType and fontconfig, as a desktop has them, for `organza-linux`.
   Without a GPU it draws with Mesa's software driver.
-- For the [other screens](docs/GUIDE.md#in-a-browser): a browser with WebGPU, iOS 17, or Android 10 with Vulkan. These
+- For the [other screens](https://github.com/og-response/organza/blob/main/docs/GUIDE.md#in-a-browser): a browser with WebGPU, iOS 17, or Android 10 with Vulkan. These
   are new, and were used only in Chrome and in the simulators.
 
 ## Documents
 
-- [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
-- [skills/organza](skills/organza/SKILL.md): a skill for AI agents that write apps with Organza. It has every public name with
+- [docs/GUIDE.md](https://github.com/og-response/organza/blob/main/docs/GUIDE.md): a first app, and each feature with an example.
+- [skills/organza](https://github.com/og-response/organza/blob/main/skills/organza/SKILL.md): a skill for AI agents that write apps with Organza. It has every public name with
   its signature, examples that are known to build, and a starter project.
-- [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
-- [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
-- [docs/COMPARISON.md](docs/COMPARISON.md): the features of Organza and GPUI, side by side.
-- [ROADMAP.md](ROADMAP.md): what is done and what comes next.
-- [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
-- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change. [AGENTS.md](AGENTS.md) is the same for AI agents.
-- [SECURITY.md](SECURITY.md): how to report a vulnerability.
+- [docs/DESIGN.md](https://github.com/og-response/organza/blob/main/docs/DESIGN.md): how the framework works and why.
+- [BENCHMARKS.md](https://github.com/og-response/organza/blob/main/BENCHMARKS.md): the measurements and how they were made.
+- [docs/COMPARISON.md](https://github.com/og-response/organza/blob/main/docs/COMPARISON.md): the features of Organza and GPUI, side by side.
+- [ROADMAP.md](https://github.com/og-response/organza/blob/main/ROADMAP.md): what is done and what comes next.
+- [THIRD-PARTY.md](https://github.com/og-response/organza/blob/main/THIRD-PARTY.md): the crates the library depends on, with licences.
+- [CHANGELOG.md](https://github.com/og-response/organza/blob/main/CHANGELOG.md): what changed in each release.
+- [CONTRIBUTING.md](https://github.com/og-response/organza/blob/main/CONTRIBUTING.md): how to build, test and send a change. [AGENTS.md](https://github.com/og-response/organza/blob/main/AGENTS.md) is the same for AI agents.
+- [SECURITY.md](https://github.com/og-response/organza/blob/main/SECURITY.md): how to report a vulnerability.
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License 2.0. See [LICENSE](https://github.com/og-response/organza/blob/main/LICENSE) and [NOTICE](https://github.com/og-response/organza/blob/main/NOTICE).
