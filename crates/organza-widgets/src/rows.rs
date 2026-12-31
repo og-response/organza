@@ -26,7 +26,7 @@ const ICON: f32 = 16.;
 const ICON_GAP: f32 = 6.;
 
 /// A widget that shows rows. Its nodes keep it alive.
-pub(crate) trait Listed: 'static {
+pub(crate) trait Listed: Sized + 'static {
     /// The parts of a row that change from item to item.
     type Parts: 'static;
     fn rows(&self) -> &Rows<Self::Parts>;
@@ -56,6 +56,10 @@ pub(crate) trait Listed: 'static {
     /// The chosen rows were let go at `spot`.
     fn moved(self: &Rc<Self>, ui: &mut Ui, spot: Spot) {
         let _ = (ui, spot);
+    }
+    /// The same list in other places of the page. What changes in this one changes there too.
+    fn others(&self, _: &Ui) -> Vec<Rc<Self>> {
+        Vec::new()
     }
 }
 
@@ -106,11 +110,8 @@ struct Row<P> {
     parts: P,
 }
 
-pub(crate) struct Rows<P> {
-    pub view: Slot,
-    body: Slot,
-    grid: RefCell<Option<VirtualGrid<Row<P>>>>,
-    shape: GridShape,
+/// Where the user is in a list. It outlives the nodes of the rows.
+pub(crate) struct Listing {
     count: Cell<usize>,
     /// The row that the user is at, from which the arrow keys go on.
     at: Cell<Option<usize>>,
@@ -122,40 +123,22 @@ pub(crate) struct Rows<P> {
     pub many: Cell<bool>,
     /// A pressed row of several chosen ones, which are chosen until the release: they may be carried away.
     pending: Cell<Option<usize>>,
-    /// The line or the frame that shows where carried rows go.
-    goal: Cell<Option<NodeId>>,
-    look: Given<Look>,
+    /// How far it is scrolled. None when it goes to the row at `at` as soon as there are nodes.
+    scroll: Cell<Option<Point>>,
 }
 
-struct Look {
-    chosen: Color,
-    hover: Color,
-    radius: f32,
-    goal: Color,
-}
-
-impl<P: 'static> Rows<P> {
-    /// `count` rows, `height` high, with `inset` around them all.
-    pub fn new(theme: &Theme, height: f32, inset: f32, count: usize, at: Option<usize>) -> Rows<P> {
-        Rows {
-            view: Slot::default(),
-            body: Slot::default(),
-            grid: RefCell::new(None),
-            shape: GridShape::rows(height).padding(inset, inset, inset),
+impl Listing {
+    /// A list of `count` rows, of which `at` is chosen.
+    pub fn new(count: usize, at: Option<usize>) -> Rc<Listing> {
+        Rc::new(Listing {
             count: Cell::new(count),
             at: Cell::new(at),
-            chosen: RefCell::new(at.map_or(Ranges::default(), |at| Ranges::of(at..at + 1))),
+            chosen: RefCell::new(only(at)),
             from: Cell::new(at),
             many: Cell::new(false),
             pending: Cell::new(None),
-            goal: Cell::new(None),
-            look: Given::new(Look {
-                chosen: theme.pressed,
-                hover: theme.hover,
-                radius: if inset > 0. { theme.radius } else { 0. },
-                goal: theme.focus,
-            }),
-        }
+            scroll: Cell::new(Some(Point::default())),
+        })
     }
 
     pub fn at(&self) -> Option<usize> {
@@ -176,6 +159,75 @@ impl<P: 'static> Rows<P> {
         self.count.get()
     }
 
+    /// Lets the user choose several rows when `next`, which takes the place of this one, does. Else the selected one stays.
+    pub fn chosen_by(&self, next: &Listing) {
+        self.many.set(next.many.get());
+        if !next.many.get() {
+            self.chosen.replace(only(self.selected()));
+        }
+    }
+
+    /// Notes how far `view` is scrolled.
+    fn note_scroll(&self, ui: &Ui, view: NodeId) {
+        if let (Some(x), Some(y)) = (ui.scroll_x(view), ui.scroll_y(view)) {
+            self.scroll.set(Some(Point { x, y }));
+        }
+    }
+}
+
+/// The one row `at`, or none.
+fn only(at: Option<usize>) -> Ranges {
+    at.map_or(Ranges::default(), |at| Ranges::of(at..at + 1))
+}
+
+pub(crate) struct Rows<P> {
+    pub view: Slot,
+    body: Slot,
+    grid: RefCell<Option<VirtualGrid<Row<P>>>>,
+    /// Whether the view is scrolled to where the list was on the page before.
+    is_placed: Cell<bool>,
+    shape: GridShape,
+    pub listing: Rc<Listing>,
+    /// The line or the frame that shows where carried rows go.
+    goal: Cell<Option<NodeId>>,
+    look: Given<Look>,
+}
+
+struct Look {
+    chosen: Color,
+    hover: Color,
+    radius: f32,
+    goal: Color,
+}
+
+impl<P: 'static> Rows<P> {
+    /// The rows of `listing`, `height` high, with `inset` around them all.
+    pub fn new(theme: &Theme, height: f32, inset: f32, listing: Rc<Listing>) -> Rows<P> {
+        Rows {
+            view: Slot::default(),
+            body: Slot::default(),
+            grid: RefCell::new(None),
+            is_placed: Cell::new(false),
+            shape: GridShape::rows(height).padding(inset, inset, inset),
+            listing,
+            goal: Cell::new(None),
+            look: Given::new(Look {
+                chosen: theme.pressed,
+                hover: theme.hover,
+                radius: if inset > 0. { theme.radius } else { 0. },
+                goal: theme.focus,
+            }),
+        }
+    }
+
+    pub fn at(&self) -> Option<usize> {
+        self.listing.at()
+    }
+
+    pub fn count(&self) -> usize {
+        self.listing.count()
+    }
+
     /// Calls `f` with the parts of every row that is a node.
     pub fn each(&self, mut f: impl FnMut(&P)) {
         if let Ok(grid) = self.grid.try_borrow()
@@ -188,12 +240,12 @@ impl<P: 'static> Rows<P> {
     /// Where the arrow keys, Home, End, Page Up and Page Down go from the chosen row.
     /// None for another key, and when there are no rows.
     pub fn step(&self, key: &Key) -> Option<usize> {
-        let last = self.count.get().checked_sub(1)?;
+        let last = self.count().checked_sub(1)?;
         if key.modifiers() != Default::default() {
             return None;
         }
         let page = self.grid.borrow().as_ref().map_or(1, VirtualGrid::rows_in_view);
-        let at = self.at.get();
+        let at = self.at();
         Some(match key.name.as_str() {
             "down" => at.map_or(0, |at| (at + 1).min(last)),
             "up" => at.map_or(last, |at| at.saturating_sub(1)),
@@ -207,7 +259,7 @@ impl<P: 'static> Rows<P> {
 
     /// Where a key goes, and how it chooses that row.
     fn go(&self, key: &Key) -> Option<(usize, How)> {
-        if self.many.get() && key.modifiers() == (KeyModifiers { shift: true, ..Default::default() }) {
+        if self.listing.many.get() && key.modifiers() == (KeyModifiers { shift: true, ..Default::default() }) {
             return self.step(&Key { shift: false, ..key.clone() }).map(|to| (to, How::Extend));
         }
         self.step(key).map(|to| (to, How::Only))
@@ -215,7 +267,7 @@ impl<P: 'static> Rows<P> {
 
     /// How a press with `modifiers` chooses its row.
     fn how(&self, modifiers: KeyModifiers) -> How {
-        match (self.many.get(), modifiers.command, modifiers.shift) {
+        match (self.listing.many.get(), modifiers.command, modifiers.shift) {
             (false, ..) | (true, false, false) => How::Only,
             (true, true, false) => How::Toggle,
             (true, false, true) => How::Extend,
@@ -229,6 +281,27 @@ impl<P: 'static> Rows<P> {
         let (down, across) = (ui.scroll_y(self.view.get()?)?, ui.scroll_x(self.view.get()?).unwrap_or(0.));
         let GridShape { height, top, side, .. } = self.shape;
         Some(Spot { x: p.x - view.x + across - side, row: (p.y - view.y + down - top) / height })
+    }
+
+    /// Has every row filled again at the next update.
+    fn count_again(&self) {
+        if let Ok(mut grid) = self.grid.try_borrow_mut()
+            && let Some(grid) = grid.as_mut()
+        {
+            grid.set_count(self.count());
+        }
+    }
+
+    /// Fills the rows that are chosen now and not among those chosen `before`, and the other way round.
+    fn mark_others(&self, ui: &mut Ui, before: &Ranges) {
+        let Ok(grid) = self.grid.try_borrow() else { return };
+        let chosen = self.listing.chosen.borrow();
+        for cell in grid.iter().flat_map(VirtualGrid::cells) {
+            let on = chosen.contains(cell.index);
+            if on != before.contains(cell.index) {
+                self.mark(ui, cell.node, on);
+            }
+        }
     }
 
     /// Fills `row` or not, by whether it is a chosen one.
@@ -288,7 +361,7 @@ fn follow<L: Listed>(list: &Rc<L>, ui: &mut Ui, goal: NodeId) {
         let (y, left, h) = match place {
             Some(Goal::Line { before, left }) => {
                 let y = top + before as f32 * height - LINE / 2.;
-                let last = top + rows.count.get() as f32 * height - LINE;
+                let last = top + rows.count() as f32 * height - LINE;
                 (y.min(last).max(0.), left, LINE)
             }
             Some(Goal::Frame(row)) => (top + row as f32 * height, 0., height),
@@ -317,9 +390,11 @@ fn scroll_near_edge(ui: &mut Ui, view: NodeId, y: f32) {
     }
 }
 
-/// The view of `list`, which scrolls down. Its parent gives it a size. `update` brings the rows in line with what it shows.
-pub(crate) fn view<L: Listed>(list: &L, update: impl Fn(&mut Ui) + 'static) -> El {
+/// The view of `list`, which scrolls down. Its parent gives it a size. `now` gives the list that the nodes belong to when
+/// a handler runs.
+pub(crate) fn view<L: Listed>(list: &L, now: impl Fn() -> Rc<L> + Clone + 'static) -> El {
     let rows = list.rows();
+    let scrolled = now.clone();
     div()
         .slot(&rows.view)
         .role(Role::List)
@@ -327,20 +402,35 @@ pub(crate) fn view<L: Listed>(list: &L, update: impl Fn(&mut Ui) + 'static) -> E
         .min_w_0()
         .min_h_0()
         .overflow_y_scroll()
-        .on_scroll_metrics(move |ui, _, _| update(ui))
+        .on_scroll(move |ui, view| scrolled().rows().listing.note_scroll(ui, view))
+        .on_scroll_metrics(move |ui, _, _| update(&now(), ui))
         .child(list.body(div().slot(&rows.body).relative().flex_shrink_0()))
 }
 
 /// Brings the rows in line with the scroll, the size of the view and the items.
 pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
+    // A view that waits to be drawn may show the list again, and does so before the rows are borrowed.
+    ui.layout();
     let rows = list.rows();
-    let Some(body) = rows.body.get() else { return };
+    let (Some(view), Some(body)) = (rows.view.get(), rows.body.get()) else { return };
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return };
-    let grid = grid.get_or_insert_with(|| {
-        let mut grid = VirtualGrid::new(body, rows.shape);
-        grid.set_count(rows.count.get());
-        grid
-    });
+    let grid = grid.get_or_insert_with(|| VirtualGrid::new(body, rows.shape));
+    // The app may have changed the list in another window, which cannot reach these rows.
+    if grid.count() != rows.count() {
+        grid.set_count(rows.count());
+    }
+    if !rows.is_placed.replace(true) {
+        // The list may have been on a page before.
+        match (rows.listing.scroll.get(), rows.at()) {
+            (Some(to), _) if to != Point::default() => {
+                grid.scroll_to(ui, to.y);
+                ui.scroll_to_x(view, to.x);
+            }
+            (None, Some(at)) => grid.reveal(ui, at),
+            _ => {}
+        }
+        rows.listing.note_scroll(ui, view);
+    }
     let mut make = |_: &mut Ui| {
         let (look, (el, parts)) = (rows.look.get(), list.make());
         let index = Rc::new(Cell::new(usize::MAX));
@@ -348,8 +438,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
         let (clicked, up) = (list.clone(), index.clone());
         let el = el.when(list.moves(), |el| {
             el.drag_value(Carried(list.rows().body.clone())).on_click(move |ui, _| {
-                let rows = clicked.rows();
-                if rows.pending.take() == Some(up.get()) {
+                if clicked.rows().listing.pending.take() == Some(up.get()) {
                     let picked = pick(&clicked, ui, up.get(), How::Only);
                     clicked.picked(ui, picked);
                 }
@@ -365,52 +454,54 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
     };
     grid.update(ui, &mut make, &mut |ui, cell| {
         cell.state.index.set(cell.index);
-        rows.mark(ui, cell.node, rows.chosen.borrow().contains(cell.index));
+        rows.mark(ui, cell.node, rows.listing.chosen.borrow().contains(cell.index));
         list.fill(ui, &cell.state.parts, cell.index);
     });
 }
 
 /// The items changed: there are `count` now, and `at` is the chosen one.
 pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Option<usize>) {
-    reset_to(list, ui, count, at, at.map_or(Ranges::default(), |at| Ranges::of(at..at + 1)));
+    reset_to(list, ui, count, at, only(at));
 }
 
 /// The items changed: there are `count` now, the user is at `at`, and `chosen` are the chosen ones.
 pub(crate) fn reset_to<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Option<usize>, mut chosen: Ranges) {
-    let rows = list.rows();
+    let listing = &list.rows().listing;
     let at = at.filter(|&at| at < count);
     chosen.clip(count);
-    rows.count.set(count);
-    rows.at.set(at);
-    rows.from.set(at);
-    rows.pending.set(None);
-    rows.chosen.replace(chosen);
-    if let Ok(mut grid) = rows.grid.try_borrow_mut()
-        && let Some(grid) = grid.as_mut()
-    {
-        grid.set_count(count);
-    }
-    update(list, ui);
+    listing.count.set(count);
+    listing.at.set(at);
+    listing.from.set(at);
+    listing.pending.set(None);
+    listing.chosen.replace(chosen);
+    let others = list.others(ui);
+    let lists = || std::iter::once(list).chain(&others);
+    lists().for_each(|list| list.rows().count_again());
+    lists().for_each(|list| update(list, ui));
 }
 
-/// Has the rows made anew in the look of `next`. An update or a reset has to follow.
-pub(crate) fn renew<L: Listed>(list: &L, ui: &mut Ui, next: &L) {
-    let rows = list.rows();
-    rows.look.take(&next.rows().look);
-    if let Ok(mut grid) = rows.grid.try_borrow_mut()
-        && let Some(mut grid) = grid.take()
-    {
-        grid.clear(ui);
+/// Has the rows made anew in the look of `next`. A reset has to follow.
+pub(crate) fn renew<L: Listed>(list: &Rc<L>, ui: &mut Ui, next: &L) {
+    for list in std::iter::once(list).chain(&list.others(ui)) {
+        let rows = list.rows();
+        rows.look.take(&next.rows().look);
+        if let Ok(mut grid) = rows.grid.try_borrow_mut()
+            && let Some(mut grid) = grid.take()
+        {
+            grid.clear(ui);
+        }
     }
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
 pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) -> bool {
-    let rows = list.rows();
-    let at = at.filter(|&at| at < rows.count.get());
-    let before = rows.at.replace(at);
-    rows.from.set(at);
-    put(list, ui, at.map_or(Ranges::default(), |at| Ranges::of(at..at + 1)));
+    // As in `update`.
+    ui.layout();
+    let listing = &list.rows().listing;
+    let at = at.filter(|&at| at < listing.count());
+    let before = listing.at.replace(at);
+    listing.from.set(at);
+    put(list, ui, only(at));
     reveal(list, ui, at);
     before != at
 }
@@ -418,36 +509,37 @@ pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) ->
 /// Makes `chosen` the chosen rows. Returns whether they are other ones.
 pub(crate) fn put<L: Listed>(list: &Rc<L>, ui: &mut Ui, chosen: Ranges) -> bool {
     let rows = list.rows();
-    let before = rows.chosen.replace(chosen);
-    let chosen = rows.chosen.borrow();
-    if let Ok(grid) = rows.grid.try_borrow()
-        && let Some(grid) = grid.as_ref()
-    {
-        for cell in grid.cells() {
-            let on = chosen.contains(cell.index);
-            if on != before.contains(cell.index) {
-                rows.mark(ui, cell.node, on);
-            }
-        }
+    let before = rows.listing.chosen.replace(chosen);
+    if before == *rows.listing.chosen.borrow() {
+        return false;
     }
-    before != *chosen
+    rows.mark_others(ui, &before);
+    list.others(ui).iter().for_each(|other| other.rows().mark_others(ui, &before));
+    true
 }
 
-/// Scrolls the row into view.
+/// Scrolls the row that the user is at into view, or has that done as soon as there are nodes.
 pub(crate) fn reveal<L: Listed>(list: &Rc<L>, ui: &mut Ui, row: Option<usize>) {
-    if let Ok(mut grid) = list.rows().grid.try_borrow_mut()
-        && let (Some(grid), Some(row)) = (grid.as_mut(), row)
-    {
-        grid.reveal(ui, row);
+    let rows = list.rows();
+    if let (Some(row), Ok(mut grid)) = (row, rows.grid.try_borrow_mut()) {
+        match grid.as_mut() {
+            Some(grid) => grid.reveal(ui, row),
+            None => rows.listing.scroll.set(None),
+        }
     }
 }
 
 /// The user goes to the row `to`, which is chosen as `how` says and scrolled into view.
 pub(crate) fn pick<L: Listed>(list: &Rc<L>, ui: &mut Ui, to: usize, how: How) -> Picked {
-    let rows = list.rows();
-    let from = rows.from.get().or(rows.at.get()).unwrap_or(to);
+    // As in `update`.
+    ui.layout();
+    let listing = &list.rows().listing;
+    if to >= listing.count() {
+        return Picked::default();
+    }
+    let from = listing.from.get().or(listing.at()).unwrap_or(to);
     let up_to = from.min(to)..from.max(to) + 1;
-    let mut chosen = rows.chosen();
+    let mut chosen = listing.chosen();
     match how {
         How::Only => chosen = Ranges::of(to..to + 1),
         How::Toggle => chosen.toggle(to),
@@ -455,25 +547,25 @@ pub(crate) fn pick<L: Listed>(list: &Rc<L>, ui: &mut Ui, to: usize, how: How) ->
         How::Add => chosen.add(up_to),
     }
     let stays = matches!(how, How::Extend | How::Add);
-    let before = rows.selected();
-    rows.at.set(Some(to));
-    rows.from.set(Some(if stays { from } else { to }));
+    let before = listing.selected();
+    listing.at.set(Some(to));
+    listing.from.set(Some(if stays { from } else { to }));
     let other = put(list, ui, chosen);
     reveal(list, ui, Some(to));
-    let now = rows.selected();
+    let now = listing.selected();
     Picked { to: now.filter(|_| now != before), rows: other }
 }
 
 /// A press on the row `to` with `modifiers`. Of several chosen rows that can be carried away it chooses that one at
 /// the release.
 pub(crate) fn press<L: Listed>(list: &Rc<L>, ui: &mut Ui, to: usize, modifiers: KeyModifiers) -> Picked {
-    let rows = list.rows();
-    let how = rows.how(modifiers);
-    rows.pending.set(None);
-    let is_one_of_several = rows.chosen.borrow().contains(to) && rows.chosen.borrow().len() > 1;
+    let listing = &list.rows().listing;
+    let how = list.rows().how(modifiers);
+    listing.pending.set(None);
+    let is_one_of_several = listing.chosen.borrow().contains(to) && listing.chosen.borrow().len() > 1;
     if how == How::Only && list.moves() && is_one_of_several {
-        let before = rows.at.replace(Some(to));
-        rows.pending.set(Some(to));
+        let before = listing.at.replace(Some(to));
+        listing.pending.set(Some(to));
         return Picked { to: (before != Some(to)).then_some(to), rows: false };
     }
     pick(list, ui, to, how)
@@ -482,16 +574,16 @@ pub(crate) fn press<L: Listed>(list: &Rc<L>, ui: &mut Ui, to: usize, modifiers: 
 /// The keys that go from row to row, with Shift too when several can be chosen, and the one that chooses all.
 /// None for another key.
 pub(crate) fn key<L: Listed>(list: &Rc<L>, ui: &mut Ui, key: &Key) -> Option<Picked> {
-    let rows = list.rows();
+    let listing = &list.rows().listing;
     let all = Key { name: "a".into(), command: true, ..Default::default() };
-    if rows.many.get() && rows.count.get() > 0 && key.is_press_of(&all) {
-        let before = rows.selected();
-        rows.at.set(rows.at.get().or(Some(0)));
-        let other = put(list, ui, Ranges::of(0..rows.count.get()));
-        let now = rows.selected();
+    if listing.many.get() && listing.count() > 0 && key.is_press_of(&all) {
+        let before = listing.selected();
+        listing.at.set(listing.at().or(Some(0)));
+        let other = put(list, ui, Ranges::of(0..listing.count()));
+        let now = listing.selected();
         return Some(Picked { to: now.filter(|_| now != before), rows: other });
     }
-    let (to, how) = rows.go(key)?;
+    let (to, how) = list.rows().go(key)?;
     Some(pick(list, ui, to, how))
 }
 

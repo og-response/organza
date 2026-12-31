@@ -4,12 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use organza::{Canvas, El, IconId, Key, Lasting, Local, PressEvent, Slot, Ui, canvas, div};
+use organza::{Canvas, El, IconId, Key, Lasting, Local, NodeId, PressEvent, Slot, Ui, canvas, div};
 
 use crate::Theme;
 use crate::callback::Callback;
 use crate::chosen::Ranges;
-use crate::rows::{self, Goal, How, Listed, Picked, Picture, Rows, Spot};
+use crate::kept::{Handle, Kept, OnPage};
+use crate::rows::{self, Goal, How, Listed, Listing, Picked, Picture, Rows, Spot};
 use crate::select::chevron;
 use crate::theme::DISABLED;
 use crate::value::Given;
@@ -112,16 +113,23 @@ fn flatten(items: Vec<TreeItem>, depth: usize, out: &mut Vec<Item>) {
 /// The ids of the items to move, and where they go.
 type Move = (Vec<usize>, TreePlace);
 
-struct State {
+/// What the app gave to a tree, and what the user did with it. It outlives the nodes, which are made anew for each page
+/// that the tree comes to.
+struct Source {
     theme: Given<Theme>,
     items: RefCell<Vec<Item>>,
     /// The items that no closed one hides.
     shown: RefCell<Vec<usize>>,
-    rows: Rows<Parts>,
+    listing: Rc<Listing>,
     on_select: RefCell<Option<Callback<usize>>>,
     on_select_items: RefCell<Option<Callback<Vec<usize>>>>,
     on_move: RefCell<Option<Callback<Move>>>,
     on_open: RefCell<Option<Callback<usize>>>,
+}
+
+struct State {
+    source: Rc<Kept<Source, State>>,
+    rows: Rows<Parts>,
 }
 
 /// The parts of a row.
@@ -148,7 +156,7 @@ struct Parts {
 /// assert_eq!(tree.selected(), Some(2));
 /// ```
 #[derive(Clone)]
-pub struct Tree(Rc<State>);
+pub struct Tree(Handle<Source, State>);
 
 impl Theme {
     /// A tree of `items`. Only the rows in view are nodes, so it serves tens of thousands. See [`Tree`].
@@ -156,10 +164,10 @@ impl Theme {
         let mut flat = Vec::new();
         flatten(items.into_iter().collect(), 0, &mut flat);
         let shown = shown(&flat);
-        Tree(Rc::new(State {
+        Tree(Handle::new(Source {
             theme: Given::new(self.clone()),
             items: RefCell::new(flat),
-            rows: Rows::new(self, ROW, INSET, shown.len(), None),
+            listing: Listing::new(shown.len(), None),
             shown: RefCell::new(shown),
             on_select: RefCell::default(),
             on_select_items: RefCell::default(),
@@ -183,7 +191,7 @@ fn shown(items: &[Item]) -> Vec<usize> {
 impl Tree {
     /// Calls `f` with the id of the item that the user selects, by a press or with the arrow keys.
     pub fn on_select(self, f: impl FnMut(&mut Ui, usize) + 'static) -> Tree {
-        *self.0.on_select.borrow_mut() = Some(Callback::new(f));
+        *self.0.get().on_select.borrow_mut() = Some(Callback::new(f));
         self
     }
 
@@ -195,8 +203,8 @@ impl Tree {
     /// Command-A selects all that show. [`Tree::on_select`] hears of the item
     /// that the user is at.
     pub fn on_select_items(self, f: impl FnMut(&mut Ui, Vec<usize>) + 'static) -> Tree {
-        self.0.rows.many.set(true);
-        *self.0.on_select_items.borrow_mut() = Some(Callback::new(f));
+        self.0.get().listing.many.set(true);
+        *self.0.get().on_select_items.borrow_mut() = Some(Callback::new(f));
         self
     }
 
@@ -209,13 +217,13 @@ impl Tree {
     /// or what is under it. Only what holds items, and a [`TreeItem::folder`],
     /// takes them in.
     pub fn on_move(self, mut f: impl FnMut(&mut Ui, Vec<usize>, TreePlace) + 'static) -> Tree {
-        *self.0.on_move.borrow_mut() = Some(Callback::new(move |ui: &mut Ui, (ids, place)| f(ui, ids, place)));
+        *self.0.get().on_move.borrow_mut() = Some(Callback::new(move |ui: &mut Ui, (ids, place)| f(ui, ids, place)));
         self
     }
 
     /// Calls `f` with the id of the item that the user opens, by a double press or with Enter, when it holds no others.
     pub fn on_open(self, f: impl FnMut(&mut Ui, usize) + 'static) -> Tree {
-        *self.0.on_open.borrow_mut() = Some(Callback::new(f));
+        *self.0.get().on_open.borrow_mut() = Some(Callback::new(f));
         self
     }
 
@@ -223,62 +231,70 @@ impl Tree {
     /// height. Up, Down, Home, End, Page Up and Page Down go through the rows.
     /// Right opens an item, or goes to the first one under it, and Left closes
     /// it, or goes to the one that holds it. A letter goes to the next row that
-    /// starts with it.
+    /// starts with it. A tree that leaves the page and comes back is as the user
+    /// left it.
     pub fn el(&self) -> El {
-        let (theme, shared) = (self.0.theme.get(), Local::of(&self.0));
+        let state = self.0.draw(State::new);
+        let (theme, shared) = (self.0.get().theme.get(), Local::of(&state));
         let (rows, keys) = (shared.clone(), shared.clone());
-        let view = rows::view(&*self.0, move |ui| rows::update(&rows.get(), ui))
+        let view = rows::view(&*state, move || rows.get())
             .focusable()
             .rounded(theme.radius)
             .focus_ring(theme.focus, 2., -2.)
             .on_key(move |ui, _, key| keys.get().key(ui, key));
         let moved = shared.clone();
-        let view = if self.0.moves() { rows::movable(move || moved.get(), view) } else { view };
-        theme.thumbed(&self.0.rows.view, view).local(&shared).min_w_0().min_h_0().disabled_opacity(DISABLED)
+        let view = if state.moves() { rows::movable(move || moved.get(), view) } else { view };
+        theme.thumbed(&state.rows.view, view).local(&shared).min_w_0().min_h_0().disabled_opacity(DISABLED)
     }
 
     /// Shows other items. An item that was there before, by its id, stays open or closed, and selected.
     pub fn set_items(&self, ui: &mut Ui, items: impl IntoIterator<Item = TreeItem>) {
         let mut flat = Vec::new();
         flatten(items.into_iter().collect(), 0, &mut flat);
-        let chosen = self.0.take(flat);
-        self.0.show(ui, chosen);
+        let chosen = self.0.get().take(flat);
+        self.page(ui).show(ui, chosen);
     }
 
     /// The id of the selected item. Of several it is the one that the user went to last.
     pub fn selected(&self) -> Option<usize> {
-        let at = *self.0.shown.borrow().get(self.0.rows.selected()?)?;
-        Some(self.0.items.borrow()[at].id)
+        let source = self.0.get();
+        let at = *source.shown.borrow().get(source.listing.selected()?)?;
+        Some(source.items.borrow()[at].id)
     }
 
     /// The ids of the selected items, from the top down.
     pub fn selected_items(&self) -> Vec<usize> {
-        let items = self.0.items.borrow();
-        self.0.chosen().all.iter().map(|&at| items[at].id).collect()
+        self.0.get().ids(&self.0.get().chosen().all)
     }
 
     /// Selects the items `ids` and no other ones, opens those that hold them
     /// and scrolls to the first of them. It calls neither `on_select` nor
     /// `on_select_items`. A tree without [`Tree::on_select_items`] takes the first one alone.
     pub fn select_items(&self, ui: &mut Ui, ids: impl IntoIterator<Item = usize>) {
-        let ids: HashSet<usize> = ids.into_iter().collect();
-        let mut all = self.0.find_all(&ids);
-        if !self.0.rows.many.get() {
+        let mut all = self.0.get().find_all(&ids.into_iter().collect());
+        if !self.0.get().listing.many.get() {
             all.truncate(1);
         }
-        self.0.open_to(&all);
-        self.0.show(ui, Chosen { at: all.first().copied(), all });
-        rows::reveal(&self.0, ui, self.0.rows.at());
+        self.choose(ui, all);
     }
 
     /// Selects the item `id`, opens those that hold it and scrolls it into
     /// view, or selects none. It does not call `on_select`.
     pub fn select(&self, ui: &mut Ui, id: Option<usize>) {
-        let at = id.and_then(|id| self.0.find(id));
-        let all = Vec::from_iter(at);
-        self.0.open_to(&all);
-        self.0.show(ui, Chosen { at, all });
-        rows::reveal(&self.0, ui, self.0.rows.at());
+        self.choose(ui, Vec::from_iter(id.and_then(|id| self.0.get().find(id))));
+    }
+
+    /// Selects the items at `all`, shows them and goes to the first one.
+    fn choose(&self, ui: &mut Ui, all: Vec<usize>) {
+        self.0.get().open_to(&all);
+        let page = self.page(ui);
+        page.show(ui, Chosen { at: all.first().copied(), all });
+        rows::reveal(&page, ui, page.rows.at());
+    }
+
+    /// The nodes that show it, or some that are on no page.
+    fn page(&self, ui: &Ui) -> Rc<State> {
+        self.0.page(ui, State::new)
     }
 }
 
@@ -291,7 +307,7 @@ struct Chosen {
     all: Vec<usize>,
 }
 
-impl State {
+impl Source {
     /// Holds `items` from now on, open or closed as they were before. Returns those that are selected.
     fn take(&self, items: Vec<Item>) -> Chosen {
         let chosen = self.chosen();
@@ -308,7 +324,7 @@ impl State {
 
     fn chosen(&self) -> Chosen {
         let shown = self.shown.borrow();
-        Chosen { at: self.at(), all: self.rows.chosen().iter().filter_map(|row| shown.get(row).copied()).collect() }
+        Chosen { at: self.at(), all: self.listing.chosen().iter().filter_map(|row| shown.get(row).copied()).collect() }
     }
 
     /// Opens what holds the items at `all`.
@@ -328,7 +344,7 @@ impl State {
 
     /// The place of the selected item among all.
     fn at(&self) -> Option<usize> {
-        self.shown.borrow().get(self.rows.at()?).copied()
+        self.shown.borrow().get(self.listing.at()?).copied()
     }
 
     fn find(&self, id: usize) -> Option<usize> {
@@ -340,14 +356,20 @@ impl State {
         (0..items.len()).filter(|&at| ids.contains(&items[at].id)).collect()
     }
 
-    /// Finds the rows again, with `chosen` selected. One that a closed item hides gives way to that.
-    fn show(self: &Rc<Self>, ui: &mut Ui, chosen: Chosen) {
+    /// Finds which items show, and returns the row of the one that the user is at and those of all that are `chosen`. One that
+    /// a closed item hides gives way to that.
+    fn find_shown(&self, chosen: Chosen) -> (Option<usize>, Ranges) {
         let shown = shown(&self.items.borrow());
         let row = |at: usize| shown.partition_point(|&item| item <= at).saturating_sub(1);
-        let (at, all) = (chosen.at.map(row), Ranges::from_rows(chosen.all.into_iter().map(row)));
-        let count = shown.len();
+        let rows = (chosen.at.map(row), Ranges::from_rows(chosen.all.into_iter().map(row)));
         self.shown.replace(shown);
-        rows::reset_to(self, ui, count, at, all);
+        rows
+    }
+
+    /// The ids of the items at `all`.
+    fn ids(&self, all: &[usize]) -> Vec<usize> {
+        let items = self.items.borrow();
+        all.iter().map(|&at| items[at].id).collect()
     }
 
     /// Whether the item can hold others, and whether it is open.
@@ -396,48 +418,6 @@ impl State {
         !(is_run && ends.contains(&at) && holder == self.holder(moved[0]))
     }
 
-    fn move_to(&self, ui: &mut Ui, place: TreePlace) {
-        if !self.would_move(place) {
-            return;
-        }
-        let (ids, place) = {
-            let items = self.items.borrow();
-            let place = match place {
-                TreePlace::Before(at) => TreePlace::Before(items[at].id),
-                TreePlace::After(at) => TreePlace::After(items[at].id),
-                TreePlace::Into(at) => TreePlace::Into(items[at].id),
-            };
-            (self.moved_items().into_iter().map(|at| items[at].id).collect(), place)
-        };
-        if let Some(on_move) = &*self.on_move.borrow() {
-            on_move.call(ui, (ids, place));
-        }
-    }
-
-    /// Moves the selected items one place down or up among those beside them, when all are held by the same one.
-    fn shift(&self, ui: &mut Ui, down: bool) {
-        let moved = self.moved_items();
-        let (Some(&first), Some(&last)) = (moved.first(), moved.last()) else { return };
-        let holder = self.holder(first);
-        if moved.iter().any(|&at| self.holder(at) != holder) {
-            return;
-        }
-        let place = {
-            let items = self.items.borrow();
-            let beside = |at: &usize| items[*at].depth == items[first].depth;
-            if down {
-                let end = holder.map_or(items.len(), |holder| items[holder].end);
-                Some(items[last].end).filter(|&next| next < end).map(TreePlace::After)
-            } else {
-                let start = holder.map_or(0, |holder| holder + 1);
-                (start..first).rev().find(beside).map(TreePlace::Before)
-            }
-        };
-        if let Some(place) = place {
-            self.move_to(ui, place);
-        }
-    }
-
     /// Where items that are let go at `spot` go, by the place of an item among all, and what shows that.
     fn place(&self, spot: Spot) -> Option<(TreePlace, Goal)> {
         let (items, shown) = (self.items.borrow(), self.shown.borrow());
@@ -471,14 +451,69 @@ impl State {
         }
         Some((TreePlace::After(after), line(row + 1, after)))
     }
+}
+
+impl State {
+    fn new(source: Rc<Kept<Source, State>>) -> State {
+        State { rows: Rows::new(&source.theme.get(), ROW, INSET, source.listing.clone()), source }
+    }
+
+    /// Finds the rows again, with `chosen` selected.
+    fn show(self: &Rc<Self>, ui: &mut Ui, chosen: Chosen) {
+        let (at, all) = self.source.find_shown(chosen);
+        let count = self.source.shown.borrow().len();
+        rows::reset_to(self, ui, count, at, all);
+    }
+
+    fn move_to(&self, ui: &mut Ui, place: TreePlace) {
+        if !self.source.would_move(place) {
+            return;
+        }
+        let (ids, place) = {
+            let items = self.source.items.borrow();
+            let place = match place {
+                TreePlace::Before(at) => TreePlace::Before(items[at].id),
+                TreePlace::After(at) => TreePlace::After(items[at].id),
+                TreePlace::Into(at) => TreePlace::Into(items[at].id),
+            };
+            (self.source.moved_items().into_iter().map(|at| items[at].id).collect(), place)
+        };
+        if let Some(on_move) = &*self.source.on_move.borrow() {
+            on_move.call(ui, (ids, place));
+        }
+    }
+
+    /// Moves the selected items one place down or up among those beside them, when all are held by the same one.
+    fn shift(&self, ui: &mut Ui, down: bool) {
+        let moved = self.source.moved_items();
+        let (Some(&first), Some(&last)) = (moved.first(), moved.last()) else { return };
+        let holder = self.source.holder(first);
+        if moved.iter().any(|&at| self.source.holder(at) != holder) {
+            return;
+        }
+        let place = {
+            let items = self.source.items.borrow();
+            let beside = |at: &usize| items[*at].depth == items[first].depth;
+            if down {
+                let end = holder.map_or(items.len(), |holder| items[holder].end);
+                Some(items[last].end).filter(|&next| next < end).map(TreePlace::After)
+            } else {
+                let start = holder.map_or(0, |holder| holder + 1);
+                (start..first).rev().find(beside).map(TreePlace::Before)
+            }
+        };
+        if let Some(place) = place {
+            self.move_to(ui, place);
+        }
+    }
 
     fn turn(self: &Rc<Self>, ui: &mut Ui, at: usize, open: bool) {
-        let before = self.chosen();
+        let before = self.source.chosen();
         let all = before.all.clone();
-        self.items.borrow()[at].open.set(open);
+        self.source.items.borrow()[at].open.set(open);
         self.show(ui, before);
         // What a closed item holds is not selected any more: that one is instead.
-        self.picked(ui, Picked { to: None, rows: self.chosen().all != all });
+        self.picked(ui, Picked { to: None, rows: self.source.chosen().all != all });
     }
 
     fn select(self: &Rc<Self>, ui: &mut Ui, row: usize) {
@@ -488,11 +523,11 @@ impl State {
 
     /// Turns a folder over, and tells the app of another item.
     fn open(self: &Rc<Self>, ui: &mut Ui, at: usize) {
-        let (folder, open) = self.folder(at);
+        let (folder, open) = self.source.folder(at);
         if folder {
             self.turn(ui, at, !open);
-        } else if let Some(on_open) = &*self.on_open.borrow() {
-            let id = self.items.borrow()[at].id;
+        } else if let Some(on_open) = &*self.source.on_open.borrow() {
+            let id = self.source.items.borrow()[at].id;
             on_open.call(ui, id);
         }
     }
@@ -506,19 +541,19 @@ impl State {
             self.shift(ui, down);
             return true;
         }
-        let (Some(row), Some(at)) = (self.rows.at(), self.at()) else { return false };
+        let (Some(row), Some(at)) = (self.rows.at(), self.source.at()) else { return false };
         if key.modifiers() != Default::default() {
             return false;
         }
-        let (folder, open) = self.folder(at);
+        let (folder, open) = self.source.folder(at);
         match key.name.as_str() {
             "enter" => self.open(ui, at),
             "right" if folder && !open => self.turn(ui, at, true),
-            "right" if self.items.borrow()[at].end > at + 1 => self.select(ui, row + 1),
+            "right" if self.source.items.borrow()[at].end > at + 1 => self.select(ui, row + 1),
             "left" if folder && open => self.turn(ui, at, false),
             "left" => {
                 let holder = {
-                    let (items, shown) = (self.items.borrow(), self.shown.borrow());
+                    let (items, shown) = (self.source.items.borrow(), self.source.shown.borrow());
                     (0..row).rev().find(|&up| items[shown[up]].depth < items[at].depth)
                 };
                 if let Some(holder) = holder {
@@ -528,7 +563,7 @@ impl State {
             "right" => {}
             letter if letter.chars().count() == 1 => {
                 let next = {
-                    let (items, shown) = (self.items.borrow(), self.shown.borrow());
+                    let (items, shown) = (self.source.items.borrow(), self.source.shown.borrow());
                     let starts = |&row: &usize| items[shown[row]].label.to_lowercase().starts_with(letter);
                     (row + 1..shown.len()).chain(0..row).find(starts)
                 };
@@ -542,22 +577,30 @@ impl State {
     }
 }
 
+impl OnPage for State {
+    fn node(&self) -> Option<NodeId> {
+        self.rows.view.get()
+    }
+}
+
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
-        self.moves() == next.moves()
+        self.source.fits(&next.source) && self.moves() == next.moves()
     }
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        Callback::go_on_any(&self.on_select, &next.on_select);
-        Callback::go_on_any(&self.on_select_items, &next.on_select_items);
-        Callback::go_on_any(&self.on_move, &next.on_move);
-        Callback::go_on_any(&self.on_open, &next.on_open);
-        let mut chosen = self.take(next.items.take());
-        if self.rows.many.replace(next.rows.many.get()) && !next.rows.many.get() {
-            chosen.all = Vec::from_iter(chosen.at);
+        let (this, new) = (&self.source, &next.source);
+        if !this.go_on(self, new, next) {
+            return;
         }
-        if self.theme.go_on(&next.theme) {
-            rows::renew(&**self, ui, next);
+        Callback::go_on_any(&this.on_select, &new.on_select);
+        Callback::go_on_any(&this.on_select_items, &new.on_select_items);
+        Callback::go_on_any(&this.on_move, &new.on_move);
+        Callback::go_on_any(&this.on_open, &new.on_open);
+        this.listing.chosen_by(&new.listing);
+        let chosen = this.take(new.items.take());
+        if this.theme.go_on(&new.theme) {
+            rows::renew(self, ui, next);
         }
         self.show(ui, chosen);
     }
@@ -570,10 +613,14 @@ impl Listed for State {
         &self.rows
     }
 
+    fn others(&self, ui: &Ui) -> Vec<Rc<State>> {
+        self.source.others(ui, self)
+    }
+
     fn make(&self) -> (El, Parts) {
         let (row, arrow, label) = (Slot::default(), Slot::default(), Slot::default());
         let parts = Parts { row, arrow, picture: Picture::default(), label };
-        let theme = self.theme.get();
+        let theme = self.source.theme.get();
         let ink = theme.muted;
         // It turns at once: a row shows other items as the view scrolls, and a slow turn would show then too.
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).slot(&parts.arrow).w(8.).h(5.);
@@ -590,7 +637,7 @@ impl Listed for State {
     }
 
     fn fill(&self, ui: &mut Ui, parts: &Parts, row: usize) {
-        let (items, shown) = (self.items.borrow(), self.shown.borrow());
+        let (items, shown) = (self.source.items.borrow(), self.source.shown.borrow());
         let Some(item) = shown.get(row).map(|&at| &items[at]) else { return };
         let (Some(node), Some(arrow), Some(label)) = (parts.row.get(), parts.arrow.get(), parts.label.get()) else {
             return;
@@ -599,7 +646,7 @@ impl Listed for State {
         let start = START + item.depth as f32 * INDENT;
         ui.set_style(node, |s| s.padding.left = organza::style::LengthPercentage::Length(start));
         ui.set_text(label, &item.label);
-        parts.picture.show(ui, node, self.theme.get().muted, item.icon, false);
+        parts.picture.show(ui, node, self.source.theme.get().muted, item.icon, false);
         ui.set_paint(arrow, |p| {
             p.opacity = if folder { 1. } else { 0. };
             p.transform.rotate = if item.open.get() { 0. } else { CLOSED };
@@ -610,41 +657,44 @@ impl Listed for State {
     fn press(self: &Rc<Self>, ui: &mut Ui, row: usize, press: PressEvent) {
         let picked = rows::press(self, ui, row, press.modifiers);
         self.picked(ui, picked);
-        let at = self.at();
+        let at = self.source.at();
         let Some(at) = at.filter(|_| press.modifiers == Default::default()) else { return };
         let pointed = {
-            let depth = self.items.borrow()[at].depth as f32;
+            let depth = self.source.items.borrow()[at].depth as f32;
             let left = self.rows.view.get().and_then(|view| ui.bounds(view)).map_or(0., |view| view.x);
             let x = press.pos.x - left - INSET - START - depth * INDENT;
             (0. ..ARROW).contains(&x)
         };
         // The arrow turns at once, and the rest of the row at a double press.
-        if (pointed && self.folder(at).0) || press.count == 2 {
+        if (pointed && self.source.folder(at).0) || press.count == 2 {
             self.open(ui, at);
         }
     }
 
     fn picked(&self, ui: &mut Ui, picked: Picked) {
-        let id = picked.to.and_then(|row| self.shown.borrow().get(row).copied()).map(|at| self.items.borrow()[at].id);
-        if let (Some(id), Some(on_select)) = (id, &*self.on_select.borrow()) {
+        let id = picked
+            .to
+            .and_then(|row| self.source.shown.borrow().get(row).copied())
+            .map(|at| self.source.items.borrow()[at].id);
+        if let (Some(id), Some(on_select)) = (id, &*self.source.on_select.borrow()) {
             on_select.call(ui, id);
         }
-        if let (true, Some(on_select_items)) = (picked.rows, &*self.on_select_items.borrow()) {
-            let ids = self.chosen().all.iter().map(|&at| self.items.borrow()[at].id).collect();
+        if let (true, Some(on_select_items)) = (picked.rows, &*self.source.on_select_items.borrow()) {
+            let ids = self.source.ids(&self.source.chosen().all);
             on_select_items.call(ui, ids);
         }
     }
 
     fn moves(&self) -> bool {
-        self.on_move.borrow().is_some()
+        self.source.on_move.borrow().is_some()
     }
 
     fn goal(&self, spot: Spot) -> Option<Goal> {
-        self.place(spot).filter(|&(place, _)| self.would_move(place)).map(|(_, goal)| goal)
+        self.source.place(spot).filter(|&(place, _)| self.source.would_move(place)).map(|(_, goal)| goal)
     }
 
     fn moved(self: &Rc<Self>, ui: &mut Ui, spot: Spot) {
-        if let Some((place, _)) = self.place(spot) {
+        if let Some((place, _)) = self.source.place(spot) {
             self.move_to(ui, place);
         }
     }
@@ -652,7 +702,10 @@ impl Listed for State {
 
 #[cfg(test)]
 mod tests {
-    use organza::{AccessNode, Key, KeyModifiers, Point, Role, Ui, div, point};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use organza::{AccessNode, Key, KeyModifiers, Point, Role, Ui, View, div, point};
 
     use super::{Tree, TreeItem, TreePlace};
     use crate::Theme;
@@ -681,6 +734,176 @@ mod tests {
     fn rows(ui: &Ui) -> String {
         let row = |n: AccessNode| if n.selected { format!(">{}", n.label) } else { n.label };
         nodes(ui).into_iter().map(row).collect::<Vec<_>>().join(" ")
+    }
+
+    /// A tree of 30 folders with 9 files each.
+    fn many(name: &str) -> Tree {
+        many_in(&Theme::light(), name)
+    }
+
+    fn many_in(theme: &Theme, name: &str) -> Tree {
+        let files = |of: usize| (1..10).map(move |i| TreeItem::new(of * 10 + i, format!("{name}{of}.{i}")));
+        theme.tree((1..31).map(|of| TreeItem::new(of * 10, format!("{name}{of}")).children(files(of))))
+    }
+
+    fn scrolled(ui: &Ui) -> Option<f32> {
+        ui.scroll_y(ui.access_tree().into_iter().find(|n| n.role == Role::List)?.id)
+    }
+
+    #[test]
+    fn a_tree_that_comes_back_to_the_page_is_as_the_user_left_it() {
+        let tree = many("a");
+        let mut ui = page(&tree);
+        tree.select(&mut ui, Some(125));
+        ui.prepare();
+        let (before, at, root) = (rows(&ui), scrolled(&ui), ui.root());
+        assert!(before.contains(">a12.5") && at > Some(0.));
+        ui.clear_children(root);
+        settle(&mut ui);
+        ui.append(root, div().flex_col().size_full().child(tree.el().h(200.)));
+        settle(&mut ui);
+        assert_eq!((rows(&ui), scrolled(&ui)), (before, at));
+        tab(&mut ui);
+        key(&mut ui, "left");
+        assert_eq!(tree.selected(), Some(120), "and it hears of keys");
+        ui.clear_children(root);
+        tree.select(&mut ui, Some(301));
+        ui.append(root, div().flex_col().size_full().child(tree.el().h(200.)));
+        settle(&mut ui);
+        assert!(rows(&ui).contains(">a30.1"), "what is selected meanwhile comes into view");
+    }
+
+    #[test]
+    fn a_tree_hears_its_handle_after_an_element_of_it_was_thrown_away() {
+        let tree = many("a");
+        let mut ui = page(&tree);
+        drop(tree.el());
+        tree.select(&mut ui, Some(11));
+        settle(&mut ui);
+        assert!(rows(&ui).starts_with("a1 >a1.1 "), "{}", rows(&ui));
+        drop(tree.el());
+        tree.set_items(&mut ui, [TreeItem::new(1, "new")]);
+        settle(&mut ui);
+        assert_eq!(rows(&ui), "new");
+    }
+
+    #[test]
+    fn of_two_trees_that_take_turns_in_one_place_each_keeps_its_items_and_what_is_open() {
+        let trees = [many("a"), many("b")];
+        let shown = trees.clone();
+        let view = View::new(0, move |&at: &usize, _: &View<usize>| {
+            div().flex_col().size_full().child(shown[at].el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        let turn = |ui: &mut Ui, to: usize| {
+            view.update(ui, |at| *at = to);
+            settle(ui);
+        };
+        trees[0].select(&mut ui, Some(11));
+        ui.prepare();
+        let first = rows(&ui);
+        assert!(first.starts_with("a1 >a1.1 a1.2 "));
+        turn(&mut ui, 1);
+        assert!(rows(&ui).starts_with("b1 b2 b3 "), "{}", rows(&ui));
+        assert_eq!((trees[0].selected(), trees[1].selected()), (Some(11), None));
+        trees[1].select(&mut ui, Some(20));
+        turn(&mut ui, 0);
+        assert_eq!((rows(&ui), trees[0].selected()), (first, Some(11)));
+        trees[1].set_items(&mut ui, [TreeItem::new(20, "new")]);
+        assert!(rows(&ui).starts_with("a1 "));
+        turn(&mut ui, 1);
+        assert_eq!(rows(&ui), ">new");
+    }
+
+    #[test]
+    fn a_tree_that_a_view_makes_anew_goes_on_and_answers_to_the_new_handle() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new("a", move |name: &&str, _: &View<&str>| {
+            let tree = many(name);
+            held.replace(Some(tree.clone()));
+            div().flex_col().size_full().child(tree.el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        let tree = || last.borrow().clone().expect("a tree");
+        tree().select(&mut ui, Some(11));
+        for name in ["b", "c"] {
+            view.update(&mut ui, |now| *now = name);
+            settle(&mut ui);
+            assert!(rows(&ui).starts_with(&format!("{name}1 >{name}1.1 {name}1.2 ")), "{}", rows(&ui));
+            assert_eq!(tree().selected(), Some(11));
+        }
+        tree().select(&mut ui, Some(12));
+        assert!(rows(&ui).starts_with("c1 c1.1 >c1.2 "));
+    }
+
+    #[test]
+    fn a_tree_that_a_view_makes_anew_in_other_colours_stays_where_it_is_scrolled_to() {
+        let view = View::new(Theme::light(), |theme: &Theme, _: &View<Theme>| {
+            div().flex_col().size_full().child(many_in(theme, "a").el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        let list = ui.access_tree().into_iter().find(|n| n.role == Role::List).unwrap().id;
+        for (y, theme) in [(100., Theme::light()), (300., Theme::dark()), (200., Theme::light())] {
+            ui.scroll_to(list, y);
+            ui.prepare();
+            view.update(&mut ui, |now| *now = theme);
+            settle(&mut ui);
+            assert_eq!(scrolled(&ui), Some(y));
+        }
+    }
+
+    #[test]
+    fn a_tree_on_the_page_and_in_a_dialog_shows_each_change_in_both() {
+        let last = Rc::new(RefCell::new(None));
+        let held = last.clone();
+        let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+            let tree = many_in(theme, "a");
+            held.replace(Some(tree.clone()));
+            div().flex_col().child(tree.el().h(150.))
+        });
+        let mut ui = ui_with(view.el());
+        let tree = || last.borrow().clone().expect("a tree");
+        let root = ui.root();
+        ui.append(root, div().flex_col().child(tree().el().h(140.)));
+        settle(&mut ui);
+        let lists: Vec<_> = ui.access_tree().into_iter().filter(|n| n.role == Role::List).map(|n| n.id).collect();
+        for (list, y) in lists.iter().zip([140., 100.]) {
+            ui.scroll_to(*list, y);
+        }
+        settle(&mut ui);
+        tree().select(&mut ui, Some(70));
+        // The rows are made anew in other colours. Each list stays where it is.
+        view.update(&mut ui, |now| *now = Theme::dark());
+        settle(&mut ui);
+        assert_eq!(lists.iter().map(|&list| ui.scroll_y(list).unwrap()).collect::<Vec<_>>(), [140., 100.]);
+        let chosen = nodes(&ui).into_iter().filter(|n| n.selected).map(|n| ui.paint(n.id).unwrap().bg);
+        assert_eq!(chosen.collect::<Vec<_>>(), [Theme::dark().pressed; 2]);
+        ui.set_viewport(organza::size(300., 280.), 1.);
+        tree().set_items(&mut ui, items());
+        settle(&mut ui);
+        let twice = |ui: &Ui, rows: &[&str]| {
+            let seen: Vec<_> =
+                nodes(ui).into_iter().map(|n| if n.selected { format!(">{}", n.label) } else { n.label }).collect();
+            let both: Vec<_> = rows.iter().flat_map(|&row| [row, row]).collect();
+            assert_eq!(seen, both);
+        };
+        twice(&ui, &["src", "ui", "main.rs", "tests", "README.md"]);
+        tree().select(&mut ui, Some(7));
+        settle(&mut ui);
+        twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
+        // The user closes the folder in one of them.
+        for (list, rows) in lists.iter().zip([["src", "ui", "main.rs", ">tests", "README.md"]; 2]) {
+            ui.focus(*list);
+            key(&mut ui, "left");
+            key(&mut ui, "left");
+            settle(&mut ui);
+            twice(&ui, &rows);
+            key(&mut ui, "right");
+            key(&mut ui, "right");
+            settle(&mut ui);
+            twice(&ui, &["src", "ui", "main.rs", "tests", ">all.rs", "README.md"]);
+        }
     }
 
     #[test]
@@ -857,6 +1080,53 @@ mod tests {
         press(ui, from);
         move_to(ui, to);
         release(ui, to);
+    }
+
+    #[test]
+    fn several_items_on_the_page_and_in_a_dialog_are_selected_and_hidden_in_both_and_stay_for_a_page_later() {
+        let (all, moves) = (Log::default(), Log::default());
+        let log = moves.clone();
+        let tree = Theme::light()
+            .tree(items())
+            .on_select_items(logging(&all))
+            .on_move(move |_, ids, place| log.borrow_mut().push((ids, place)));
+        let place = || div().h(150.).flex_col().child(tree.el().flex_1());
+        let mut ui = ui_with(div().size_full().flex_col().children([place(), place()]));
+        ui.set_viewport(organza::size(300., 300.), 1.);
+        settle(&mut ui);
+        let both = |ui: &Ui, wanted: &str| {
+            let seen = |upper: bool| {
+                let here = nodes(ui).into_iter().filter(|n| (n.bounds.y < 150.) == upper);
+                let row = |n: AccessNode| if n.selected { format!(">{}", n.label) } else { n.label };
+                here.map(row).collect::<Vec<_>>().join(" ")
+            };
+            assert_eq!([seen(true), seen(false)], [wanted, wanted]);
+        };
+        let at = |place: f32, row: f32| point(120., place * 150. + super::INSET + (row + 0.5) * super::ROW);
+        click(&mut ui, at(0., 2.));
+        ui.set_modifiers(COMMAND);
+        click(&mut ui, at(1., 4.));
+        click(&mut ui, at(0., 0.));
+        ui.set_modifiers(KeyModifiers::default());
+        both(&ui, ">src ui >main.rs tests >README.md");
+        all.borrow_mut().clear();
+        // The user closes what holds one of them.
+        key(&mut ui, "left");
+        settle(&mut ui);
+        both(&ui, ">src tests >README.md");
+        assert_eq!(*all.borrow(), [vec![1, 8]]);
+        // They are carried in the second place.
+        press(&mut ui, at(1., 2.));
+        move_to(&mut ui, at(1., 1.));
+        release(&mut ui, at(1., 1.));
+        assert_eq!(*moves.borrow(), [(vec![1, 8], TreePlace::Into(6))]);
+        both(&ui, ">src tests >README.md");
+        let root = ui.root();
+        ui.clear_children(root);
+        tree.set_items(&mut ui, items());
+        ui.append(root, div().size_full().flex_col().children([place(), place()]));
+        settle(&mut ui);
+        both(&ui, ">src tests >README.md");
     }
 
     #[test]
