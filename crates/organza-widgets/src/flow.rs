@@ -7,7 +7,7 @@ use std::time::Duration;
 use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{
     Anchor, AnchorAlign, Canvas, Color, El, FONT_SEMIBOLD, Handler, IconId, Key, Lasting, Local, NodeId, Overlay,
-    Point, Rect, Role, Slot, Transform, Ui, canvas, div, icon, point, size, text,
+    Point, Rect, Role, Size, Slot, Transform, Ui, canvas, div, icon, point, size, text,
 };
 
 use crate::callback::Callback;
@@ -62,7 +62,8 @@ impl FlowItem {
         FlowItem { name: name.into(), opens: Opens::Panel(Box::new(content)) }
     }
 
-    /// A name that opens a panel with links, in two columns from five on. A press on one closes the panel.
+    /// A name that opens a panel with links, in two columns from five on where the window has the room. A press on one
+    /// closes the panel.
     pub fn links(name: impl Into<String>, links: impl IntoIterator<Item = FlowLink>) -> FlowItem {
         FlowItem { name: name.into(), opens: Opens::Links(links.into_iter().collect()) }
     }
@@ -154,7 +155,11 @@ struct Flow {
     /// Where the panel begins under the names or ends over them, and which of these it is.
     base: Cell<f32>,
     is_above: Cell<bool>,
+    /// The size of the window that this place is for.
+    view: Cell<Size>,
+    /// The name under the pointer, and whether the pointer has come there and its panel is still to open.
     over: Cell<Option<usize>>,
+    has_come: Cell<bool>,
     is_in_panel: Cell<bool>,
     /// Whether the focus shows on a name, and in the panel.
     has_focus: [Cell<bool>; 2],
@@ -193,13 +198,21 @@ impl Flow {
     /// Opens the panel of a name, or closes the one that is open.
     fn turn_to(&self, ui: &mut Ui, item: Option<usize>, by: By) {
         if item.is_some() {
-            self.by.set(by);
+            self.hold(ui, by);
         } else {
+            // A pointer that stays on a name does not open it again.
+            self.has_come.set(false);
             self.light.get().into_iter().for_each(|light| ui.stop_timer(light));
         }
         if self.open.put(item) {
             self.show_open(ui);
         }
+    }
+
+    /// Says who holds the panel open from now on. One that came by itself under the pointer keeps no press from the page.
+    fn hold(&self, ui: &mut Ui, by: By) {
+        self.by.set(by);
+        self.overlay.get().into_iter().for_each(|overlay| ui.let_press_through(overlay, by == By::Pointer));
     }
 
     /// Brings what shows in line with which panel is open.
@@ -254,6 +267,7 @@ impl Flow {
             return;
         };
         let (Some(body), view) = (page.body.get(), ui.viewport()) else { return };
+        self.view.set(view);
         // As high as it likes to be, at first, and then as high as there is room.
         ui.set_style(body, |s| s.max_size.height = LengthPercentageAuto::Auto);
         ui.layout();
@@ -398,11 +412,13 @@ impl Flow {
 
     /// The pointer came to a name or left it.
     fn hover(&self, ui: &mut Ui, item: usize, on: bool) {
-        if ui.pointer_is_finger() {
+        // A finger rests on nothing, but the mouse has left the name once there is one.
+        if on && ui.pointer_is_finger() {
             return;
         }
         if on {
             self.over.set(Some(item));
+            self.has_come.set(true);
             self.wait(ui, if self.shown().is_some() { SWITCH } else { OPEN });
         } else if self.over.get() == Some(item) {
             self.over.set(None);
@@ -422,7 +438,7 @@ impl Flow {
     fn settle(&self, ui: &mut Ui) {
         if let Some(item) = self.over.get() {
             let item = Some(item).filter(|&item| self.has_panel(item));
-            if item != self.shown() {
+            if self.has_come.take() && item != self.shown() {
                 self.was_pressed.set(false);
                 self.turn_to(ui, item, By::Pointer);
             }
@@ -434,9 +450,27 @@ impl Flow {
             By::Keyboard => self.is_in_panel.get() || on_panel || on_names,
             By::Other => true,
         };
-        if !is_held && self.shown().is_some() {
-            self.turn_to(ui, None, By::Pointer);
+        if is_held || self.shown().is_none() {
+            return;
         }
+        if self.has_opened_more(ui) {
+            // Nobody says when that closes.
+            return self.wait(ui, CLOSE);
+        }
+        self.turn_to(ui, None, By::Pointer);
+    }
+
+    /// Whether something is open that was opened from the panel, such as the list of a select.
+    fn has_opened_more(&self, ui: &Ui) -> bool {
+        ui.overlays().into_iter().any(|mut overlay| {
+            while let Some(owner) = ui.overlay_owner(overlay) {
+                overlay = root_of(ui, owner);
+                if self.overlay.get() == Some(overlay) {
+                    return true;
+                }
+            }
+            false
+        })
     }
 
     /// A name is pressed, or Enter on it.
@@ -479,11 +513,8 @@ impl Flow {
         true
     }
 
-    fn is_in_overlay(&self, ui: &Ui, mut id: NodeId) -> bool {
-        while let Some(parent) = ui.parent(id) {
-            id = parent;
-        }
-        self.overlay.get() == Some(id)
+    fn is_in_overlay(&self, ui: &Ui, id: NodeId) -> bool {
+        self.overlay.get() == Some(root_of(ui, id))
     }
 
     fn go_to_name(&self, ui: &mut Ui, item: usize) {
@@ -546,14 +577,21 @@ impl Flow {
         true
     }
 
-    /// A press beside the panel, or Escape without the focus here.
+    /// A press beside the panel, Escape without the focus here, or another size of the window.
     fn dismiss(&self, ui: &mut Ui) {
+        if ui.viewport() != self.view.get() {
+            // It was made for the size before, and goes at once.
+            self.turn_to(ui, None, By::Other);
+            return self.close_now(ui);
+        }
         let at = ui.pointer().filter(|_| !ui.used_keyboard());
         let is_on = |ui: &Ui, p: Point, [name, _]: &[Slot; 2]| {
             name.get().and_then(|name| ui.drawn_bounds(name)).is_some_and(|b| b.contains(p))
         };
-        // A press on another name goes there.
         match at.and_then(|p| self.names.iter().position(|name| is_on(ui, p, name))) {
+            // The name hears of it by itself.
+            Some(_) if self.by.get() == By::Pointer => {}
+            // A press on another name goes there.
             Some(item) => self.press(ui, item),
             None => self.turn_to(ui, None, By::Other),
         }
@@ -580,6 +618,9 @@ impl Flow {
             .text_color(theme.text)
             .on_hover(move |ui, _, on| {
                 hovered.is_in_panel.set(on && !ui.pointer_is_finger());
+                if on && ui.pointer_is_finger() {
+                    hovered.hold(ui, By::Other);
+                }
                 if !on {
                     hovered.wait(ui, CLOSE);
                 }
@@ -596,17 +637,13 @@ impl Flow {
         let tip = tip.slot(&self.tip).access_hidden().ignore_pointer().absolute().left(0.).top(0.).w(TIP.0).h(TIP.1);
         // It has no size, so nothing of the page is under it but what the panel covers.
         let root = div().child(panel).child(tip);
-        let on_dismiss: Handler = Box::new(move |ui: &mut Ui, _| dismissed.dismiss(ui));
-        // The pointer leaves before it presses anything else, and nothing keeps that press from what it is for.
-        let on_dismiss = (self.by.get() != By::Pointer).then_some(on_dismiss);
-        let ends = on_dismiss.is_some();
+        let on_dismiss: Option<Handler> = Some(Box::new(move |ui: &mut Ui, _| dismissed.dismiss(ui)));
         let anchor = Anchor { node: bar, gap: 0., align: AnchorAlign::Start, match_width: false };
         let overlay = Overlay { owner: Some(bar), anchor: Some(anchor), on_dismiss, ..Default::default() };
         let overlay = ui.open_overlay(root, overlay);
-        if ends {
-            ui.dismiss_on_resize(overlay);
-        }
+        ui.dismiss_on_resize(overlay);
         self.overlay.set(Some(overlay));
+        self.hold(ui, self.by.get());
     }
 
     fn make_page(&self, item: usize) -> Page {
@@ -629,9 +666,10 @@ impl Flow {
     fn sheet(&self, ui: &Ui, page: &Page) -> El {
         let (theme, items) = (self.theme.get(), self.items.get());
         let FlowItem { name, opens } = &items[page.item];
+        let wide = (ui.viewport().w - 2. * EDGE - 2.).max(0.);
         let content = match opens {
             Opens::Panel(content) => div().p(16.).child(content()),
-            Opens::Links(links) => self.links(&theme, page, links),
+            Opens::Links(links) => self.links(&theme, page, links, wide),
             Opens::Nothing(_) => div(),
         };
         let me = self.me.clone();
@@ -641,10 +679,10 @@ impl Flow {
             .access_label(&**name)
             .relative()
             .flex_shrink_0()
+            .max_w(wide)
             .overflow_y_scroll()
             .child(content)
             .child(on_size(move |ui, _| me.upgrade().into_iter().for_each(|me| me.fit(ui))));
-        let wide = (ui.viewport().w - 2. * EDGE - 2.).max(0.);
         div().slot(&page.sheet).absolute().left(0.).top(0.).w(wide).flex_row().items_start().child(body)
     }
 
@@ -657,8 +695,12 @@ impl Flow {
         }
     }
 
-    fn links(&self, theme: &Theme, page: &Page, links: &[FlowLink]) -> El {
-        let columns = if links.len() > COLUMN { 2 } else { 1 };
+    /// The links of a name, in one column where the panel can not be `wide` enough for two.
+    fn links(&self, theme: &Theme, page: &Page, links: &[FlowLink], wide: f32) -> El {
+        const AROUND: f32 = 8.;
+        const BETWEEN: f32 = 4.;
+        let has_two = links.len() > COLUMN && 2. * (WIDTH + AROUND) + BETWEEN <= wide;
+        let columns = if has_two { 2 } else { 1 };
         let rows = links.len().div_ceil(columns).max(1);
         let clear = Color::TRANSPARENT;
         let link = |i: usize| {
@@ -679,7 +721,7 @@ impl Flow {
                 .role(Role::Link)
                 .access_label(&*link.name)
                 .when(!link.words.is_empty(), |el| el.access_help(&*link.words))
-                .w(WIDTH)
+                .w(WIDTH.min(wide - 2. * AROUND).max(0.))
                 .items_start()
                 .gap(12.)
                 .p(10.)
@@ -699,8 +741,16 @@ impl Flow {
             let links = (column * rows..((column + 1) * rows).min(links.len())).map(link);
             div().flex_col().gap(2.).children(links.collect::<Vec<_>>())
         };
-        div().p(8.).flex_row().items_start().gap(4.).children((0..columns).map(column).collect::<Vec<_>>())
+        div().p(AROUND).flex_row().items_start().gap(BETWEEN).children((0..columns).map(column).collect::<Vec<_>>())
     }
+}
+
+/// The page or the overlay that a node is in.
+fn root_of(ui: &Ui, mut id: NodeId) -> NodeId {
+    while let Some(parent) = ui.parent(id) {
+        id = parent;
+    }
+    id
 }
 
 /// A small roof that joins the panel to its name.
@@ -747,8 +797,9 @@ impl Theme {
     /// Names in a row, as at the top of a site, that open a panel each: when the pointer comes to one, or by a press. It is
     /// one panel for all of them. When the pointer goes on to another name, the panel flows there, takes the size of what
     /// belongs to that, and its content slides along. A light behind the names goes with the pointer. The panel closes when
-    /// the pointer leaves both, by a press elsewhere, and by Escape. It opens over the names where there is no room under
-    /// them.
+    /// the pointer leaves both, by a press elsewhere, by Escape, and when the window gets another size. A list that is
+    /// opened from the panel, such as that of a select, belongs to it. The panel opens over the names where there is no
+    /// room under them, and is never wider than the window.
     ///
     /// The names are one stop of Tab. The left and right arrow keys go from one to another, Enter and the down arrow key
     /// open the panel and go into it, and Escape goes back. `open` says which name is open, `None` at first; give it a
@@ -791,7 +842,9 @@ impl Theme {
             look: Cell::default(),
             base: Cell::new(0.),
             is_above: Cell::new(false),
+            view: Cell::default(),
             over: Cell::new(None),
+            has_come: Cell::new(false),
             is_in_panel: Cell::new(false),
             has_focus: Default::default(),
             by: Cell::new(By::Other),
@@ -900,10 +953,17 @@ mod tests {
 
     /// The menu at the top of a page of 700 by 400 px, or near its bottom.
     fn film_at(top: f32) -> Parts {
+        film_of(top, 700., items)
+    }
+
+    /// A menu of other names on a page that is `wide`, in which all else is a button.
+    fn film_of(top: f32, wide: f32, items: impl Fn(&Theme, &Log<String>) -> Vec<FlowItem>) -> Parts {
         let (theme, open, log) = (Theme::light(), Value::new(None), Log::default());
         let menu = theme.flow_menu(items(&theme, &log), &open).access_label("Main");
-        let mut film = Film::of(div().w(700.).h(400.).p(20.).pt(top).flex_col().items_start().child(menu));
-        film.ui.set_viewport(organza::size(700., 400.), 1.);
+        let pressed = log.clone();
+        let page = div().w(wide).h(400.).p(20.).pt(top).flex_col().items_start().child(menu);
+        let mut film = Film::of(page.on_click(move |_, _| pressed.borrow_mut().push("Page".into())));
+        film.ui.set_viewport(organza::size(wide, 400.), 1.);
         film.rest();
         (film, open, log)
     }
@@ -1046,6 +1106,128 @@ mod tests {
         click(&mut film.ui, AWAY);
         film.rest();
         assert_eq!((open.get(), film.ui.overlays().len(), log.borrow().len()), (None, 0, 0));
+    }
+
+    #[test]
+    fn a_finger_closes_a_panel_that_the_mouse_has_opened() {
+        let (mut film, open, _) = film();
+        for goes_on in [false, true] {
+            film.ui.set_pointer_is_finger(false);
+            point_to(&mut film, "Company");
+            film.go(0.5);
+            assert_eq!(open.get(), Some(1));
+            film.ui.set_pointer_is_finger(true);
+            if goes_on {
+                let news = on(&film, "News");
+                click(&mut film.ui, news);
+                film.go(1.);
+                assert_eq!(open.get(), Some(2), "the finger holds it now, and rests nowhere");
+            }
+            click(&mut film.ui, AWAY);
+            film.rest();
+            assert_eq!((open.get(), film.ui.overlays().len()), (None, 0));
+        }
+        // One in the panel keeps it open.
+        film.ui.set_pointer_is_finger(false);
+        point_to(&mut film, "News");
+        film.go(0.5);
+        film.ui.set_pointer_is_finger(true);
+        let read = on(&film, "Read");
+        click(&mut film.ui, read);
+        film.go(1.);
+        assert_eq!(open.get(), Some(2));
+    }
+
+    #[test]
+    fn escape_and_a_press_elsewhere_close_a_panel_under_the_pointer() {
+        let (mut film, open, log) = film();
+        point_to(&mut film, "Company");
+        film.go(0.5);
+        assert!(key(&mut film.ui, "escape"));
+        film.go(1.);
+        assert_eq!((open.get(), film.ui.overlays().len()), (None, 0), "nothing has the focus");
+        move_to(&mut film.ui, AWAY);
+        point_to(&mut film, "Company");
+        film.go(0.5);
+        assert_eq!(open.get(), Some(1), "the pointer has come anew");
+        click(&mut film.ui, AWAY);
+        assert_eq!((open.get(), &*log.borrow()), (None, &vec!["Page".to_string()]), "the page hears the press too");
+        film.rest();
+        // With the focus in it, and the pointer on the name still.
+        tab(&mut film.ui);
+        point_to(&mut film, "Products");
+        film.go(0.5);
+        key(&mut film.ui, "enter");
+        assert_eq!(film.ui.focused(), find(&film.ui, "Boards"));
+        key(&mut film.ui, "escape");
+        film.go(1.);
+        assert_eq!((open.get(), film.ui.focused()), (None, find(&film.ui, "Products")));
+    }
+
+    #[test]
+    fn another_size_of_the_window_closes_the_panel_and_presses_nothing() {
+        let (mut film, open, log) = film();
+        let prices = on(&film, "Prices");
+        move_to(&mut film.ui, prices);
+        click(&mut film.ui, prices);
+        open.set(&mut film.ui, Some(1));
+        film.go(0.5);
+        film.ui.set_viewport(organza::size(690., 400.), 1.);
+        film.go(0.5);
+        assert_eq!((open.get(), film.ui.overlays().len()), (None, 0));
+        assert_eq!(*log.borrow(), ["Prices"], "pressed once, by the user");
+    }
+
+    #[test]
+    fn the_list_of_a_select_belongs_to_the_panel() {
+        let chosen = Value::new(0);
+        let (mut film, open, _) = film_of(20., 700., |theme, _| {
+            let (theme, chosen) = (theme.clone(), chosen.clone());
+            let names = ["Asia", "Africa", "Europe", "America", "Oceania", "All"];
+            vec![FlowItem::new("Region", move || {
+                theme.select(&names, &chosen, |_, _| {}).access_label("Where").w(120.)
+            })]
+        });
+        point_to(&mut film, "Region");
+        film.go(0.5);
+        let field = on(&film, "Where");
+        move_to(&mut film.ui, field);
+        click(&mut film.ui, field);
+        film.go(0.5);
+        let last = on(&film, "All");
+        assert!(!panel(&film.ui).unwrap().contains(last), "the list goes past the panel");
+        move_to(&mut film.ui, last);
+        film.go(2.);
+        assert_eq!((open.get(), film.ui.overlays().len()), (Some(0), 2));
+        click(&mut film.ui, last);
+        assert_eq!(chosen.get(), 5);
+        film.go(1.);
+        assert_eq!((open.get(), film.ui.overlays().len()), (None, 0), "the pointer is not in the panel now");
+        film.rest();
+        assert_eq!(film.ui.next_wake(), None);
+    }
+
+    #[test]
+    fn the_panel_is_never_wider_than_the_window() {
+        let long = "One who reads this on a small screen wants to see all of what it says, and not only how it begins.";
+        for (wide, w) in [(400., WIDTH + 18.), (240., 240. - 2. * EDGE)] {
+            let (mut film, _, _) = film_of(20., wide, |theme, log| {
+                let mut items = items(theme, log);
+                items.truncate(1);
+                items.push(FlowItem::new("Words", move || text(long)));
+                items
+            });
+            point_to(&mut film, "Products");
+            film.go(1.);
+            let links = panel(&film.ui).unwrap();
+            assert!((links.w - w).abs() < 1. && links.right() <= wide - EDGE + 0.5, "{links:?}");
+            let (first, last) = (on(&film, "Boards"), on(&film, "Plans"));
+            assert!(first.x == last.x && last.y > first.y, "there is no room for two columns");
+            point_to(&mut film, "Words");
+            film.go(1.);
+            let words = panel(&film.ui).unwrap();
+            assert!((words.w - (wide - 2. * EDGE)).abs() < 1. && words.h > 60., "the text breaks: {words:?}");
+        }
     }
 
     #[test]
