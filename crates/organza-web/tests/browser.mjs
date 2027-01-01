@@ -122,7 +122,7 @@ class Tab {
 
   async key(key, code, modifiers = 0) {
     const text = key.length === 1 && !modifiers ? { text: key } : {}
-    const number = { Backspace: 8, Tab: 9, Enter: 13 }[key] ?? key.toUpperCase().charCodeAt(0)
+    const number = { Backspace: 8, Tab: 9, Enter: 13, Insert: 45 }[key] ?? key.toUpperCase().charCodeAt(0)
     for (const type of ['keyDown', 'keyUp']) {
       await this.ask('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: number, ...text })
     }
@@ -240,6 +240,13 @@ try {
   const short = value => (Number.isFinite(value) ? Number(value.toFixed(2)) : value)
   const values = async role => (await found(role)).map(({ value }) => short(value)).join()
   check('and what is in the fields', (await values('textbox')).endsWith('日本,Ada Lovelace'), await values('textbox'))
+  await tab.run(`{ const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', 'old')
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true })) }`)
+  await tab.key('Insert', 'Insert', 8)
+  check('Shift and Insert are for the browser, and paste no text from before', (await values('textbox')).endsWith('日本old,Ada Lovelace'),
+    await values('textbox'))
+  for (let i = 0; i < 3; i++) await tab.key('Backspace', 'Backspace')
   check('and where the sliders are', await values('slider') === '0,0.4,1', await values('slider'))
   const active = () => tab.run('document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.ariaLabel ?? ""')
   check('and which one has the keyboard', await active() === 'Name', await active())

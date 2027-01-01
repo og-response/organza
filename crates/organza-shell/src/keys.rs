@@ -113,6 +113,9 @@ pub fn typed_text(press: &KeyPress, modifiers: Modifiers) -> Option<String> {
 /// The edit that a press makes in a focused input, if any. Page Up and Page
 /// Down are not edits: they go to the Ui.
 pub fn edit_command(press: &KeyPress, modifiers: Modifiers) -> Option<EditCommand> {
+    if press.key == KeyName::Named("insert") {
+        return insert_edit(modifiers, cfg!(target_vendor = "apple"));
+    }
     if modifiers.control && !is_altgr(press, modifiers) {
         return control_edit(name_of(&press.key), modifiers.shift);
     }
@@ -130,6 +133,17 @@ pub fn edit_command(press: &KeyPress, modifiers: Modifiers) -> Option<EditComman
         "enter" => EditCommand::Enter,
         _ => return None,
     })
+}
+
+/// The edit of Insert: with Control it copies and with Shift it pastes, but not
+/// on a system of Apple. Alone it is none, and goes to the Ui.
+fn insert_edit(held: Modifiers, apple: bool) -> Option<EditCommand> {
+    match (held.control, held.shift) {
+        _ if apple || held.alt => None,
+        (true, false) => Some(EditCommand::Copy),
+        (false, true) => Some(EditCommand::Paste),
+        _ => None,
+    }
 }
 
 /// The edit of a Control key: the clipboard, undo and redo, and moves by word
@@ -265,6 +279,24 @@ mod tests {
         assert_eq!(edit_command(&typed_key("v"), control()), Some(EditCommand::Paste));
         assert_eq!(edit_command(&typed_key("z"), control()), Some(EditCommand::Undo));
         assert_eq!(edit_command(&typed_key("y"), control()), Some(EditCommand::Redo));
+    }
+
+    #[test]
+    fn insert_copies_with_control_and_pastes_with_shift_but_not_on_a_system_of_apple() {
+        let shift = Modifiers { shift: true, ..Default::default() };
+        let edits = [
+            (Modifiers::default(), None),
+            (control(), Some(EditCommand::Copy)),
+            (shift, Some(EditCommand::Paste)),
+            (Modifiers { control: true, ..shift }, None),
+            (Modifiers { alt: true, ..control() }, None),
+            (Modifiers { alt: true, ..shift }, None),
+        ];
+        for (held, edit) in edits {
+            assert_eq!(insert_edit(held, false), edit, "{held:?}");
+            assert_eq!(insert_edit(held, true), None, "{held:?}");
+            assert_eq!(edit_command(&named("insert"), held), edit.filter(|_| !cfg!(target_vendor = "apple")));
+        }
     }
 
     #[test]

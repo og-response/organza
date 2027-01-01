@@ -32,6 +32,9 @@ are new. Until 1.0 a second number, such as 0.2, may change names that an app us
 
 This list was kept while Organza had no release.
 
+- `insert` is a name of a key, as `delete` is: for `Key`, the shortcuts of menus and `Keymap`, and in a terminal. In a text input
+  on Windows and Linux Control-Insert copies and Shift-Insert pastes, and Insert alone goes to `App::key`. macOS gives Insert
+  of a keyboard for a PC the code and the character of Help, and no press has the name there.
 - Widgets: `Rolyn`, a second look for an app, in six colours by day and by night: cards without a border, round controls, and a main
   button in the colour of the words. `control_radius`, `main_button`, `has_borders` and `control_fill` of `Theme` make that shape in
   any theme, so a theme that is written out in full needs them. Every widget has a form without borders, from tabs, tables and

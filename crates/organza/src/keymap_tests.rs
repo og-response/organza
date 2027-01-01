@@ -74,7 +74,7 @@ fn parse_errors_name_what_is_wrong() {
 fn display_writes_modifiers_in_a_fixed_order_and_parses_back_to_an_equal_key() {
     assert_eq!(key("cmd-shift-alt-ctrl-p").to_string(), "ctrl-alt-shift-cmd-p");
     assert_eq!(key("escape").to_string(), "escape");
-    for text in ["A", "cmd-P", "cmd--", "ctrl-alt-shift-cmd-pagedown", "shift-tab", "-", "alt-é"] {
+    for text in ["A", "cmd-P", "cmd--", "ctrl-alt-shift-cmd-pagedown", "shift-insert", "shift-tab", "-", "alt-é"] {
         let k = key(text);
         assert_eq!(key(&k.to_string()), k);
     }
@@ -278,6 +278,10 @@ fn rule_7_a_focused_text_input_takes_first_keys_without_cmd_or_ctrl_and_the_edit
     assert!(map.press(&mut ui, &key("cmd-f")));
     assert!(map.press(&mut ui, &key("ctrl-g")));
     assert_eq!(*hits.borrow(), ["cmd-f", "ctrl-g"]);
+    let map = logging(&["insert", "shift-insert", "cmd-insert"], &hits);
+    assert!(!map.press(&mut ui, &key("insert")) && !map.press(&mut ui, &key("shift-insert")));
+    let copies = !cfg!(target_vendor = "apple");
+    assert_eq!(map.press(&mut ui, &key("cmd-insert")), !copies, "it copies on Windows and Linux alone");
 }
 
 #[test]

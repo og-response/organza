@@ -108,7 +108,8 @@ pub fn key_for_selector(selector: &str) -> Option<Key> {
 }
 
 /// The name a key has in `Key`: the names of the keys that have one, and
-/// otherwise `character`.
+/// otherwise `character`. Insert of a keyboard for a PC has none: the system gives
+/// it the code 114 and the character of Help.
 pub fn key_name(key_code: u16, character: &str) -> String {
     let named = match key_code {
         48 => "tab",
@@ -333,6 +334,7 @@ mod tests {
         assert_eq!(key_name(119, "\u{f72b}"), "end");
         assert_eq!(key_name(116, "\u{f72c}"), "pageup");
         assert_eq!(key_name(121, "\u{f72d}"), "pagedown");
+        assert_eq!(key_name(114, "\u{f746}"), "\u{f746}", "Help, and Insert of a keyboard for a PC");
         assert_eq!(key_name(12, "q"), "q");
     }
 

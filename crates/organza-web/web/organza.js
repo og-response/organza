@@ -540,6 +540,8 @@ class Events {
       let [name, keys] = [event.key, held(event)]
       // The browser gives what is pasted only with its own event.
       if ((keys & 2) && name.toLowerCase() === 'v') return
+      // So it does with Shift and Insert. On a Mac no app hears of Insert, and it neither copies nor pastes.
+      if (name === 'Insert' && (isMac || keys === 1)) return
       if (isMac) [name, keys] = macKey(name, keys, event)
       // These keys made the character. Held with it they would be a shortcut.
       const isMade = isMac ? event.altKey && !event.metaKey && !event.ctrlKey : event.getModifierState('AltGraph')

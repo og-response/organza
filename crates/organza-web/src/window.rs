@@ -231,6 +231,7 @@ fn key(name: &str, modifiers: Modifiers) -> Option<KeyPress> {
         "ArrowDown" => "down",
         "Backspace" => "backspace",
         "Delete" => "delete",
+        "Insert" => "insert",
         "Home" => "home",
         "End" => "end",
         "PageUp" => "pageup",
@@ -481,6 +482,7 @@ mod tests {
         assert_eq!(typed(input), "Hi ");
         give("F5");
         assert_eq!(organza_key(0), 0);
+        assert_eq!(key("Insert", Modifiers::default()).map(|press| press.key), Some(KeyName::Named("insert")));
         give("Unidentified");
         assert_eq!(organza_key(0), 0);
         give("there");

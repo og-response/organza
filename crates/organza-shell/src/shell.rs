@@ -873,6 +873,56 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_vendor = "apple"))]
+    fn control_insert_and_shift_insert_do_what_control_c_and_v_do() {
+        /// Presses each key with what is held. Returns the text of the focused input then, and what the clipboard has.
+        fn after(input: organza::El, presses: [(Modifiers, KeyPress); 4]) -> (String, Option<String>) {
+            let mut shell = empty();
+            shell.ui().copy_text("before");
+            let root = shell.ui().root();
+            let input = shell.ui().append(root, input.w(200.).h(40.)).expect("appended");
+            shell.ui().focus(input);
+            for (held, press) in presses {
+                shell.modifiers(held);
+                assert!(shell.key(&press), "the input has it");
+            }
+            (text_of(&mut shell, input), shell.ui().copied_text())
+        }
+
+        let refuses =
+            || text_input("abc").on_edit(|_, _, edit| !matches!(edit, EditCommand::Copy | EditCommand::Move(..)));
+        type Input = fn() -> organza::El;
+        let inputs: [(Input, &str, &str); 3] = [
+            (|| text_input("abc"), "abcc", "c"),
+            (|| text_input("abc").password(), "abcbefore", "before"),
+            (refuses, "abc", "c"),
+        ];
+        for (input, text, copied) in inputs {
+            // The last letter is selected and copied, and pasted after itself.
+            let presses =
+                |copy, paste| [(SHIFT, named("left")), (control(), copy), (Modifiers::default(), named("end")), paste];
+            let usual = after(input(), presses(character("c"), (control(), character("v"))));
+            let insert = after(input(), presses(named("insert"), (SHIFT, named("insert"))));
+            assert_eq!(insert, usual);
+            assert_eq!(insert, (text.to_string(), Some(copied.to_string())));
+        }
+    }
+
+    #[test]
+    fn insert_alone_changes_no_input_and_goes_to_the_app() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut shell = shell_with(div().size_full(), Box::new(Recorder { seen: seen.clone() }), Vec::new());
+        let root = shell.ui().root();
+        let input = shell.ui().append(root, text_input("abc").w(200.).h(40.)).expect("appended");
+        shell.ui().focus(input);
+        shell.key(&named("home"));
+        assert!(!shell.key(&named("insert")));
+        shell.key(&character("x"));
+        assert_eq!(text_of(&mut shell, input), "xabc", "there is no mode that writes over");
+        assert_eq!(*seen.borrow(), ["insert"]);
+    }
+
+    #[test]
     fn control_z_undoes_and_control_shift_z_or_y_redoes() {
         let (mut shell, input) = with_input("");
         for c in ["a", "b"] {

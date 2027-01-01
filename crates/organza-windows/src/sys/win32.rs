@@ -443,6 +443,7 @@ pub(crate) const VK_LEFT: u16 = 0x25;
 pub(crate) const VK_UP: u16 = 0x26;
 pub(crate) const VK_RIGHT: u16 = 0x27;
 pub(crate) const VK_DOWN: u16 = 0x28;
+pub(crate) const VK_INSERT: u16 = 0x2d;
 pub(crate) const VK_DELETE: u16 = 0x2e;
 pub(crate) const VK_F1: u16 = 0x70;
 pub(crate) const VK_F10: u16 = 0x79;

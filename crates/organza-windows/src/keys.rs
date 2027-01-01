@@ -36,6 +36,8 @@ fn named(key: u16) -> Option<&'static str> {
         VK_DOWN => "down",
         VK_BACK => "backspace",
         VK_DELETE => "delete",
+        // The number pad without Num Lock has it too.
+        VK_INSERT => "insert",
         VK_HOME => "home",
         VK_END => "end",
         VK_PRIOR => "pageup",
@@ -237,6 +239,7 @@ mod tests {
             (VK_PRIOR, "pageup"),
             (VK_RETURN, "enter"),
             (VK_BACK, "backspace"),
+            (VK_INSERT, "insert"),
             (VK_SPACE, "space"),
             (VK_F1, "f1"),
             (VK_F10, "f10"),

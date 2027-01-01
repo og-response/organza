@@ -29,6 +29,7 @@ fn named(symbol: u32) -> Option<&'static str> {
         0xff54 | 0xff99 => "down",
         0xff08 => "backspace",
         0xffff | 0xff9f => "delete",
+        0xff63 | 0xff9e => "insert",
         0xff50 | 0xff95 => "home",
         0xff57 | 0xff9c => "end",
         0xff55 | 0xff9a => "pageup",
@@ -118,6 +119,7 @@ mod tests {
     const SHIFT: u32 = 1;
     const CONTROL: u32 = 4;
     const ALT: u32 = 8;
+    const NUM_LOCK: u32 = 16;
 
     /// A keyboard with the layouts of the US and of Russia.
     fn keyboard() -> Keyboard {
@@ -147,6 +149,8 @@ mod tests {
         assert_eq!(press(&mut keyboard, 0, 0, 113).0, "<left>");
         assert_eq!(press(&mut keyboard, SHIFT, 0, 23).0, "<tab>");
         assert_eq!([67, 71, 96].map(|code| press(&mut keyboard, 0, 0, code).0), ["<f1>", "<f5>", "<f12>"]);
+        assert_eq!([118, 90].map(|code| press(&mut keyboard, 0, 0, code)), [(); 2].map(|()| ("<insert>".into(), None)));
+        assert_eq!(press(&mut keyboard, NUM_LOCK, 0, 90), ("0".into(), some("0")), "the number pad with Num Lock");
         assert!(keyboard.press(50).is_none(), "Shift itself is no key of the page");
     }
 
