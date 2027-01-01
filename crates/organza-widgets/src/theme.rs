@@ -56,6 +56,9 @@ pub struct Theme {
     /// Whether cards, buttons and fields have a border. Without one a card lies on a soft shadow and is rounder, and
     /// buttons and fields are filled with the `pressed` colour. Menus, dialogs and tables keep theirs.
     pub has_borders: bool,
+    /// The fill of a button or a field at rest. None gives the one that goes with [`Theme::has_borders`]. See
+    /// [`Theme::on_page`].
+    pub control_fill: Option<Color>,
 }
 
 /// The height of a control in the built-in themes. The sizes of rows are given for it.
@@ -93,6 +96,7 @@ impl Theme {
             control_radius: None,
             main_button: None,
             has_borders: true,
+            control_fill: None,
         }
     }
 
@@ -118,6 +122,7 @@ impl Theme {
             control_radius: None,
             main_button: None,
             has_borders: true,
+            control_fill: None,
         }
     }
 
@@ -132,6 +137,22 @@ impl Theme {
     /// ```
     pub fn compact(self) -> Theme {
         Theme { control: 28., text_size: 13., ..self }
+    }
+
+    /// The same theme for the controls that lie on the page itself and not on a card, such as those of a header. In a
+    /// theme without borders they are as white as a card there, as they would hardly show on a grey page else. In one
+    /// with borders nothing changes.
+    ///
+    /// ```
+    /// use organza_widgets::Rolyn;
+    ///
+    /// let theme = Rolyn::default().light();
+    /// let header = theme.toolbar().child(theme.clone().on_page().button("Share"));
+    /// # let _ = header;
+    /// ```
+    pub fn on_page(self) -> Theme {
+        let fill = if self.has_borders { self.control_fill } else { Some(self.surface) };
+        Theme { control_fill: fill, ..self }
     }
 
     /// The height of a control with one line of text, in whole pixels.
@@ -151,15 +172,16 @@ impl Theme {
 
     /// The fill of a button or a field at rest, under the pointer and while it is held down.
     pub(crate) fn resting(&self) -> [Color; 3] {
-        if self.has_borders {
-            [self.surface, self.hover, self.pressed]
-        } else {
-            [0., 0.05, 0.1].map(|share| self.pressed.lerp(self.text, share))
+        if self.has_borders && self.control_fill.is_none() {
+            return [self.surface, self.hover, self.pressed];
         }
+        let fill = self.control_fill.unwrap_or(self.pressed);
+        [0., 0.05, 0.1].map(|share| fill.lerp(self.text, share))
     }
 
-    /// The border of a card, a button or a field.
-    pub(crate) fn edge(&self) -> Color {
+    /// The border of a card, a button or a field: [`Theme::border`], or nothing in a theme without borders. What floats
+    /// over the page, such as a menu, has a border in both.
+    pub fn edge(&self) -> Color {
         if self.has_borders { self.border } else { Color::TRANSPARENT }
     }
 
@@ -178,8 +200,19 @@ impl Theme {
         if self.has_borders { self.surface } else { Color::WHITE }
     }
 
-    pub(crate) fn card_radius(&self) -> f32 {
+    /// The corner radius of [`Theme::card`] and of a dialog.
+    pub fn card_radius(&self) -> f32 {
         self.radius + if self.has_borders { 4. } else { 12. }
+    }
+
+    /// The corner radius of what has its own content to scroll, such as a table or a code editor.
+    pub fn frame_radius(&self) -> f32 {
+        self.radius + if self.has_borders { 0. } else { 6. }
+    }
+
+    /// The fill of a bar across the window. Without borders the page goes on under it.
+    pub(crate) fn bar_fill(&self) -> Color {
+        if self.has_borders { self.surface } else { Color::TRANSPARENT }
     }
 
     /// What lifts a card without a border from the page. On a dark page a shadow does not show, and the lighter fill
@@ -197,9 +230,12 @@ impl Theme {
         self.accent.opacity(ON)
     }
 
-    /// The trough of a segmented control, and the pill on its chosen segment, which is the lighter one of the two.
+    /// The trough of a segmented control, and the pill on its chosen segment, which is the lighter one of the two. Of a
+    /// control on the page itself the trough is the capsule, without a second one under a white pill.
     pub(crate) fn trough_and_pill(&self) -> (Color, Color) {
-        if light(self.surface) > light(self.pressed) {
+        if let (false, Some(fill)) = (self.has_borders, self.control_fill) {
+            (fill, self.pressed)
+        } else if light(self.surface) > light(self.pressed) {
             (self.pressed, self.surface)
         } else if !self.has_borders {
             (self.pressed, self.pressed.lerp(self.text, 0.15))

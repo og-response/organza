@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use organza::style::Display;
 use organza::{
-    AccessValue, Canvas, Color, El, IconId, Lasting, Local, Menu, MenuItem, NodeId, Rect, Role, Slot, Ui, canvas, div,
-    icon,
+    AccessValue, Canvas, Color, Corners, El, IconId, Lasting, Local, Menu, MenuItem, NodeId, Rect, Role, Slot, Ui,
+    canvas, div, icon,
 };
 
 use crate::Theme;
@@ -49,8 +49,10 @@ impl From<MenuItem> for Tool {
 /// The nodes of a tool.
 #[derive(Clone, Default)]
 struct Place {
-    /// All of it.
+    /// All of it, with the space before it.
     whole: Slot,
+    /// What lies under icons in a theme without borders.
+    ground: Slot,
     face: Slot,
 }
 
@@ -103,8 +105,27 @@ impl ToolRow {
         }
     }
 
+    /// Without borders, icons beside each other lie on one capsule.
+    fn join(&self, ui: &mut Ui, shown: usize) {
+        let theme = self.theme.get();
+        if theme.has_borders {
+            return;
+        }
+        let tools = self.tools.get();
+        let is_icon = |at: usize| at < shown && tools[at].icon.is_some();
+        for (at, cell) in self.cells.get().iter().enumerate().filter(|&(at, _)| is_icon(at)) {
+            let Some(ground) = cell.ground.get() else { continue };
+            let start = if at > 0 && is_icon(at - 1) { 0. } else { theme.round() };
+            let end = if is_icon(at + 1) { 0. } else { theme.round() };
+            ui.set_paint(ground, |p| {
+                (p.bg, p.radius) = (theme.resting()[0], Corners { tl: start, bl: start, tr: end, br: end });
+            });
+        }
+    }
+
     /// Asks each tool again whether it can be used and whether it is on.
     fn ask(&self, ui: &mut Ui) {
+        self.join(ui, self.shown.get());
         let theme = self.theme.get();
         for (tool, cell) in self.tools.get().iter().zip(self.cells.get().iter()) {
             let Some(face) = cell.face.get() else { continue };
@@ -167,7 +188,7 @@ fn look(theme: &Theme, tools: &[Tool]) -> u32 {
 fn dots(ink: Color) -> El {
     let draw = move |c: &mut Canvas| {
         for x in [1., 6.5, 12.] {
-            c.rounded_rect(Rect::new(x, 5.5, 3., 3.), organza::Corners::all(1.5), ink);
+            c.rounded_rect(Rect::new(x, 5.5, 3., 3.), Corners::all(1.5), ink);
         }
     };
     canvas(draw).w(16.).h(14.)
@@ -177,7 +198,7 @@ impl Theme {
     /// The fill of a tool, its fill under the pointer and while it is held down, and its edge.
     fn tool_look(&self, is_quiet: bool, on: bool) -> [Color; 4] {
         let clear = Color::TRANSPARENT;
-        let [fill, edge] = if is_quiet { [clear, clear] } else { [self.surface, self.border] };
+        let [fill, edge] = if is_quiet { [clear, clear] } else { [self.resting()[0], self.edge()] };
         if on {
             [ON, ON + 0.06, ON + 0.12, EDGE].map(|tint| self.surface.lerp(self.accent, tint))
         } else {
@@ -248,7 +269,13 @@ impl Theme {
                     (Some(_), None) => self.tooltip(face, title),
                     _ => face,
                 };
-                div().key(i).slot(&cell.whole).flex_row().flex_shrink_0().child(face)
+                let whole = div().key(i).slot(&cell.whole).flex_row().flex_shrink_0();
+                if self.has_borders {
+                    return whole.child(face);
+                }
+                let is_joined = i > 0 && tool.icon.is_some() && row.tools.get()[i - 1].icon.is_some();
+                let space = if i > 0 && !is_joined { GAP } else { 0. };
+                whole.pl(space).child(div().slot(&cell.ground).flex_row().child(face))
             })
             .collect();
         let (opened, sized) = (shared.clone(), shared.clone());
@@ -275,7 +302,7 @@ impl Theme {
             .min_w_0()
             .flex_row()
             .items_center()
-            .gap(GAP)
+            .gap(if self.has_borders { GAP } else { 0. })
             .children(cells)
             .child(others)
             .child(
@@ -298,8 +325,8 @@ mod tests {
     use organza::{AccessValue, MenuItem, Role, Ui, View, div};
 
     use super::Tool;
-    use crate::Theme;
     use crate::test_support::*;
+    use crate::{Rolyn, Theme};
 
     const NAMES: [&str; 5] = ["Reply", "Forward", "Archive", "Move to folder", "Print"];
 
@@ -408,5 +435,24 @@ mod tests {
         click_the(&mut ui, "More");
         let items = ui.access_tree().into_iter().filter(|n| n.role == Role::MenuItem).count();
         assert_eq!(items + before.len() - 1, 5);
+    }
+
+    #[test]
+    fn without_borders_icons_beside_each_other_lie_on_one_capsule() {
+        let theme = Rolyn::default().light();
+        let tool = |name: &str| Tool::new(MenuItem::new(name, |_| {}));
+        let tools = [tool("A").icon(an_icon()), tool("B").icon(an_icon()), tool("Words"), tool("C").icon(an_icon())];
+        let mut ui = ui_with(div().w(500.).flex_row().child(theme.tool_row(tools, "More")));
+        ui.prepare();
+        let faces = ui.access_tree().into_iter().filter(|n| n.role == Role::Button);
+        let grounds: Vec<_> = faces.filter_map(|n| ui.parent(n.id)).collect();
+        let look = |index: usize| ui.paint(grounds[index]).map(|p| (p.bg, p.radius.tl, p.radius.tr)).unwrap();
+        let round = theme.round();
+        assert_eq!(look(0), (theme.pressed, round, 0.));
+        assert_eq!(look(1), (theme.pressed, 0., round));
+        assert_eq!(look(3), (theme.pressed, round, round));
+        let place = |index: usize| ui.bounds(grounds[index]).unwrap();
+        assert_eq!(place(0).right(), place(1).x);
+        assert!(place(2).x > place(1).right() && place(3).x > place(2).right());
     }
 }

@@ -307,13 +307,13 @@ impl DockLayout {
     }
 
     /// The places and the lines of a tidy layout in `r`, with tabs that are `bar` high.
-    pub(super) fn arrange(&self, r: Rect, bar: f32) -> (Vec<Place>, Vec<Edge>) {
+    pub(super) fn arrange(&self, r: Rect, bar: f32, gap: f32) -> (Vec<Place>, Vec<Edge>) {
         let mut found = (Vec::new(), Vec::new());
-        self.arrange_in(r, bar, &mut Vec::new(), &mut found);
+        self.arrange_in(r, bar, gap, &mut Vec::new(), &mut found);
         found
     }
 
-    fn arrange_in(&self, r: Rect, bar: f32, path: &mut Vec<usize>, found: &mut (Vec<Place>, Vec<Edge>)) {
+    fn arrange_in(&self, r: Rect, bar: f32, gap: f32, path: &mut Vec<usize>, found: &mut (Vec<Place>, Vec<Edge>)) {
         let (parts, is_row) = match self {
             DockLayout::Tabs { panels, .. } if panels.is_empty() => return,
             DockLayout::Tabs { panels, shown } => {
@@ -330,7 +330,7 @@ impl DockLayout {
             DockLayout::Row(parts) => (parts, true),
             DockLayout::Column(parts) => (parts, false),
         };
-        let lines = parts.len().saturating_sub(1) as f32 * LINE;
+        let lines = parts.len().saturating_sub(1) as f32 * gap;
         let room = (if is_row { r.w } else { r.h } - lines).max(0.);
         let (mut share, mut from) = (0., 0.);
         for (index, (part_share, part)) in parts.iter().enumerate() {
@@ -342,24 +342,24 @@ impl DockLayout {
                 if is_row { Rect::new(r.x + at, r.y, length, r.h) } else { Rect::new(r.x, r.y + at, r.w, length) }
             };
             path.push(index);
-            part.arrange_in(of(from, length), bar, path, found);
+            part.arrange_in(of(from, length), bar, gap, path, found);
             path.pop();
             from += length;
             if let Some((next, _)) = parts.get(index + 1) {
-                let line = of(from, LINE);
+                let line = of(from, gap);
                 let shares = [*part_share, *next];
                 found.1.push(Edge { path: path.clone(), index, is_row, line, room, shares });
-                from += LINE;
+                from += gap;
             }
         }
     }
 }
 
 /// The place that is next to `from` at `side`: of several the one that has the most of that side.
-pub(super) fn neighbour(places: &[Place], from: usize, side: Side) -> Option<usize> {
+pub(super) fn neighbour(places: &[Place], from: usize, side: Side, gap: f32) -> Option<usize> {
     let r = places[from].whole();
     let shared = |a: (f32, f32), b: (f32, f32)| a.1.min(b.1) - a.0.max(b.0);
-    let touches = |a: f32, b: f32| (a - b).abs() < LINE + 0.5;
+    let touches = |a: f32, b: f32| (a - b).abs() < gap + 0.5;
     let beside = places.iter().enumerate().filter_map(|(index, place)| {
         let p = place.whole();
         let (is_next, common) = match side {
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     fn the_places_fill_the_room_without_a_gap() {
         let r = Rect::new(0., 0., 402., 301.);
-        let (places, lines) = layout(PAGE).arrange(r, 30.);
+        let (places, lines) = layout(PAGE).arrange(r, 30., LINE);
         let whole: Vec<Rect> = places.iter().map(Place::whole).collect();
         assert_eq!(
             whole,
@@ -584,8 +584,11 @@ mod tests {
             lines.iter().map(|edge| edge.line).collect::<Vec<_>>(),
             [Rect::new(100., 0., 1., 301.), Rect::new(101., 150., 301., 1.),]
         );
-        assert_eq!((neighbour(&places, 0, Side::Right), neighbour(&places, 2, Side::Left)), (Some(1), Some(0)));
-        assert_eq!((neighbour(&places, 1, Side::Down), neighbour(&places, 1, Side::Up)), (Some(2), None));
-        assert!(DockLayout::nothing().arrange(r, 30.).0.is_empty());
+        assert_eq!(
+            (neighbour(&places, 0, Side::Right, LINE), neighbour(&places, 2, Side::Left, LINE)),
+            (Some(1), Some(0))
+        );
+        assert_eq!((neighbour(&places, 1, Side::Down, LINE), neighbour(&places, 1, Side::Up, LINE)), (Some(2), None));
+        assert!(DockLayout::nothing().arrange(r, 30., LINE).0.is_empty());
     }
 }

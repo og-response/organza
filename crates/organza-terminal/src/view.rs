@@ -392,8 +392,8 @@ impl Terminal {
             .overflow_hidden()
             .bg(state.colors().background)
             .border(1.)
-            .border_color(theme.border)
-            .rounded(theme.radius)
+            .border_color(theme.edge())
+            .rounded(theme.frame_radius())
             .py(EDGE)
             .child(theme.thumbed(&state.view, view).flex_1().min_w_0().min_h_0())
     }
@@ -1130,7 +1130,7 @@ impl State {
         self.focused.set(on);
         let theme = self.theme.borrow().clone();
         if let Some(root) = self.root.get() {
-            let border = if on { theme.focus } else { theme.border };
+            let border = if on { theme.focus } else { theme.edge() };
             ui.set_paint(root, |p| p.border_color = border);
         }
         let text = if on { String::new() } else { self.compose_none(ui) };

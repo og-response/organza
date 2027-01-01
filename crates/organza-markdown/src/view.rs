@@ -59,7 +59,8 @@ impl MarkdownStyle {
             text: theme.text,
             muted: theme.muted,
             link: theme.focus,
-            code_bg: theme.surface,
+            // Without borders code lies on a darker fill, which shows on the page and on a card.
+            code_bg: if theme.has_borders { theme.surface } else { theme.pressed },
             border: theme.border,
             hover: theme.hover,
             code: if dark { CodeColors::dark() } else { CodeColors::light() },

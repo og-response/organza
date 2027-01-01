@@ -1615,6 +1615,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.control_radius: Option<f32>` The corner radius of controls, where it is not `Theme::radius`: of buttons, fields of one line, selects and segmented controls.
 - `.main_button: Option<(Color, Color)>` The fill of the main button of a view and the colour of its words, where they are not the accent colour and the one on it.
 - `.has_borders: bool` Whether cards, buttons and fields have a border.
+- `.control_fill: Option<Color>` The fill of a button or a field at rest.
 - `.activity_grid(&self, first: Date, counts: impl IntoIterator<Item = u32>, options: &ActivityOptions, words: impl Fn(Date, u32) -> String) -> El` The days from `first` on as small squares, one week beside the other, each the stronger in the accent colour the more was done on it: `counts` says how much, day after day.
 - `.voice_bead(&self, names: [&str; 4], voice: impl Into<Value<Voice>>, level: impl Into<Value<f32>>) -> El` A ball of glass in which colours flow, for an assistant that one speaks with.
 - `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
@@ -1763,6 +1764,10 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `Theme::light() -> Theme` A light theme: dark text on white.
 - `Theme::dark() -> Theme` A dark theme: light text on near-black.
 - `.compact() -> Theme` The same theme for a dense window, such as that of a file manager, an editor or a player: controls of 28 px in place of 36, with text of 13 px.
+- `.on_page() -> Theme` The same theme for the controls that lie on the page itself and not on a card, such as those of a header.
+- `.edge(&self) -> Color` The border of a card, a button or a field: `Theme::border`, or nothing in a theme without borders.
+- `.card_radius(&self) -> f32` The corner radius of `Theme::card` and of a dialog.
+- `.frame_radius(&self) -> f32` The corner radius of what has its own content to scroll, such as a table or a code editor.
 - `.gloss_tile(&self, picture: IconId, color: Color, side: f32) -> El` A glossy tile in `color` with `picture` on it, `side` px wide and high: for a category, an account or an app in a list, where the colour is what the eye finds it by.
 - `.quiet_tile(&self, picture: IconId, color: Color, side: f32) -> El` A tile as `Theme::gloss_tile` makes it, without the gloss: the icon in `color` on a neutral fill.
 - `.ambient_light(&self, color: Color) -> El` A light in `color` that falls from the top of a page and is gone before its middle, in the colour of what the page is about: the accent of the theme, or that of the category which is open.

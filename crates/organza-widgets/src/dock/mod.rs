@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use organza::style::{Dimension, Display, LengthPercentageAuto};
 use organza::{
-    AccessValue, Color, Cursor, DragEvent, DragPhase, El, Key, KeyModifiers, Lasting, Local, Menu, MenuItem, NodeId,
-    Point, PointerButton, Rect, Role, Slot, Ui, div, point, text,
+    AccessValue, Color, Corners, Cursor, DragEvent, DragPhase, El, Key, KeyModifiers, Lasting, Local, Menu, MenuItem,
+    NodeId, Point, PointerButton, Rect, Role, Slot, Ui, div, point, text,
 };
 
 pub use self::layout::{DockLayout, NoDockLayout};
@@ -27,6 +27,9 @@ const BAR: f32 = 34.;
 const WIDEST: f32 = 220.;
 /// The side of the box of the cross on a tab, and the space at both sides of it.
 const CROSS: f32 = 18.;
+/// The space between two cards and around the tabs in one, in a theme without borders.
+const APART: f32 = 10.;
+const AROUND: f32 = 4.;
 const BESIDE: f32 = 6.;
 /// The line that marks the tab of the panel that shows.
 const MARK: f32 = 2.;
@@ -183,9 +186,14 @@ impl State {
         self.theme.get().row_height(BAR)
     }
 
+    /// The space between two places, with a line in it, or the page where the places are cards.
+    fn gap(&self) -> f32 {
+        if self.theme.get().has_borders { LINE } else { APART }
+    }
+
     fn arrange(&self, ui: &Ui, layout: &DockLayout) -> (Vec<Place>, Vec<Edge>) {
         let room = self.bounds(ui).map_or(Rect::new(0., 0., 0., 0.), |r| Rect::new(0., 0., r.w, r.h));
-        layout.arrange(room, self.bar())
+        layout.arrange(room, self.bar(), self.gap())
     }
 
     /// Draws the layout: makes the tabs and the lines again when there are others, and puts all in its place.
@@ -199,6 +207,11 @@ impl State {
             scrolled = self.build(ui, &places, &edges);
             self.built.borrow_mut().shape = shape;
         }
+        // What shows is raised to the panel, or a pill where the tabs lie on the same card as that.
+        let (on, mark_ink) = match theme.has_borders {
+            true => (theme.surface, theme.accent),
+            false => (theme.pressed, Color::TRANSPARENT),
+        };
         let built = self.built.borrow();
         let mut shows = vec![false; self.panels.get().len()];
         for (place, (bar, tabs)) in places.iter().zip(&built.bars) {
@@ -206,12 +219,12 @@ impl State {
             for (index, tab) in tabs.iter().enumerate() {
                 let is_shown = index == place.shown;
                 if let (Some(node), Some(label), Some(mark)) = (tab.node.get(), tab.label.get(), tab.mark.get()) {
-                    ui.set_bg(node, if is_shown { theme.surface } else { Color::TRANSPARENT });
-                    ui.set_hover(node, |look| look.bg = Some(if is_shown { theme.surface } else { theme.hover }));
+                    ui.set_bg(node, if is_shown { on } else { Color::TRANSPARENT });
+                    ui.set_hover(node, |look| look.bg = Some(if is_shown { on } else { theme.hover }));
                     ui.set_tab_index(node, if is_shown { 0 } else { -1 });
                     ui.set_access(node, |a| a.value = AccessValue::Toggled(is_shown));
                     ui.set_text_color(label, if is_shown { theme.text } else { theme.muted });
-                    ui.set_bg(mark, if is_shown { theme.accent } else { Color::TRANSPARENT });
+                    ui.set_bg(mark, if is_shown { mark_ink } else { Color::TRANSPARENT });
                 }
                 let panel = self.panels.get().iter().position(|panel| panel.id == tab.id).filter(|_| is_shown);
                 if let Some((panel, body)) = panel.and_then(|at| Some((at, self.panels.get()[at].body.get()?))) {
@@ -226,9 +239,10 @@ impl State {
             }
         }
         for (edge, &grip) in edges.iter().zip(&built.grips) {
-            let (r, more) = (edge.line, (GRIP - LINE) / 2.);
+            let (r, wide) = (edge.line, GRIP.max(self.gap()));
+            let more = (wide - self.gap()) / 2.;
             let r =
-                if edge.is_row { Rect::new(r.x - more, r.y, GRIP, r.h) } else { Rect::new(r.x, r.y - more, r.w, GRIP) };
+                if edge.is_row { Rect::new(r.x - more, r.y, wide, r.h) } else { Rect::new(r.x, r.y - more, r.w, wide) };
             put(ui, grip, r);
             let now = (edge.shares[0] / (edge.shares[0] + edge.shares[1]) * 100.).round();
             ui.set_access(grip, |a| a.value = AccessValue::Number { now, min: 0., max: 100. });
@@ -284,13 +298,14 @@ impl State {
         let mut built = Built::default();
         for place in places {
             let (tabs, els): (Vec<Tab>, Vec<El>) = place.panels.iter().map(|id| self.tab(id)).unzip();
-            let bar = div()
-                .role(Role::TabList)
-                .absolute()
-                .flex_row()
-                .overflow_x_scroll()
-                .bg(self.theme.get().background)
-                .on_wheel(along);
+            let bar = div().role(Role::TabList).absolute().flex_row().overflow_x_scroll().on_wheel(along);
+            let theme = self.theme.get();
+            let round = theme.frame_radius();
+            let bar = match theme.has_borders {
+                true => bar.bg(theme.background),
+                false => bar.bg(theme.surface).rounded_corners(Corners { tl: round, tr: round, bl: 0., br: 0. }),
+            };
+            let bar = bar.when(!theme.has_borders, |bar| bar.p(AROUND).gap(2.));
             let Some(bar) = ui.append(bars, bar.children(els)) else { continue };
             let was = before.iter().find(|(_, before)| before.iter().any(|tab| place.panels.contains(&tab.id)));
             scrolled.extend(was.map(|&(x, _)| (bar, x)).filter(|&(_, x)| x > 0.));
@@ -336,6 +351,7 @@ impl State {
             .items_center()
             .flex_shrink_0()
             .max_w(WIDEST)
+            .when(!theme.has_borders, |tab| tab.rounded(theme.round()))
             .pl(12.)
             .pr(if is_closable { 2. * BESIDE + CROSS } else { 12. })
             .focus_ring(theme.focus, 2., -2.)
@@ -364,7 +380,7 @@ impl State {
             .access_label(&*self.options.get().close)
             .absolute()
             .right(BESIDE)
-            .top((self.bar() - CROSS) / 2.)
+            .top((self.bar() - CROSS) / 2. - if theme.has_borders { 0. } else { AROUND })
             .flex_row()
             .items_center()
             .justify_center()
@@ -384,10 +400,10 @@ impl State {
         let theme = self.theme.get();
         let line = Slot::default();
         let along = move |p: Point| if is_row { p.x } else { p.y };
-        let looks = [theme.border, theme.muted];
+        let looks = [theme.edge(), theme.muted];
         let (drags, keys, presses, hovered) = (self.me.clone(), self.me.clone(), self.me.clone(), line.clone());
-        let more = (GRIP - LINE) / 2.;
-        let line = div().slot(&line).absolute().bg(theme.border);
+        let more = (GRIP.max(self.gap()) - LINE) / 2.;
+        let line = div().slot(&line).absolute().bg(looks[0]);
         let line =
             if is_row { line.left(more).w(LINE).top(0.).bottom(0.) } else { line.top(more).h(LINE).left(0.).right(0.) };
         div()
@@ -472,7 +488,7 @@ impl State {
         if places[at].panels.len() > 1 {
             return Some(Target::Side(places[at].path.clone(), side));
         }
-        let next = &places[neighbour(&places, at, side)?];
+        let next = &places[neighbour(&places, at, side, self.gap())?];
         Some(Target::Tab(next.path.clone(), next.panels.len()))
     }
 
@@ -794,6 +810,11 @@ impl Theme {
                 .flex_col()
                 .overflow_hidden()
                 .bg(self.surface)
+                .rounded_corners(if self.has_borders {
+                    Corners::all(0.)
+                } else {
+                    Corners { tl: 0., tr: 0., bl: self.frame_radius(), br: self.frame_radius() }
+                })
                 .hidden()
                 .child(content);
             bodies.push(el);
@@ -835,7 +856,7 @@ impl Theme {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(self.surface)
+            .bg(self.bar_fill())
             .disabled_opacity(DISABLED)
             .child(bars)
             .children(bodies)

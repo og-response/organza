@@ -346,7 +346,9 @@ impl Theme {
         };
         let search = (!options.search.is_empty()).then(|| {
             let (typed, keys) = (shared.clone(), shared.clone());
-            self.text_field("")
+            self.clone()
+                .on_page()
+                .text_field("")
                 .slot(&parts.search)
                 .flex_shrink_0()
                 .style(|s| s.size.width = Dimension::Auto)
@@ -356,9 +358,11 @@ impl Theme {
                 .on_key(move |ui, _, key| keys.get().search_key(ui, key))
         });
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
-        let menu = self.select(&titles, in_menu, go()).slot(&parts.menu).flex_1().min_w_0().hidden();
-        let places = self.sidebar(items, in_list, go()).slot(&parts.places).p(0.).w_full().flex_1().min_h_0();
-        let side = div().slot(&parts.side).flex_col().flex_shrink_0().w(SIDE).min_h_0().gap(8.).p(8.).bg(self.surface);
+        let menu = self.clone().on_page().select(&titles, in_menu, go()).slot(&parts.menu).flex_1().min_w_0().hidden();
+        let places =
+            self.clone().on_page().sidebar(items, in_list, go()).slot(&parts.places).p(0.).w_full().flex_1().min_h_0();
+        let side =
+            div().slot(&parts.side).flex_col().flex_shrink_0().w(SIDE).min_h_0().gap(8.).p(8.).bg(self.bar_fill());
         let side = side.child(menu).children(search).child(places);
         let nothing =
             self.empty_state(&options.nothing[0], &options.nothing[1]).role(Role::Status).slot(&parts.nothing).hidden();
@@ -380,7 +384,7 @@ impl Theme {
             .min_h_0()
             .disabled_opacity(DISABLED)
             .child(side)
-            .child(self.divider())
+            .children(self.has_borders.then(|| self.divider()))
             .child(self.thumbed(&parts.view, view).flex_1().min_w_0().min_h_0())
     }
 
@@ -411,7 +415,9 @@ impl Theme {
         for setting in settings {
             let all = [page, name, &setting.title, &setting.hint, &setting.keywords].join("\n");
             let row = Row { node: Slot::default(), line: Slot::default(), words: all.to_lowercase() };
-            let line = self.divider().flex_row().slot(&row.line).when(rows.is_empty(), El::hidden);
+            let line = self.divider().flex_row();
+            let line = if self.has_borders { line } else { div().flex_col().px(INSET).child(line) };
+            let line = line.slot(&row.line).when(rows.is_empty(), El::hidden);
             els.push(div().slot(&row.node).flex_col().min_w_0().child(line).child(self.setting(setting)));
             rows.push(row);
         }

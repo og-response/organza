@@ -38,17 +38,18 @@ impl Theme {
 
     /// The panel of a dialog with `content`, which scrolls when it is too high.
     pub(crate) fn dialog_panel(&self, content: El) -> El {
+        let radius = if self.has_borders { RADIUS } else { self.card_radius() };
         div()
             .role(Role::Dialog)
             .flex_col()
             .min_w_0()
             .max_w(480.)
             .style(|s| s.max_size.height = LengthPercentageAuto::Percent(1.))
-            .rounded(RADIUS)
+            .rounded(radius)
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
             .on_click(|_, _| {})
-            .child(self.scroll_area(inset(content)).py(RADIUS).min_h_0())
+            .child(self.scroll_area(inset(content, radius)).py(radius).min_h_0())
     }
 
     /// Opens `panel` over a dimmed page, and returns the backdrop. Escape
@@ -74,8 +75,8 @@ impl Theme {
 
 /// Pads `content` so it keeps [`PADDING`] from the panel's edges. The top and
 /// bottom share is taken by the scroll area's row, and the track by the area.
-fn inset(content: El) -> El {
-    div().py(PADDING - RADIUS).pl(PADDING).pr(PADDING - TRACK).child(content)
+fn inset(content: El, radius: f32) -> El {
+    div().py((PADDING - radius).max(0.)).pl(PADDING).pr(PADDING - TRACK).child(content)
 }
 
 #[cfg(test)]

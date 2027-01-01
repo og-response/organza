@@ -33,8 +33,11 @@ are new. Until 1.0 a second number, such as 0.2, may change names that an app us
 This list was kept while Organza had no release.
 
 - Widgets: `Rolyn`, a second look for an app, in six colours by day and by night: cards without a border, round controls, and a main
-  button in the colour of the words. `control_radius`, `main_button` and `has_borders` of `Theme` make that shape in any theme, so a
-  theme that is written out in full needs them. The look of `Theme::light` and `Theme::dark` is as it was.
+  button in the colour of the words. `control_radius`, `main_button`, `has_borders` and `control_fill` of `Theme` make that shape in
+  any theme, so a theme that is written out in full needs them. Every widget has a form without borders, from tabs, tables and
+  dialogs to the dock, the chat and the code editor. `Theme::on_page` is for controls that lie on the page and not on a card.
+  `Theme::edge`, `card_radius` and `frame_radius` are for panels of an app's own. The look of `Theme::light` and `Theme::dark` is as
+  it was.
 - Widgets: `pace_bar` and `pace_ring` for a budget or a plan, with a tick where it would be right by now, and `forecast_line`, which
   goes on in dots. `gloss_tile` and `quiet_tile` for an icon, `ambient_light` for the top of a page and `floating_bar` for its foot.
   The example `rolyn` shows them.

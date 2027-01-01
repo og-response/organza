@@ -15,6 +15,7 @@ use crate::callback::Callback;
 use crate::chosen::Ranges;
 use crate::kept::{Handle, Kept, OnPage};
 use crate::rows::{self, Goal, Listed, Listing, Picked, Picture, Rows, Spot};
+use crate::scroll_area::TRACK;
 use crate::select::chevron;
 use crate::theme::DISABLED;
 use crate::value::Given;
@@ -23,6 +24,8 @@ use crate::value::Given;
 const ROW: f32 = 32.;
 /// The space left and right of the words in a cell.
 const PAD: f32 = 10.;
+/// The space around the rows in a theme without borders, where a selected one is a pill in the card.
+const AROUND: f32 = 6.;
 /// The least width that a column can be given.
 const LEAST: f32 = 40.;
 /// How far Shift with Left or Right moves the edge of a column.
@@ -266,10 +269,20 @@ impl Table {
             .overflow_hidden()
             .bg(theme.surface)
             .border(1.)
-            .border_color(theme.border)
-            .rounded(theme.radius)
+            .border_color(theme.edge())
+            .rounded(theme.frame_radius())
             .disabled_opacity(DISABLED)
-            .child(div().flex_shrink_0().overflow_hidden().border_b(1.).border_color(theme.border).child(head))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .pl(inset(&theme))
+                    // The titles end where the rows do, which is before the scroll bar.
+                    .pr(if theme.has_borders { 0. } else { AROUND + TRACK })
+                    .border_b(1.)
+                    .border_color(theme.border)
+                    .child(head),
+            )
             .child(theme.thumbed(&state.rows.view, view).flex_1().min_h_0())
     }
 
@@ -333,12 +346,21 @@ impl Source {
     }
 }
 
+fn inset(theme: &Theme) -> f32 {
+    if theme.has_borders { 0. } else { AROUND }
+}
+
 impl State {
     fn new(source: Rc<Kept<Source, State>>) -> State {
         State {
             titles: source.columns.iter().map(|_| Title::default()).collect(),
             head: Slot::default(),
-            rows: Rows::new(&source.theme.get(), source.theme.get().row_height(ROW), 0., source.listing.clone()),
+            rows: Rows::new(
+                &source.theme.get(),
+                source.theme.get().row_height(ROW),
+                inset(&source.theme.get()),
+                source.listing.clone(),
+            ),
             body: Slot::default(),
             drag: Cell::new((0., 0.)),
             source,
@@ -383,6 +405,7 @@ impl State {
             .focusable()
             .cursor(Cursor::Pointer)
             .hover_bg(theme.hover)
+            .when(!theme.has_borders, |title| title.rounded(theme.radius))
             .focus_ring(theme.focus, 2., -2.)
             .children(parts)
             .children(grip)
@@ -622,7 +645,7 @@ impl Listed for State {
     }
 
     fn body(&self, body: El) -> El {
-        body.slot(&self.body).min_w(self.width())
+        body.slot(&self.body).min_w(self.width() + 2. * inset(&self.rows.theme()))
     }
 
     fn make(&self) -> (El, Vec<Cells>) {
@@ -647,7 +670,14 @@ impl Listed for State {
             };
             self.sized(el.slot(cell).px(PAD), column)
         });
-        let row = div().flex_row().items_center().border_b(1.).border_color(theme.border.opacity(0.5)).children(els);
+        // Without borders the line between two rows goes from the first words to the last ones, as in a list on a card.
+        let line = theme.border.opacity(0.5);
+        let row = div().flex_row().items_center().children(els);
+        let row = if theme.has_borders {
+            row.border_b(1.).border_color(line)
+        } else {
+            row.relative().child(div().absolute().left(PAD).right(PAD).bottom(0.).h(1.).bg(line))
+        };
         (row, cells)
     }
 

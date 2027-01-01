@@ -31,7 +31,12 @@ impl Theme {
         let slots = || titles.iter().map(|_| Slot::default()).collect::<Vec<_>>();
         let (labels, lines, bodies, tabs) = (slots(), slots(), slots(), slots());
         let row = Slot::default();
-        let look = [(self.muted, Color::TRANSPARENT), (self.text, self.accent)];
+        // The ink of a title, the line under it, its fill and its fill under the pointer. Without borders the chosen one
+        // lies on a pill.
+        let clear = Color::TRANSPARENT;
+        let pill = self.resting()[0];
+        let on = if self.has_borders { (self.accent, clear, self.hover) } else { (clear, pill, pill) };
+        let look = [(self.muted, clear, clear, self.hover), (self.text, on.0, on.1, on.2)];
         let choice = Choice::new(
             self,
             titles.len(),
@@ -40,13 +45,17 @@ impl Theme {
                 let (labels, lines, bodies) = (labels.clone(), lines.clone(), bodies.clone());
                 let (tabs, row) = (tabs.clone(), row.clone());
                 move |ui: &mut Ui, index: usize, on: bool| {
-                    let (ink, line) = look[usize::from(on)];
+                    let (ink, line, fill, hover) = look[usize::from(on)];
                     if let (Some(label), Some(under), Some(body)) =
                         (labels[index].get(), lines[index].get(), bodies[index].get())
                     {
                         ui.set_text_color(label, ink);
                         ui.set_bg(under, line);
                         ui.set_style(body, |s| s.display = if on { Display::Flex } else { Display::None });
+                    }
+                    if let Some(tab) = tabs[index].get() {
+                        ui.set_bg(tab, fill);
+                        ui.set_hover(tab, |h| h.bg = Some(hover));
                     }
                     if let (true, Some(row), Some(tab)) = (on, row.get(), tabs[index].get()) {
                         reveal_in(ui, row, tab);
@@ -59,7 +68,7 @@ impl Theme {
             .iter()
             .enumerate()
             .map(|(i, title)| {
-                let (ink, line) = look[usize::from(i == chosen)];
+                let (ink, line, fill, hover) = look[usize::from(i == chosen)];
                 let label = text(*title).slot(&labels[i]).whitespace_nowrap().text_size(self.text_size).text_color(ink);
                 let under = div().slot(&lines[i]).absolute().left(0.).right(0.).bottom(0.).h(LINE).bg(line);
                 let tab = div()
@@ -68,8 +77,9 @@ impl Theme {
                     .cursor(Cursor::Pointer)
                     .px(12.)
                     .py(8.)
-                    .rounded(self.radius)
-                    .hover_bg(self.hover)
+                    .rounded(self.round())
+                    .bg(fill)
+                    .hover_bg(hover)
                     .focus_ring(self.focus, 2., -2.)
                     .child(label)
                     .child(under);
@@ -77,7 +87,7 @@ impl Theme {
             })
             .collect();
         let row =
-            div().slot(&row).role(Role::TabList).flex_row().flex_shrink_0().border_b(1.).border_color(self.border);
+            div().slot(&row).role(Role::TabList).flex_row().flex_shrink_0().border_b(1.).border_color(self.edge());
         let row = keeps_in_view(row, tabs, {
             let choice = choice.clone();
             move || choice.now()

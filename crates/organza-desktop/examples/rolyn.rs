@@ -1,13 +1,16 @@
 //! The look of Rolyn on a page of its kind: one large number in the light of the page, a line that goes on in dots, white
 //! cards without a border, glossy tiles, and bars that say whether money lasts. The second page has the usual controls in
-//! the same look, and its six colours.
-//! `cargo run -p organza-desktop --example rolyn -- [dark] [controls] [lagoon|meadow|heather|saffron|graphite]`. With a
+//! the same look, and its six colours, and the third one a window to work in: places, tabs, tools, a table and a chat.
+//! `cargo run -p organza-desktop --example rolyn -- [dark] [controls|work] [lagoon|meadow|heather|saffron|graphite]`. With a
 //! path that ends in `.png` it shows no window, and writes the page there, or with `large` more of it.
 
 use organza::{
     Color, El, FONT_MEDIUM, FONT_SEMIBOLD, Icon, IconId, Menu, MenuItem, Ui, View, WindowOptions, div, icons, rgb, text,
 };
-use organza_widgets::{CalendarOptions, Date, PaceOptions, RangeOptions, Rolyn, Theme, Tone};
+use organza_widgets::{
+    CalendarOptions, ChatMessage, Column, Confirm, Date, PaceOptions, RangeOptions, Rolyn, SearchOptions, SidebarItem,
+    StripOptions, StripTab, TabAct, Theme, Tone, Tool,
+};
 
 const SIZE: (f64, f64) = (1000., 640.);
 
@@ -57,6 +60,9 @@ struct State {
     color: Rolyn,
     is_dark: bool,
     page: usize,
+    open: Vec<&'static str>,
+    tab: usize,
+    place: usize,
 }
 
 impl State {
@@ -302,6 +308,87 @@ fn controls(t: &Theme, signs: &[IconId], state: &State, view: &View<State>) -> E
     div().flex_row().gap(20.).px(24.).pt(24.).pb(30.).child(left).child(right)
 }
 
+const MONTHS: [&str; 5] = ["December", "November", "October", "September", "August"];
+
+const PAID: [(&str, usize, &str, &str); 9] = [
+    ("Lunch", 1, "Main card", "€12.40"),
+    ("Tram ticket", 3, "Main card", "€2.80"),
+    ("Green Market", 1, "Cash", "€23.15"),
+    ("Corner Bakery", 1, "Cash", "€4.60"),
+    ("Cinema", 2, "Main card", "€11.50"),
+    ("Winter coat", 0, "Savings", "€89.00"),
+    ("Night bus", 3, "Main card", "€3.10"),
+    ("Board game", 2, "Main card", "€31.70"),
+    ("Groceries", 1, "Main card", "€46.25"),
+];
+
+/// A window to work in. What lies on the page itself is in the colours of [`Theme::on_page`].
+fn work(t: &Theme, signs: &[IconId], state: &State, view: &View<State>) -> El {
+    let on_page = t.clone().on_page();
+    let say = |name: &'static str| MenuItem::new(name, move |_| println!("{name}"));
+    let places = KINDS.iter().map(|kind| SidebarItem::new(kind.name).icon(signs[kind.sign]));
+    let places = places.chain([
+        SidebarItem::new("Main card").icon(signs[4]).section("Accounts").badge("3"),
+        SidebarItem::new("Cash").icon(signs[5]),
+        SidebarItem::new("Savings").icon(signs[6]),
+    ]);
+    let places = on_page.sidebar(places, state.place, view.on_value(|s: &mut State, place| s.place = place));
+    let tabs = on_page.tab_strip(
+        state.open.iter().map(|name| StripTab::new(*name)),
+        state.tab,
+        &StripOptions::default(),
+        view.on_value(|s: &mut State, act| match act {
+            TabAct::Add => {
+                s.open.push(MONTHS[s.open.len() % MONTHS.len()]);
+                s.tab = s.open.len() - 1;
+            }
+            TabAct::Close(_) if s.open.len() == 1 => {}
+            act => act.apply(&mut s.open, &mut s.tab),
+        }),
+    );
+    let sort = Menu::new("Sort by").item(say("Name").checked_when(|_| true)).item(say("Price")).separator();
+    let sort = sort.item(say("Newest first"));
+    let tools = [
+        Tool::new(say("Scan")).icon(signs[8]),
+        Tool::new(say("Speak")).icon(signs[9]),
+        Tool::new(say("Repeat")).icon(signs[7]),
+        Tool::new(MenuItem::submenu(sort)),
+    ];
+    let add = {
+        let t = t.clone();
+        t.primary_button("New expense").on_click(move |ui, _| {
+            let ask = Confirm::new("Save the expense?", "Save", |_| println!("Saved"));
+            t.open_confirm(ui, ask.words("€24.90 leave the main card today."));
+        })
+    };
+    let search = SearchOptions { placeholder: "Search".into(), ..Default::default() };
+    let bar = div()
+        .flex_row()
+        .items_center()
+        .gap(10.)
+        .child(on_page.tool_row(tools, "More"))
+        .child(on_page.search_field("", &search, |_, _| {}))
+        .child(add);
+    let icons: Vec<IconId> = PAID.iter().map(|paid| signs[KINDS[paid.1].sign]).collect();
+    let columns = [Column::new("Name", 150.), Column::new("Account", 110.), Column::new("Price", 80.).right()];
+    let table = t.table(columns, PAID.len(), |row, column| {
+        let (name, _, account, price) = PAID[row];
+        [name, account, price][column].to_string()
+    });
+    let table = table.icon(0, move |row| icons.get(row).copied());
+    let chat = t.chat([
+        ChatMessage::own("coffee with Anna, 12").time("9:38"),
+        ChatMessage::by("Olyn", "Saved as an expense from the main card.").time("9:38"),
+        ChatMessage::own("How is this month?").time("9:40"),
+        ChatMessage::by("Olyn", "€420 are left for 15 days. That is €28 a day, as you planned.").time("9:41"),
+    ]);
+    let ask = on_page.text_field("").placeholder("Message Olyn").w_full();
+    let chat = div().w(280.).flex_shrink_0().flex_col().min_h_0().child(chat.el().flex_1().min_h_0()).child(ask);
+    let parts = div().flex_row().flex_1().min_h_0().gap(14.).child(table.el().flex_1()).child(chat);
+    let main = div().flex_1().min_w_0().flex_col().gap(12.).child(tabs).child(bar).child(parts);
+    div().flex_row().flex_1().min_h_0().gap(6.).px(14.).pt(14.).pb(20.).child(places.w(170.)).child(main)
+}
+
 fn page(signs: &[IconId], state: &State, view: &View<State>) -> El {
     let t = &state.theme();
     let menu = Menu::new("Space").item(MenuItem::new("Personal", |_| {})).item(MenuItem::new("Family", |_| {}));
@@ -318,10 +405,18 @@ fn page(signs: &[IconId], state: &State, view: &View<State>) -> El {
         .px(24.)
         .pt(18.)
         .child(side().child(t.menu_button("Personal", menu).bg(t.surface).shadows(organza::Shadows::default())))
-        .child(t.segmented(&["Home", "Controls"], state.page, view.on_value(|s: &mut State, page| s.page = page)))
+        .child(t.clone().on_page().segmented(
+            &["Home", "Controls", "Work"],
+            state.page,
+            view.on_value(|s: &mut State, page| s.page = page),
+        ))
         .child(side().justify_end().child(dark));
-    let body = if state.page == 0 { home(t, signs) } else { controls(t, signs, state, view) };
-    let content = div().relative().flex_col().child(header).child(body);
+    let content = match state.page {
+        0 => div().relative().flex_col().child(header).child(home(t, signs)),
+        1 => div().relative().flex_col().child(header).child(controls(t, signs, state, view)),
+        _ => div().relative().flex_1().min_h_0().flex_col().child(header).child(work(t, signs, state, view)),
+    };
+    let content = if state.page < 2 { t.scroll_area(content).flex_1().min_h_0() } else { content };
     div()
         .relative()
         .size_full()
@@ -330,7 +425,7 @@ fn page(signs: &[IconId], state: &State, view: &View<State>) -> El {
         .text_color(t.text)
         .text_size(t.text_size)
         .child(t.ambient_light(t.accent))
-        .child(t.scroll_area(content).key(state.page).flex_1().min_h_0())
+        .child(content.key(state.page))
         .children((state.page == 0).then(|| floating(t, signs)))
 }
 
@@ -351,7 +446,8 @@ fn main() -> std::io::Result<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let has = |word: &str| words.iter().any(|w| w == word);
     let color = Rolyn::ALL.into_iter().find(|color| has(&color.name().to_lowercase())).unwrap_or_default();
-    let state = State { color, is_dark: has("dark"), page: usize::from(has("controls")) };
+    let page = if has("work") { 2 } else { usize::from(has("controls")) };
+    let state = State { color, is_dark: has("dark"), page, open: MONTHS[..3].to_vec(), tab: 0, place: 1 };
     let options = WindowOptions {
         title: "Rolyn".into(),
         width: SIZE.0,
