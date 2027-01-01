@@ -223,8 +223,8 @@ impl Diff {
             .overflow_hidden()
             .bg(theme.surface)
             .border(1.)
-            .border_color(theme.border)
-            .rounded(theme.radius)
+            .border_color(theme.edge())
+            .rounded(theme.frame_radius())
             .disabled_opacity(DISABLED)
             .child(state.side(&shared, 0));
         if self.0.is_split() { root.child(line()).child(state.side(&shared, 1)) } else { root }

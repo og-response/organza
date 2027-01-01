@@ -326,7 +326,7 @@ impl State {
     fn edge(&self, ui: &mut Ui, is_used: bool) {
         self.is_used.set(is_used);
         if let Some(root) = self.root.get() {
-            let color = if is_used && !self.busy.get() { self.theme.focus } else { self.theme.border };
+            let color = if is_used && !self.busy.get() { self.theme.focus } else { self.theme.edge() };
             ui.set_paint(root, |p| p.bg = color);
         }
     }

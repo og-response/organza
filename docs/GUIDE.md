@@ -1931,9 +1931,30 @@ fn names() -> Vec<&'static str> {
 }
 ```
 
-Three fields of `Theme` make this shape, and any theme may set them. `control_radius` is the radius of the corners of controls where
+Four fields of `Theme` make this shape, and any theme may set them. `control_radius` is the radius of the corners of controls where
 it is not that of cards, `main_button` has the fill and the words of the `primary_button` where they are not the accent, and with
-`has_borders` off, cards and controls are told from the page by their fill alone.
+`has_borders` off, cards and controls are told from the page by their fill alone. `control_fill` is the fill of controls where it is
+not that of the theme.
+
+Without borders the larger widgets change their shape too. What is chosen in `tabs`, a `tab_strip` and a `sidebar` lies on a pill of
+its own, a `toolbar` and a `status_bar` have no ground, the icons of a `tool_row` share one capsule, the rows of a `table` and of
+`settings` are parted by lines that do not reach the edge, and the places of a `dock` are cards with the page between them.
+
+Controls on a card are grey. Those that lie on the page itself, such as in a header, are white as a card when the theme for them
+comes from `on_page`. In a theme with borders `on_page` changes nothing, so an app can have both looks:
+
+```rust
+use organza::El;
+use organza_widgets::Theme;
+
+fn header(t: &Theme) -> El {
+    let page = t.clone().on_page();
+    t.toolbar().child(page.segmented(&["Month", "Year"], 0, |_, _| {})).child(page.button("Share"))
+}
+```
+
+For a panel that an app draws itself, `edge` is the colour of its border, and `card_radius` and `frame_radius` are the radius of a
+card and of a box whose content scrolls.
 
 These came with the look, and work in every theme:
 

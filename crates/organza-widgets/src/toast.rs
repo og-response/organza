@@ -529,9 +529,9 @@ impl Toasts {
                 .text_size(theme.text_size * 0.87)
                 .px(10.)
                 .py(4.)
-                .rounded(theme.radius)
-                .bg(theme.accent)
-                .text_color(theme.on_accent)
+                .rounded(theme.round())
+                .bg(theme.main().0)
+                .text_color(theme.main().1)
                 .focus_ring(theme.focus, 2., 2.)
                 .on_click(move |ui, _| {
                     if let Some(run) = run.take() {

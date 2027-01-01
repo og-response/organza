@@ -460,7 +460,7 @@ impl Theme {
         let shared = Local::of(&strip);
         // The fill, its fill under the pointer, the edge and the ink of a tab that is not chosen and of the one that is.
         let clear = Color::TRANSPARENT;
-        let look = [(clear, self.hover, clear, self.muted), (self.surface, self.surface, self.border, self.text)];
+        let look = [(clear, self.hover, clear, self.muted), (self.surface, self.surface, self.edge(), self.text)];
         let choice = Choice::new(
             self,
             boxes.len(),
@@ -510,7 +510,7 @@ impl Theme {
                     .h(height)
                     .pl(EDGE)
                     .pr(if has_mark { RIM + CROSS + 4. } else { EDGE })
-                    .rounded(self.radius)
+                    .rounded(self.round())
                     .bg(fill)
                     .border(1.)
                     .border_color(edge)
@@ -552,7 +552,7 @@ impl Theme {
                         .slot(&cross_slot)
                         .role(Role::Button)
                         .access_label(format!("{} {}", options.close, tab.name))
-                        .rounded(4.)
+                        .rounded(if self.has_borders { 4. } else { CROSS / 2. })
                         .hover_bg(self.pressed)
                         .when(tab.is_changed, |cross| cross.opacity(0.))
                         .child(cross(self.muted).size(8.))

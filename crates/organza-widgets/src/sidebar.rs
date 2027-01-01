@@ -114,14 +114,15 @@ impl Theme {
         let slots = || items.iter().map(|_| Slot::default()).collect::<Vec<_>>();
         let (rows, marks) = (slots(), slots());
         // The fill of a place and the colour of its icon.
-        let look = [(Color::TRANSPARENT, self.muted), (self.pressed, self.text)];
+        let on = if self.has_borders { self.pressed } else { self.resting()[0] };
+        let look = [(Color::TRANSPARENT, self.muted), (on, if self.has_borders { self.text } else { self.accent })];
         let choice = Choice::new(
             self,
             items.len(),
             held,
             {
                 let (rows, marks) = (rows.clone(), marks.clone());
-                let hovers = [self.hover, self.pressed];
+                let hovers = [self.hover, on];
                 move |ui: &mut Ui, index: usize, on: bool| {
                     let (fill, ink) = look[usize::from(on)];
                     if let Some(row) = rows[index].get() {
@@ -161,7 +162,7 @@ impl Theme {
                 .h(self.row_height(ROW))
                 .rounded(self.radius)
                 .bg(fill)
-                .hover_bg(if is_chosen { self.pressed } else { self.hover })
+                .hover_bg(if is_chosen { on } else { self.hover })
                 .focus_ring(self.focus, 2., -2.)
                 .children(mark);
             let row = if is_rail { self.rail_row(row, item) } else { self.place_row(row, item) };
@@ -175,7 +176,7 @@ impl Theme {
             .gap(GAP)
             .p(PADDING)
             .overflow_y_scroll()
-            .bg(self.surface);
+            .bg(self.bar_fill());
         choice.root(choice.row(list.children(parts)))
     }
 

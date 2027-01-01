@@ -224,10 +224,10 @@ impl CodeEditor {
             .overflow_hidden()
             .bg(theme.surface)
             .border(1.)
-            .border_color(theme.border)
+            .border_color(theme.edge())
             .invalid_border_color(theme.danger)
             .disabled_opacity(DISABLED)
-            .rounded(theme.radius)
+            .rounded(theme.frame_radius())
             .children(self.0.get().options.get().line_numbers.then(|| state.gutter(&shared)))
             .child(theme.thumbed(&state.view, view).flex_1().min_w_0().min_h_0())
     }
@@ -1025,7 +1025,7 @@ impl State {
     /// Draws the border as it is with the focus, or without.
     fn border(&self, ui: &mut Ui, on: bool) {
         let theme = self.theme.get();
-        let color = if on { theme.focus } else { theme.border };
+        let color = if on { theme.focus } else { theme.edge() };
         if let Some(root) = self.root.get() {
             ui.set_paint(root, |p| p.border_color = color);
         }

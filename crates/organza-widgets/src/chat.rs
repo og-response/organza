@@ -22,6 +22,8 @@ const APART: f32 = 14.;
 const JOINED: f32 = 3.;
 /// The space around the messages.
 const AROUND: f32 = 16.;
+/// The share of the accent colour in the fill of the user's own messages in a theme without borders.
+const OWN: f32 = 0.16;
 /// The size of a time and of a name, as a share of the theme's.
 const SMALL: f32 = 0.8;
 /// How near the newest message counts as being there, in logical pixels.
@@ -529,9 +531,12 @@ impl State {
         let ChatMessage { author, words, time, picture, parts } = &line.message;
         let is_own = author.is_none();
         let (fill, ink, soft, edge) = if is_own {
-            (theme.accent, theme.on_accent, theme.on_accent.opacity(0.75), theme.accent)
+            match theme.has_borders {
+                true => (theme.accent, theme.on_accent, theme.on_accent.opacity(0.75), theme.accent),
+                false => (theme.surface.lerp(theme.accent, OWN), theme.text, theme.muted, theme.edge()),
+            }
         } else {
-            (theme.surface, theme.text, theme.muted, theme.border)
+            (theme.surface, theme.text, theme.muted, theme.edge())
         };
         let small = theme.text_size * SMALL;
         let who = author.as_deref().unwrap_or(&self.options.you);
