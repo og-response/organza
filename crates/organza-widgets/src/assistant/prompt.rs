@@ -414,7 +414,7 @@ impl State {
         let theme = &self.theme;
         let (state, pressed, busy) = (self.clone(), view.clone(), look.is_busy);
         let sign = |shows: bool, draw: fn(&mut Canvas, Color)| {
-            let ink = theme.on_accent;
+            let ink = theme.main().1;
             canvas(move |c: &mut Canvas| draw(c, ink))
                 .absolute()
                 .top(0.)
@@ -435,8 +435,8 @@ impl State {
             .flex_shrink_0()
             .size(BUTTON)
             .rounded_full()
-            .bg(theme.accent)
-            .hover_bg(theme.accent.opacity(0.85))
+            .bg(theme.main().0)
+            .hover_bg(theme.main().0.opacity(0.85))
             .active_scale(0.92)
             .focus_ring(theme.focus, 2., 2.)
             .transition(TURN)

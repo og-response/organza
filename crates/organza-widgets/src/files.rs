@@ -603,7 +603,7 @@ impl Theme {
             .overflow_hidden()
             .rounded(self.radius)
             .border(1.)
-            .border_color(self.border)
+            .border_color(self.edge())
             .bg(self.surface)
             .text_size(self.text_size)
             .disabled_opacity(DISABLED)

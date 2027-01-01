@@ -131,10 +131,11 @@ All are methods of `Theme` and give an `El`, so size, place and handlers chain o
 `button` `primary_button` `danger_button` `icon_button` `toggle_button` `icon_toggle` `toggle_group` `menu_button` `split_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
 `switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `color_picker` `color_panel` `shortcut_field` `rating` `tabs` `accordion`
 `disclosure` `sidebar` `sidebar_rail` `toolbar` `tool_row` `search_field` `window_bar` `tab_strip` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `card_ring` `card_flow` `card_pile` `tilt_card` `flip_card` `raised_button` `loading_screen` `launch_bar` `opening_card` `island` `before_after` `wheel_picker` `work_button` `hold_button` `busy_card` `endless_row` `board` `sortable` `date_range_picker` `range_calendar` `range_slider` `file_drop` `file_row` `timeline` `activity_grid` `picture_grid` `dark_switch` `tiles` `week_schedule` `picture_crop` `flow_menu` `settings` `dock` `split_row` `split_column` `card` `group_box`
-`divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area`.
+`divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area` `gloss_tile` `quiet_tile` `ambient_light` `floating_bar`.
+For another look than `Theme::light()`, `Rolyn::Sapphire.light()` and `.dark()` give a theme with round controls and cards without borders, in six colours.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
-For a card that says one thing, as on a dashboard: `soft_card` with `progress_ring` `sparkline` `dot_columns` `journey` `route_map` `countdown` `avatar_group` to
+For a card that says one thing, as on a dashboard: `soft_card` with `progress_ring` `pace_bar` `pace_ring` `forecast_line` `sparkline` `dot_columns` `journey` `route_map` `countdown` `avatar_group` to
 show something, and `dial` `level` `waveform` `play_button` `round_toggle` `pick_bars` `day_strip` to set it. `pulse_line(count, range)` and `eyes()` are handles with an `.el()`.
 `table`, `tree`, `code_editor("rust", code)`, `chart(names, series)`, `diff("rust", before, after)` and `chat(messages)` give a handle: put its
 `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values

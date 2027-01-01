@@ -876,7 +876,7 @@ impl Theme {
             .flex_col()
             .rounded(self.radius + 6.)
             .border(1.)
-            .border_color(self.border.opacity(0.7))
+            .border_color(self.edge().opacity(0.7))
             .bg(self.surface)
             .shadows(shadow(0.))
             .focusable()

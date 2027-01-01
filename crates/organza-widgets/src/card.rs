@@ -20,10 +20,11 @@ impl Theme {
             .min_w_0()
             .gap(12.)
             .p(16.)
-            .rounded(self.radius + 4.)
+            .rounded(self.card_radius())
             .bg(self.surface)
             .border(1.)
-            .border_color(self.border)
+            .border_color(self.edge())
+            .shadows(self.lift())
     }
 
     /// A card with `title` at its top, such as the settings of one kind. Chain

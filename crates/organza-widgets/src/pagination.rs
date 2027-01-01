@@ -290,7 +290,7 @@ impl Theme {
             .min_w(self.control_height())
             .h(self.control_height())
             .px(4.)
-            .rounded(self.radius)
+            .rounded(self.round())
     }
 }
 

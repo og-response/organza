@@ -47,7 +47,7 @@ impl Theme {
     ) -> El {
         let value = on.into();
         let on = value.get();
-        let (moving, face, ink) = (Moving::new(vec![f32::from(u8::from(on))]), Slot::default(), self.on_accent);
+        let (moving, face, ink) = (Moving::new(vec![f32::from(u8::from(on))]), Slot::default(), self.main().1);
         let show = {
             let (moving, face) = (moving.clone(), face.clone());
             move |ui: &mut Ui, on: bool, moves: bool| {
@@ -59,8 +59,8 @@ impl Theme {
         let toggle = Toggle::new(self, value, show, on_change);
         let drawn = moving.clone();
         let sign = canvas(move |c: &mut Canvas| mark(c, drawn.get().first(), ink)).slot(&face).size_full();
-        let accent = self.accent;
-        self.pressable(accent, accent.opacity(0.85), accent.opacity(0.7), accent)
+        let fill = self.main().0;
+        self.pressable(fill, fill.opacity(0.85), fill.opacity(0.7), fill)
             .local(&moving)
             .local(&toggle)
             .slot(&toggle.get().root)

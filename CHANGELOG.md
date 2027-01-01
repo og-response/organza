@@ -4,6 +4,22 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `Rolyn`, a second look for an app, in six colours by day and by night: cards without a border, round controls, and a main button in
+  the colour of the words. The look of `Theme::light` and `Theme::dark` is as it was.
+- `Theme::control_radius`, `Theme::main_button` and `Theme::has_borders`, which make that shape in any theme.
+- `Theme::pace_bar` and `Theme::pace_ring` for a budget or a plan, with a tick where it would be right by now, and
+  `Theme::forecast_line`, which goes on in dots.
+- `Theme::gloss_tile`, `Theme::quiet_tile`, `Theme::ambient_light` and `Theme::floating_bar`.
+- The example `rolyn`.
+
+### Changed
+
+- `Theme` has three more fields: a theme that is written out in full needs them, one that ends in `..Theme::light()` does not.
+
 ## 0.1.0, 1 January 2027
 
 The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.

@@ -142,7 +142,7 @@ impl Theme {
         let card = Rc::new(Card(light));
         busy.shown_by(&card);
         let card = Local::of(&card);
-        let radius = self.radius + 4.;
+        let radius = self.card_radius();
         let Lamps { lights, on_card, around } = lamps;
         let lights: Rc<[(f32, Color)]> = lights.into();
         // The one on the border goes 1 px out over the card, so that the light is wider than the border at rest.

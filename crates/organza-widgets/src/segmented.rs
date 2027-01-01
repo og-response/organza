@@ -64,7 +64,7 @@ impl Theme {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .rounded(self.radius - INSET)
+                .rounded(self.round() - INSET)
                 .focus_ring(self.focus, 2., INSET)
                 .child(label);
             choice.item(i, Role::RadioButton, segment)
@@ -74,17 +74,17 @@ impl Theme {
             .absolute()
             .top(0.)
             .bottom(0.)
-            .rounded(self.radius - INSET)
+            .rounded(self.round() - INSET)
             .bg(fill)
             .border(1.)
-            .border_color(self.border)
+            .border_color(self.edge())
             .opacity(if chosen < count { 1. } else { 0. })
             .style(|s| {
                 s.inset.left = LengthPercentageAuto::Percent(if chosen < count { share(chosen) } else { 0. });
                 s.size.width = Dimension::Percent(share(1));
             });
         let row = div().relative().grid_cols(count).child(pill).children(segments);
-        let el = div().role(Role::RadioGroup).flex_shrink_0().p(INSET).rounded(self.radius).bg(trough).child(row);
+        let el = div().role(Role::RadioGroup).flex_shrink_0().p(INSET).rounded(self.round()).bg(trough).child(row);
         choice.root(choice.row(el))
     }
 }

@@ -29,7 +29,8 @@
 //! For data that lives there are a [`Globe`] on which light flies between places, and [`FlowRibbons`] that show how much goes from where to where.
 //! A [`NoticePile`] holds the notifications of an app.
 //! For the small cards of a dashboard there are a [`Theme::soft_card`] and what lies on it, such as a
-//! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`].
+//! [`Theme::progress_ring`], a [`Theme::dial`] and a [`Theme::sparkline`]. A [`Theme::pace_bar`] tells whether a budget will last.
+//! [`Rolyn`] is a second look beside [`Theme::light`] and [`Theme::dark`], with round controls and no borders.
 //! Texts such as [`Theme::reveal_text`] move their letters, and effects such as [`Theme::pointer_ring`] follow the pointer.
 //!
 //! ```
@@ -103,6 +104,7 @@ mod radio;
 mod range;
 mod rating;
 mod rolling;
+mod rolyn;
 mod rows;
 mod schedule;
 mod scroll_area;
@@ -123,6 +125,7 @@ mod table;
 mod tabs;
 mod text_field;
 mod theme;
+mod tile;
 mod tiles;
 mod time;
 mod timeline;
@@ -167,12 +170,13 @@ pub use effects::Reveal;
 pub use field::Field;
 pub use files::{FileAct, FileDropOptions, FileRowOptions, FileState};
 pub use flow::{FlowItem, FlowLink};
-pub use glance::{Eyes, PulseLine, RoutePlan};
+pub use glance::{Eyes, PaceOptions, PulseLine, RoutePlan};
 pub use live::{FlowRibbons, Globe, GlobePlace};
 pub use notices::{Notice, NoticeOptions, NoticePile};
 pub use pictures::{Picture, PictureOptions};
 pub use planning::{GraphLayout, GraphLink, GraphNode, GraphOptions, PlanSpan, PlanTask};
 pub use range::RangeOptions;
+pub use rolyn::Rolyn;
 pub use schedule::{ScheduleAct, ScheduleEvent, ScheduleOptions};
 pub use search::SearchOptions;
 pub use settings::{Setting, SettingsOptions, SettingsPage};

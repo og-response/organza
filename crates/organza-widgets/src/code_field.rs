@@ -351,9 +351,9 @@ impl Theme {
                     .text_color(self.text);
                 boxed
                     .rounded(self.radius)
-                    .bg(self.surface)
+                    .bg(self.resting()[0])
                     .border(1.)
-                    .border_color(self.border)
+                    .border_color(self.edge())
                     .invalid_border_color(self.danger)
                     .child(letter)
             } else {

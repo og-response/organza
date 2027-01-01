@@ -25,7 +25,7 @@ for forms (the field with a label, a hint and an error, the one-time code field 
 a toolbar and a button with a menu. The fifth batch is the 6 large ones: charts, a diff, a carousel, a settings page, chat
 messages and a dock with panels to move. Organza has every kind in this table. It also has eleven effects, which are no controls and
 are not counted: [texts that move](GUIDE.md#texts-that-move) and [effects at the pointer](GUIDE.md#effects-at-the-pointer).
-Nor are the seventeen parts for the [cards of a dashboard](GUIDE.md#cards-that-say-one-thing), such as a progress ring, a dial and a sparkline:
+Nor are the twenty parts for the [cards of a dashboard](GUIDE.md#cards-that-say-one-thing), such as a progress ring, a dial and a sparkline:
 the others were not read for them.
 
 ## Buttons and choices

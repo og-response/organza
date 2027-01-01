@@ -105,7 +105,7 @@ impl Theme {
             .top(1.)
             .size(KNOB)
             .rounded_full()
-            .bg(self.surface)
+            .bg(self.knob())
             .border(2.)
             .border_color(self.accent)
             .invalid_border_color(self.danger)

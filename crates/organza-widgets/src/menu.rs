@@ -318,7 +318,7 @@ impl Theme {
     /// "Save" with "Save as" and "Save a copy". Tab stops at both. A screen
     /// reader names the arrow by the title of `menu`, or by `label` when it has none.
     pub fn split_button(&self, label: &str, menu: Menu, on_click: impl FnMut(&mut Ui, NodeId) + 'static) -> El {
-        let round = self.radius;
+        let (round, [fill, hover, pressed]) = (self.round(), self.resting());
         let name = if menu.title.is_empty() { label } else { &menu.title }.to_string();
         let first = self
             .button(label)
@@ -326,7 +326,7 @@ impl Theme {
             .rounded_corners(Corners { tr: 0., br: 0., ..Corners::all(round) })
             .on_click(on_click);
         let arrow = self
-            .pressable(self.surface, self.hover, self.pressed, self.border)
+            .pressable(fill, hover, pressed, self.edge())
             .flex_shrink_0()
             .h(self.control_height())
             .px(8.)

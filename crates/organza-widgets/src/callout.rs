@@ -67,7 +67,7 @@ impl Theme {
             .rounded(self.radius + 2.)
             .bg(ink.opacity(0.1))
             .border(1.)
-            .border_color(ink.opacity(0.35))
+            .border_color(if self.has_borders { ink.opacity(0.35) } else { Color::TRANSPARENT })
             .text_size(self.text_size)
             .text_color(self.text)
             .child(said)
