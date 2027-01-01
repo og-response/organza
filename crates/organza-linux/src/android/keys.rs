@@ -30,6 +30,7 @@ pub fn key_of(code: i32, character: i32, modifiers: Modifiers) -> Option<KeyPres
         112 => "delete",
         122 => "home",
         123 => "end",
+        124 => "insert",
         131..=142 => F[(code - 131) as usize],
         _ => {
             // Above this a character waits for the one that it goes with.
@@ -52,6 +53,7 @@ mod tests {
         let named = |name| Some((KeyName::Named(name), None));
         assert_eq!(name(21, 0, 0), named("left"));
         assert_eq!(name(142, 0, 0), named("f12"));
+        assert_eq!(name(124, 0, 0), named("insert"));
         assert_eq!(name(BACK, 0, 0), named("escape"));
         assert_eq!(name(62, 32, 0), Some((KeyName::Named("space"), Some(" ".into()))));
         assert_eq!(name(36, 'H' as i32, 1), Some((KeyName::Character("H".into()), Some("H".into()))));

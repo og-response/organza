@@ -270,6 +270,7 @@ fn key_of(usage: isize, flags: isize, characters: &str) -> Option<(KeyPress, Mod
         0x3A..=0x45 => {
             ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"][(usage - 0x3A) as usize]
         }
+        0x49 => "insert",
         0x4A => "home",
         0x4B => "pageup",
         0x4C => "delete",
@@ -462,6 +463,7 @@ mod tests {
         assert_eq!(name(0x4F, option | shift), Some((KeyName::Named("right"), true, true, false)));
         assert_eq!(name(0x51, command), Some((KeyName::Named("end"), false, true, false)));
         assert_eq!(name(0x45, 0), plain("f12"));
+        assert_eq!((name(0x49, 0), name(0x75, 0)), (plain("insert"), None), "Help has a number of its own");
         assert_eq!(name(0x04, command), Some((KeyName::Character("a".into()), false, true, false)));
         assert_eq!(name(0x04, 0), None, "it comes as text");
         assert_eq!(name(0x2A, 0), None);

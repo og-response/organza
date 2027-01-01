@@ -287,6 +287,16 @@ fn copy_and_cut_take_the_line_when_nothing_is_selected() {
 }
 
 #[test]
+fn the_key_handler_leaves_insert_whatever_is_held() {
+    let (mut ui, editor) = editor("ab\ncd");
+    for key in [hold("insert", |_| ()), hold("insert", |k| k.shift = true), hold("insert", |k| k.command = true)] {
+        assert!(!pressed(&mut ui, &key), "{key}");
+    }
+    insert(&mut ui, "x");
+    assert_eq!(editor.text(), "xab\ncd", "there is no mode that writes over");
+}
+
+#[test]
 fn code_that_is_read_only_can_be_selected_and_copied_alone() {
     let editor = Theme::light().code_editor("rust", "ab cd");
     let editor = editor.options(CodeOptions { read_only: true, line_numbers: false, ..CodeOptions::default() });

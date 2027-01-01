@@ -136,6 +136,16 @@ fn control_tab_leaves_it_and_tab_does_not() {
 }
 
 #[test]
+fn insert_goes_to_the_program_whatever_is_held() {
+    let (mut ui, _, heard) = typing();
+    ui.copy_text("copied");
+    press_key(&mut ui, "insert", |_| ());
+    press_key(&mut ui, "insert", |key| key.shift = true);
+    press_key(&mut ui, "insert", control);
+    assert_eq!(heard.take(), ["\x1b[2~", "\x1b[2;2~", "\x1b[2;5~"]);
+}
+
+#[test]
 fn the_app_can_keep_a_key_for_itself() {
     let heard: Heard<String> = Rc::default();
     let (h, keys) = (heard.clone(), Heard::<String>::default());

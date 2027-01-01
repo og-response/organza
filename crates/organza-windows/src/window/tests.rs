@@ -54,6 +54,7 @@ unsafe extern "system" {
 
 const WM_XBUTTONUP: u32 = 0x020c;
 const VK_F4: u16 = 0x73;
+const VK_NUMPAD0: u16 = 0x60;
 const SWP_NOSIZE: u32 = 0x0001;
 const VK_LBUTTON: u16 = 0x01;
 const SC_KEYMENU: usize = 0xf100;
@@ -1208,6 +1209,11 @@ fn keys_have_their_names_and_the_letters_of_the_layout() {
         stage.press(VK_LEFT, 0x4b, &[VK_SHIFT]);
         stage.press(VK_NEXT, 0x51, &[]);
         assert_eq!(keys(), [Key { shift: true, ..key("left") }, key("pagedown")]);
+        stage.press(VK_INSERT, 0x52, &[]);
+        stage.press(VK_INSERT, 0x52, &[VK_SHIFT]);
+        assert_eq!(keys(), [key("insert"), Key { shift: true, ..key("insert") }], "no input has the keyboard");
+        stage.press(VK_NUMPAD0, 0x52, &[]);
+        assert_eq!(keys(), [key("0")], "the number pad with Num Lock");
         if use_layout(0x409) {
             stage.press(C.0, C.1, &[]);
             stage.press(C.0, C.1, &[VK_SHIFT]);

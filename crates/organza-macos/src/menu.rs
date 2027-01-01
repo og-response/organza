@@ -186,6 +186,7 @@ fn key_text(name: &str) -> Option<String> {
         "space" => ' ',
         "backspace" => '\u{7f}',
         "delete" => '\u{f728}',
+        "insert" => '\u{f727}',
         "up" => '\u{f700}',
         "down" => '\u{f701}',
         "left" => '\u{f702}',
@@ -404,6 +405,7 @@ mod tests {
             ("space", " "),
             ("backspace", "\u{7f}"),
             ("delete", "\u{f728}"),
+            ("insert", "\u{f727}"),
             ("up", "\u{f700}"),
             ("down", "\u{f701}"),
             ("left", "\u{f702}"),
@@ -425,7 +427,7 @@ mod tests {
         for name in organza::KEY_NAMES {
             assert!(equivalent(&shortcut(name)).is_some(), "{name}");
         }
-        assert_eq!(organza::KEY_NAMES.len(), 26);
+        assert_eq!(organza::KEY_NAMES.len(), 27);
     }
 
     #[test]

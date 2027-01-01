@@ -164,7 +164,8 @@ impl MenuItem {
 /// menu order whose shortcut is `key`, those of an enabled submenu included. None when no enabled item has it. While
 /// a text input has focus, a key without Command or Control is typed, so no
 /// item runs for it, and the Command shortcuts that edit the input
-/// (Command-C, -V, -X, -A, -Z and -Shift-Z) run no item either.
+/// (Command-C, -V, -X, -A, -Z and -Shift-Z, and Control-Insert on Windows and Linux)
+/// run no item either.
 pub fn shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action> {
     if input_takes(ui, key) {
         return None;
@@ -232,6 +233,7 @@ fn is_edit_shortcut(key: &Key) -> bool {
     match key.name.to_ascii_lowercase().as_str() {
         "z" => true,
         "c" | "v" | "x" | "a" => !key.shift,
+        "insert" => !key.shift && !cfg!(target_vendor = "apple"),
         _ => false,
     }
 }

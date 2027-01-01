@@ -624,7 +624,7 @@ fn answer() -> El {
 ```
 
 Once some of it is selected and no text input has the focus, Command-C copies it
-and Command-A selects the rest, or Control-C and Control-A off macOS. `Ui::selected_text` reads the selection,
+and Command-A selects the rest, or Control-C (also Control-Insert) and Control-A off macOS. `Ui::selected_text` reads the selection,
 `Ui::select_text` selects all the text of a node, and
 `Ui::clear_text_selection` ends it. `Ui::copy_text` puts any text on the
 clipboard. The selection ends when a node that holds one of its ends is removed,
@@ -1246,13 +1246,18 @@ fn panel(ui: &mut Ui) {
 ```
 
 Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
-`down`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, and `f1` to
+`down`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, and `f1` to
 `f12`. Any other key is named by its character. `Key` also has `shift`,
 `control`, `option` and `command` flags. The function keys type nothing, so the
 app hears them while an input has the focus too, but not in the middle of a
 composition, such as of Japanese, which has uses for them. macOS keeps some of
 them for itself (brightness, volume) unless the user holds Fn or turns that off
 in System Settings.
+
+Insert alone does nothing in a text input, and `App::key` hears it. The shortcut of a menu item or a `Keymap` does not run for
+it while the input has the focus, as for any key without Command or Control. On Windows and Linux Control-Insert copies there and
+Shift-Insert pastes, as Control-C and Control-V do. No press is `insert` on macOS: the system gives Insert of a keyboard for a
+PC the code and the character of Help, so give what it does another key there.
 
 ### Key bindings
 
@@ -1418,7 +1423,7 @@ fn view_menu(hidden: Rc<Cell<bool>>) -> Menu {
 A key press is given in this order: the focused text input, which types it or
 edits with it, then the page (`Ui::key`), then `App::key`, then the enabled menu
 item whose shortcut it is. While a text input has focus, a key without Command or
-Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z edit the input, so no
+Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z, and Control-Insert on Windows and Linux, edit the input, so no
 item runs for them. On macOS the menu bar's keys are handled through the same order.
 An app item is never run by the bar itself, unless it is chosen with the mouse. The
 bar's own items come last: Command-W closes the window only when neither the page
@@ -2828,6 +2833,7 @@ There are no pictures in it, no links, and no way for a program to read the clip
 | Shift with the mouse | selects also when the program has the mouse |
 | The wheel, Shift+PageUp and Shift+PageDown | scrolls through the rows that went off the screen |
 | Control+Tab | leaves the terminal. Tab goes to the program |
+| Insert, also with Shift or Control | goes to the program, and neither copies nor pastes |
 | Cmd+Left, Cmd+Right and Cmd+Backspace on macOS | goes to the start or the end of the line, and deletes up to its start |
 
 `send` types for the user, `paste` pastes a text, `text` and `selected_text` read the rows, and `clear` forgets those that
@@ -3718,7 +3724,8 @@ page that came over HTTPS or from `localhost`. Where it has none, `start` fails 
 
 The program is an ordinary one with a `main` that calls `organza_desktop::run`. Clicks, fingers, the keyboard, input
 methods, the clipboard, the shape of the pointer and the dark appearance work as on a desktop. The browser draws the
-letters with its own fonts and those in `WindowOptions::fonts`.
+letters with its own fonts and those in `WindowOptions::fonts`. Shift-Insert is the browser's, as Control-V is: it pastes, and
+the app does not hear the key. In a browser on a Mac the app hears of no Insert.
 
 A screen reader finds the page too. `organza.js` puts an element that nobody sees over each node of the
 [access tree](#accessibility), so a button is a button there, a slider a slider, and a row says which one it is of how
