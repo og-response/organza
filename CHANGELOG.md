@@ -4,22 +4,6 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
-### Added
-
-- `Rolyn`, a second look for an app, in six colours by day and by night: cards without a border, round controls, and a main button in
-  the colour of the words. The look of `Theme::light` and `Theme::dark` is as it was.
-- `Theme::control_radius`, `Theme::main_button` and `Theme::has_borders`, which make that shape in any theme.
-- `Theme::pace_bar` and `Theme::pace_ring` for a budget or a plan, with a tick where it would be right by now, and
-  `Theme::forecast_line`, which goes on in dots.
-- `Theme::gloss_tile`, `Theme::quiet_tile`, `Theme::ambient_light` and `Theme::floating_bar`.
-- The example `rolyn`.
-
-### Changed
-
-- `Theme` has three more fields: a theme that is written out in full needs them, one that ends in `..Theme::light()` does not.
-
 ## 0.1.0, 1 January 2027
 
 The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.
@@ -34,6 +18,7 @@ cargo add organza organza-desktop organza-widgets
   draws nothing.
 - **Widgets for a whole app**, light and dark, by pointer and by keys: from buttons and fields to tables, trees, charts, a dock,
   the header of a window with tabs, a code editor, a terminal, Markdown, a chat, a board, and effects and backgrounds that move.
+  `Rolyn` is a second look in six colours.
 - **Tools.** `organza-reload` shows a change of the code in the running app. `organza-devtools` has an inspector, and lets an
   AI agent use the app. `Headless` draws a page to a PNG for a test.
 
@@ -47,6 +32,12 @@ are new. Until 1.0 a second number, such as 0.2, may change names that an app us
 
 This list was kept while Organza had no release.
 
+- Widgets: `Rolyn`, a second look for an app, in six colours by day and by night: cards without a border, round controls, and a main
+  button in the colour of the words. `control_radius`, `main_button` and `has_borders` of `Theme` make that shape in any theme, so a
+  theme that is written out in full needs them. The look of `Theme::light` and `Theme::dark` is as it was.
+- Widgets: `pace_bar` and `pace_ring` for a budget or a plan, with a tick where it would be right by now, and `forecast_line`, which
+  goes on in dots. `gloss_tile` and `quiet_tile` for an icon, `ambient_light` for the top of a page and `floating_bar` for its foot.
+  The example `rolyn` shows them.
 - macOS: a key that is pressed without Command, Control or Option is named by the character it types on a Russian, Greek or
   other non-Latin layout too, as on Windows and Linux. Shortcuts still match the Latin key at the same place.
 - The header of a window: `Theme::window_bar`, with the room for the buttons of macOS and with buttons of its own on Windows and
