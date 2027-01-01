@@ -2,14 +2,14 @@
 //! cards without a border, glossy tiles, and bars that say whether money lasts. The second page has the usual controls in
 //! the same look, and its six colours.
 //! `cargo run -p organza-desktop --example rolyn -- [dark] [controls] [lagoon|meadow|heather|saffron|graphite]`. With a
-//! path that ends in `.png` it shows no window, and writes the page there.
+//! path that ends in `.png` it shows no window, and writes the page there, or with `large` more of it.
 
 use organza::{
     Color, El, FONT_MEDIUM, FONT_SEMIBOLD, Icon, IconId, Menu, MenuItem, Ui, View, WindowOptions, div, icons, rgb, text,
 };
 use organza_widgets::{CalendarOptions, Date, PaceOptions, RangeOptions, Rolyn, Theme, Tone};
 
-const SIZE: (f64, f64) = (1180., 820.);
+const SIZE: (f64, f64) = (1000., 640.);
 
 /// What can be spent a day before the next payday, and then from day to day until it.
 const DAYS: [f32; 27] = [
@@ -361,7 +361,8 @@ fn main() -> std::io::Result<()> {
     };
     #[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
     if let Some(path) = words.iter().find(|word| word.ends_with(".png")) {
-        let options = WindowOptions { height: if has("tall") { 990. } else { SIZE.1 }, ..options };
+        let (width, height) = if has("large") { (1180., 990.) } else { SIZE };
+        let options = WindowOptions { width, height, ..options };
         let mut app = organza_desktop::Headless::new(&options, 2., |ui| {
             build(ui, state);
             Box::new(())
