@@ -524,3 +524,20 @@ fn a_line_made_anew_by_a_view_keeps_its_values() {
     push(&mut ui);
     assert!(drawn(&ui).len() > before.len());
 }
+
+#[test]
+fn a_forecast_is_a_line_to_now_and_dots_after_it() {
+    let theme = Theme::light();
+    let dots = |now| {
+        let ui = ui_with(div().w(400.).child(theme.forecast_line(vec![3., 1., 2., 4., 2.], now)));
+        let small = |rect: &[f32; 4]| (rect[2] - 3.).abs() < 0.01 && (rect[3] - 3.).abs() < 0.01;
+        let all: Vec<_> =
+            drawn(&ui).into_iter().filter(|(rect, c)| *c == theme.accent.pack_premul() && small(rect)).collect();
+        (all.len(), all.iter().map(|(rect, _)| rect[0]).fold(f32::INFINITY, f32::min))
+    };
+    let (half, all, none) = (dots(2), dots(0), dots(4));
+    assert!(half.0 > 20 && half.1 > 193. && all.0 > half.0, "{half:?} {all:?}");
+    assert_eq!((none.0, dots(99).0), (0, 0), "all is known");
+    let ui = ui_with(theme.forecast_line(Vec::new(), 0).access_label("Nothing yet"));
+    assert_eq!(ui.access_tree()[0].label, "Nothing yet");
+}

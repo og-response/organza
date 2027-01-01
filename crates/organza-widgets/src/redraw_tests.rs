@@ -12,9 +12,9 @@ use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardColumn, BoardOptions, CalendarOptions, ColorOptions, Column, CropOptions, Date,
     DiffOptions, DockLayout, DockOptions, DockPanel, FileDropOptions, FileRowOptions, FileState, FlowItem, FlowLink,
-    GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, Picture, PictureOptions, PlanSpan, PlanTask,
-    RangeOptions, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, SearchOptions, Series, Setting,
-    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, StripTab, TabAct, Theme, Tile,
+    GlobePlace, GraphLayout, GraphLink, GraphNode, GraphOptions, PaceOptions, Picture, PictureOptions, PlanSpan,
+    PlanTask, RangeOptions, Rolyn, RoutePlan, ScheduleAct, ScheduleEvent, ScheduleOptions, SearchOptions, Series,
+    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, StripTab, TabAct, Theme, Tile,
     TileOptions, TilePlace, Time, TimeOptions, TimelineItem, TreeItem, Value, Voice, WindowBarOptions, Work,
 };
 
@@ -251,6 +251,30 @@ fn draw_glance(state: &State, view: &View<State>) -> El {
         theme.countdown(Duration::ZERO, |_| {}),
         theme.pulse_line(20, 0. ..=1.).el(),
         theme.soft_card().child(theme.eyes().el()),
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+/// The look of Rolyn, on controls that it draws in another way, with the parts that came with it.
+fn draw_rolyn(state: &State, view: &View<State>) -> El {
+    let color = Rolyn::ALL[state.options % Rolyn::ALL.len()];
+    let theme = if state.dark { color.dark() } else { color.light() };
+    let names = &NAMES[..state.options];
+    let pace = PaceOptions { pace: state.tip.then_some(0.5), planned: 0.1, color: None };
+    let values: Vec<f32> = names.iter().enumerate().map(|(i, _)| i as f32 * state.share).collect();
+    let rows = [
+        theme.ambient_light(theme.accent),
+        theme.pace_bar(state.share * 1.5, pace),
+        theme.pace_ring(state.share * 1.5, pace).child(text("Left")),
+        theme.forecast_line(values, 1),
+        theme.gloss_tile(an_icon(), theme.accent, 44.),
+        theme.quiet_tile(an_icon(), theme.accent, 44.),
+        theme.floating_bar().child(theme.icon_button(an_icon(), "Add")),
+        theme.card().child(theme.primary_button("Save")).child(theme.button("Cancel")),
+        theme.segmented(names, state.chosen, view.on_value(|s: &mut State, i| s.chosen = i)),
+        theme.toggle_button("Repeat", state.on, view.on_value(|s: &mut State, on| s.on = on)),
+        theme.checkbox("Repeat", state.on, view.on_value(|s: &mut State, on| s.on = on)),
+        theme.switch(state.on, view.on_value(|s: &mut State, on| s.on = on)),
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
 }
@@ -579,6 +603,7 @@ fn a_page_of_data_that_lives_drawn_again_keeps_what_the_user_did() {
 #[test]
 fn a_page_of_cards_drawn_again_is_the_page_made_anew() {
     is_as_made_anew(draw_glance);
+    is_as_made_anew(draw_rolyn);
 }
 
 #[test]

@@ -23,16 +23,19 @@ impl Theme {
     /// filled with the focus colour at 30 %. Chain
     /// `placeholder`, `on_change`, `on_submit` and `password` on it.
     pub fn text_field(&self, initial: &str) -> El {
+        // The fill of an input ends at its border, so one without a border has an edge like its fill.
+        let [fill, over, _] = self.resting();
+        let (edge, edge_over) = if self.has_borders { (self.border, self.muted) } else { (fill, over) };
         text_input(initial)
             .min_h(self.control_height())
             .w(200.)
-            .px(10.)
+            .px(self.field_room())
             .py(self.field_padding(BORDER))
-            .rounded(self.radius)
-            .bg(self.surface)
+            .rounded(self.round())
+            .bg(fill)
             .border(BORDER)
-            .border_color(self.border)
-            .hover_border_color(self.muted)
+            .border_color(edge)
+            .hover_border_color(edge_over)
             .focus_border_color(self.focus)
             .invalid_border_color(self.danger)
             .disabled_opacity(DISABLED)
@@ -48,7 +51,7 @@ impl Theme {
     /// chat, where Enter sends and Shift-Enter starts a line. The rest is as in
     /// [`Theme::text_field`].
     pub fn text_area(&self, initial: &str) -> El {
-        self.text_field(initial).multiline().py(PADDING).min_h(self.room_for(LINES)).w(320.)
+        self.text_field(initial).multiline().rounded(self.radius).py(PADDING).min_h(self.room_for(LINES)).w(320.)
     }
 
     /// The height of a text area with room for `lines`.

@@ -110,7 +110,7 @@ impl Drawn {
     fn color(&self, work: Work) -> Color {
         let theme = self.theme.get();
         match work {
-            Work::Idle | Work::Busy => theme.accent,
+            Work::Idle | Work::Busy => theme.main().0,
             Work::Done => theme.success,
             Work::Failed => theme.danger,
         }
@@ -134,14 +134,14 @@ impl Drawn {
         if self.over.get() && self.work.get() != Work::Busy {
             fill = fill.opacity(0.85);
         }
-        let radius = h / 2. + (theme.radius - h / 2.) * wide.clamp(0., 1.);
+        let radius = h / 2. + (theme.round().min(h / 2.) - h / 2.) * wide.clamp(0., 1.);
         c.rounded_rect(Rect::new(side, 0., w - 2. * side, h), Corners::all(radius), fill);
         let busy = part(look.shows[Work::Busy as usize].now, 0.3, 1.);
         let breath = 0.5 - 0.5 * (look.busy / BREATH * std::f32::consts::TAU).cos();
         let sweep = ARC.0 + (ARC.1 - ARC.0) * breath;
         let start = look.busy * SPIN - sweep / 2.;
         let arc = (start.to_radians(), sweep.to_radians());
-        c.arc(point(w / 2., h / 2.), h * 0.27, arc.0, arc.1, 2.5, theme.on_accent.opacity(busy));
+        c.arc(point(w / 2., h / 2.), h * 0.27, arc.0, arc.1, 2.5, theme.main().1.opacity(busy));
     }
 
     /// Shows the look that the button has now.
@@ -281,8 +281,8 @@ impl Theme {
         let button_root = button.root.clone();
         let button = Local::of(&button);
         let rows = ALL.map(|of| {
-            let on = [self.accent, self.accent, self.success, self.danger][of as usize];
-            let ink = if of == Work::Idle { self.on_accent } else { ink_on(on, [self.on_accent, self.text]) };
+            let on = [self.main().0, self.main().0, self.success, self.danger][of as usize];
+            let ink = if of == Work::Idle { self.main().1 } else { ink_on(on, [self.on_accent, self.text]) };
             let mark = |mark: usize| {
                 let button = button.clone();
                 let mark_el = canvas(move |c: &mut Canvas| {
@@ -344,7 +344,7 @@ impl Theme {
             .h(height)
             .pt(height / 2.)
             .px(18.)
-            .rounded(self.radius)
+            .rounded(self.round())
             .active_scale(0.97)
             .focus_ring(self.focus, 2., 2.)
             .disabled_opacity(DISABLED)

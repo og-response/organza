@@ -596,11 +596,11 @@ impl Theme {
             .top(0.)
             .size_full()
             .cursor(Cursor::Text)
-            .rounded(self.radius)
-            .bg(self.surface)
+            .rounded(self.round())
+            .bg(self.resting()[0])
             .border(1.)
-            .border_color(self.border)
-            .hover_border_color(self.muted)
+            .border_color(self.edge())
+            .hover_border_color(self.edge_over())
             .invalid_border_color(self.danger);
         let field = self
             .text_field(&options.words(draft).0)

@@ -28,7 +28,7 @@ impl Theme {
         let circles: Vec<Slot> = options.iter().map(|_| Slot::default()).collect();
         let dots: Vec<Slot> = options.iter().map(|_| Slot::default()).collect();
         // The fill of the circle, its border and the dot.
-        let look = [(self.surface, self.border, Color::TRANSPARENT), (self.accent, self.accent, self.on_accent)];
+        let look = [(self.resting()[0], self.edge(), Color::TRANSPARENT), (self.accent, self.accent, self.on_accent)];
         let choice = Choice::new(
             self,
             options.len(),

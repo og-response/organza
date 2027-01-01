@@ -1,0 +1,25 @@
+{
+  "package": "organza-desktop",
+  "example": "rolyn",
+  "steps": [
+    { "wait": 1.5 },
+    { "picture": "home" },
+    { "move": [300, 450] },
+    { "scroll": [0, 700], "wait": 1.5 },
+    { "picture": "foot", "differs": "home" },
+    { "scroll": [0, -900], "wait": 1 },
+    { "click": [537, 38], "wait": 1 },
+    { "picture": "controls", "differs": "foot" },
+    { "click": [803, 154], "wait": 0.5 },
+    { "click": [286, 159] },
+    { "click": [157, 327] },
+    { "click": [50, 409] },
+    { "drag": [333, 448], "to": [430, 448] },
+    { "move": [960, 600], "wait": 1 },
+    { "picture": "used", "differs": "controls" },
+    { "click": [946, 38], "wait": 1.5 },
+    { "picture": "night", "differs": "used" },
+    { "click": [453, 38], "wait": 1.5 },
+    { "picture": "home-at-night", "differs": "night" }
+  ]
+}

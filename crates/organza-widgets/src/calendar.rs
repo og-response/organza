@@ -412,7 +412,7 @@ fn look(
         _ => (Color::TRANSPARENT, Color::TRANSPARENT),
     };
     let border = if options.today == Some(date) { theme.muted } else { Color::TRANSPARENT };
-    let round = |is_end: bool| if !within || is_end { theme.radius } else { 0. };
+    let round = |is_end: bool| if !within || is_end { theme.round() } else { 0. };
     let left = round(place.is_multiple_of(7) || span.is_some_and(|(first, _)| date == first));
     let right = round(place % 7 == 6 || span.is_some_and(|(_, last)| date == last));
     Look { ink, bg, hover, border, corners: Corners { tl: left, tr: right, br: right, bl: left } }
@@ -588,12 +588,12 @@ impl Theme {
             .w(WIDTH)
             .h(self.control_height())
             .min_h(self.control_height())
-            .px(10.)
-            .rounded(self.radius)
-            .bg(self.surface)
+            .px(self.field_room())
+            .rounded(self.round())
+            .bg(self.resting()[0])
             .border(1.)
-            .border_color(self.border)
-            .hover_border_color(self.muted)
+            .border_color(self.edge())
+            .hover_border_color(self.edge_over())
             .invalid_border_color(self.danger)
             .focus_ring(self.focus, 2., 0.)
             .disabled_opacity(DISABLED)
@@ -651,7 +651,7 @@ impl Theme {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(self.radius)
+                .rounded(self.round())
                 .hover_bg(self.hover)
                 .active_bg(self.pressed)
                 .focus_ring(self.focus, 2., 0.)

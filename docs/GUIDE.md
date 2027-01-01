@@ -1911,6 +1911,56 @@ Escape cancels, and a press beside the panel does nothing. After `danger` the bu
 and Cancel has the focus, so that Enter loses nothing. `cancel` gives that button other words, for an app in
 another language.
 
+### The look of Rolyn
+
+`Rolyn` is a second look for an app, after a finance app of that name: quiet grounds with one colour, cards that stand out by their
+shade in place of a border, round buttons and fields, and a main button in the colour of the words. It is a `Theme` like the
+other two, so every widget works in it. There are six colours, each by day and by night:
+
+```rust
+use organza_desktop::dark_appearance;
+use organza_widgets::{Rolyn, Theme};
+
+fn theme(color: Rolyn) -> Theme {
+    if dark_appearance() { color.dark() } else { color.light() }
+}
+
+/// The names for a select in the settings: Sapphire, Lagoon, Meadow, Heather, Saffron, Graphite.
+fn names() -> Vec<&'static str> {
+    Rolyn::ALL.iter().map(|color| color.name()).collect()
+}
+```
+
+Three fields of `Theme` make this shape, and any theme may set them. `control_radius` is the radius of the corners of controls where
+it is not that of cards, `main_button` has the fill and the words of the `primary_button` where they are not the accent, and with
+`has_borders` off, cards and controls are told from the page by their fill alone.
+
+These came with the look, and work in every theme:
+
+| | |
+| --- | --- |
+| `gloss_tile`, `quiet_tile` | a picture on a small tile, in a colour that is lit from above or in the grey of the controls |
+| `ambient_light` | a soft light in one colour at the top of a page, under what is on it |
+| `floating_bar` | a bar that floats over the foot of a page, for where to go and the one thing to do |
+| `pace_bar`, `pace_ring`, `forecast_line` | [how a plan goes](#cards-that-say-one-thing) |
+
+```rust
+use organza::{El, IconId, div};
+use organza_widgets::{PaceOptions, Rolyn, Value};
+
+fn budget(cup: IconId) -> El {
+    let theme = Rolyn::Lagoon.light();
+    // Two thirds of the money is gone, and half of the month.
+    let pace = PaceOptions { pace: Some(0.5), ..Default::default() };
+    let bar = theme.pace_bar(&Value::new(0.66), pace).w_full().access_label("Cafés");
+    let card = theme.card().flex_col().gap(12.).child(theme.gloss_tile(cup, theme.accent, 44.)).child(bar);
+    div().relative().size_full().bg(theme.background).p(24.).child(theme.ambient_light(theme.accent)).child(card)
+}
+```
+
+`cargo run --release -p organza-desktop --example rolyn` shows two pages in it, `-- dark` the same at night and `-- heather` in another
+colour.
+
 ### Choices and pages
 
 A radio group, a segmented control and tabs show which one of a few is chosen. All
@@ -2890,6 +2940,7 @@ corners and a soft shadow in place of a border. For what lies on it there are:
 | To show | |
 | --- | --- |
 | How far something is | `progress_ring`, `journey` with a mark on a bow, `route_map` with a way on a small map |
+| How a plan goes | `pace_bar` and `pace_ring` with a tick where it would be right by now, `forecast_line` with dots for what is to come |
 | How a number went | `sparkline`, `dot_columns`, `pulse_line` for values that come one after the other |
 | Time | `countdown`, `day_strip` with a few days of which one is chosen |
 | People | `avatar_group`, and `eyes` that look at the pointer |
@@ -2929,6 +2980,10 @@ it again on the way or at every frame. A press, a drag and the arrow keys set th
 are there at once. All ask for no frame at rest: a `countdown` wakes the app once a second. `pulse_line` and `eyes` are handles: put
 their `el()` on the page, and `push` a value or let them `blink`. `route_map` draws the streets that you give it in a `RoutePlan`. It
 loads nothing, and is no map of the world.
+
+A `pace_bar` fills to the share that is used, and `PaceOptions::pace` puts a tick where it would be right by now: what is over the tick
+was used too fast. `planned` adds in a paler shade what is sure to be used yet. Past 1 the bar begins again in the colour of danger, and
+shows by how much the limit was passed.
 
 `cargo run --release -p organza-desktop --example cards` shows a page of nineteen such cards, and `-- dark` the same at night.
 Each is a function of its own, to copy into an app.

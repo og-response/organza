@@ -12,6 +12,7 @@ mod journey;
 mod level;
 mod map;
 mod moving;
+mod pace;
 mod people;
 mod play;
 mod pulse;
@@ -27,6 +28,7 @@ use crate::Theme;
 
 pub use eyes::Eyes;
 pub use map::RoutePlan;
+pub use pace::PaceOptions;
 pub use pulse::PulseLine;
 
 /// `value` between 0 and 1, and 0 for NaN.
@@ -91,6 +93,9 @@ impl Theme {
     /// [`Theme::card`] has. For the cards of a dashboard, on a page in the background colour. Chain what is in it with
     /// `child`: the children stand under each other, 12 px apart.
     pub fn soft_card(&self) -> El {
+        if !self.has_borders {
+            return self.card().p(20.);
+        }
         let ink = |share: f32| Color::BLACK.opacity(share);
         let shadow = |share, y, blur, spread| Shadow::new(ink(share), point(0., y), blur, spread);
         self.card().p(20.).rounded(self.radius + 12.).border(0.).shadows([

@@ -1612,6 +1612,9 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.radius: f32` The corner radius of boxes, in logical pixels.
 - `.text_size: f32` The text size of labels, in logical pixels.
 - `.control: f32` The height of a control of one line, in logical pixels: of a button, a field, a select, a segmented control and all others that stand in a row with them, so that the row has one height.
+- `.control_radius: Option<f32>` The corner radius of controls, where it is not `Theme::radius`: of buttons, fields of one line, selects and segmented controls.
+- `.main_button: Option<(Color, Color)>` The fill of the main button of a view and the colour of its words, where they are not the accent colour and the one on it.
+- `.has_borders: bool` Whether cards, buttons and fields have a border.
 - `.activity_grid(&self, first: Date, counts: impl IntoIterator<Item = u32>, options: &ActivityOptions, words: impl Fn(Date, u32) -> String) -> El` The days from `first` on as small squares, one week beside the other, each the stronger in the accent colour the more was done on it: `counts` says how much, day after day.
 - `.voice_bead(&self, names: [&str; 4], voice: impl Into<Value<Voice>>, level: impl Into<Value<f32>>) -> El` A ball of glass in which colours flow, for an assistant that one speaks with.
 - `.prompt_box(&self, placeholder: &str, on_send: impl FnMut(&mut Ui, &PromptBox, Prompt)) -> PromptBox` A box for what the user asks an assistant: a text that grows with its lines, what is attached above it, and below it a button that sends.
@@ -1626,7 +1629,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.sortable(&self, items: impl IntoIterator<Item = BoardCard>, order: impl Into<Value<Vec<usize>>>, options: &BoardOptions, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` A list that the user puts in order: songs, steps, what matters most.
 - `.breadcrumb(&self, path: &[&str], on_open: impl FnMut(&mut Ui, usize)) -> El` The way to where the user is, such as Home › Projects › Organza.
 - `.button(&self, label: &str) -> El` A button with `label`, centred when the button is wider than the label.
-- `.primary_button(&self, label: &str) -> El` A button in the accent colour, for the main action of a view.
+- `.primary_button(&self, label: &str) -> El` A button in the accent colour, or in that of `Theme::button`, for the main action of a view.
 - `.danger_button(&self, label: &str) -> El` A button in the danger colour, for what cannot be taken back, such as Delete.
 - `.icon_button(&self, picture: IconId, name: &str) -> El` A square button with an icon and no words, as high as a button with a label.
 - `.calendar(&self, date: impl Into<Value<Option<Date>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Date)) -> El` A calendar that shows a month, with the day `date` chosen, or with none for `None`.
@@ -1690,12 +1693,15 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.journey(&self, value: impl Into<Value<f32>>, mark: impl Into<El>) -> El` A way in a bow from one place to another, with `mark` on it as far as `value` says, from 0 to 1: a flight, a delivery or a ride.
 - `.level(&self, picture: IconId, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` A tall level that is filled from its foot as far as `value` says, from 0 to 1, with `picture` in the fill: for the volume or the light, where a thumb takes it.
 - `.route_map(&self, plan: RoutePlan, value: impl Into<Value<f32>>) -> El` A small map with a way on it and an arrow as far along as `value` says, from 0 for its start to 1 for its end.
+- `.pace_bar(&self, value: impl Into<Value<f32>>, options: PaceOptions) -> El` A bar that says how much of a limit is used, and whether that is too fast: `value` is the share of the limit, such as 0.7, and the tick of `PaceOptions::pace` is where it would be right by now.
+- `.pace_ring(&self, value: impl Into<Value<f32>>, options: PaceOptions) -> El` The same as `Theme::pace_bar` on a ring, for the one limit that a page is about.
 - `.avatar_group(&self, people: &[(&str, Option<ImageId>)], most: usize) -> El` The `people`, each with a name and perhaps a picture, as round pictures that lie over each other.
 - `.play_button(&self, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A round button in the accent colour that starts and stops something, such as a sound or a download: a triangle while it is off, and two bars while it is `on`, that is while it plays.
 - `.round_toggle(&self, picture: IconId, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A round button with an icon that stays pressed, for something that is on or off, such as the network or the dark look: in the accent colour while it is `on`, and pale while it is not.
 - `.pulse_line(&self, count: usize, range: RangeInclusive<f32>) -> PulseLine` A line with room for `count` values, two at least, which come one after the other.
 - `.progress_ring(&self, value: impl Into<Value<f32>>) -> El` A ring that is filled as far as `value` says, from 0 to 1, in the accent colour.
 - `.sparkline(&self, values: impl Into<Value<Vec<f32>>>) -> El` A small line through `values`, with a light fill under it and a dot at the last one, for the course of a number that stands beside it.
+- `.forecast_line(&self, values: impl Into<Value<Vec<f32>>>, now: usize) -> El` A line of what was, which goes on in dots to what is expected: `values` in even steps, of which the one at `now` is the last that is known.
 - `.waveform(&self, levels: impl IntoIterator<Item = f32>, place: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` The wave of a sound as a row of bars, for a voice message or a player.
 - `.soft_card(&self) -> El` A card without an edge, which soft shadows lift from the page: round corners and more room than `Theme::card` has.
 - `.hover_card(&self, el: El, content: impl Fn() -> El) -> El` Shows a panel with `content` under `el` when the pointer has been on it for half a second, or when `el` has the focus from the keyboard for as long: who is behind a name, say, or where a link goes.
@@ -1757,6 +1763,10 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `Theme::light() -> Theme` A light theme: dark text on white.
 - `Theme::dark() -> Theme` A dark theme: light text on near-black.
 - `.compact() -> Theme` The same theme for a dense window, such as that of a file manager, an editor or a player: controls of 28 px in place of 36, with text of 13 px.
+- `.gloss_tile(&self, picture: IconId, color: Color, side: f32) -> El` A glossy tile in `color` with `picture` on it, `side` px wide and high: for a category, an account or an app in a list, where the colour is what the eye finds it by.
+- `.quiet_tile(&self, picture: IconId, color: Color, side: f32) -> El` A tile as `Theme::gloss_tile` makes it, without the gloss: the icon in `color` on a neutral fill.
+- `.ambient_light(&self, color: Color) -> El` A light in `color` that falls from the top of a page and is gone before its middle, in the colour of what the page is about: the accent of the theme, or that of the category which is open.
+- `.floating_bar(&self) -> El` A bar that floats over the foot of a page, with the few things that the page is used for: a row with round ends that blurs what is under it.
 - `.tiles(&self, tiles: impl IntoIterator<Item = Tile>, places: impl Into<Value<Vec<TilePlace>>>, options: &TileOptions, on_change: impl FnMut(&mut Ui, Vec<TilePlace>)) -> El` Tiles on a grid, such as the parts of a dashboard, that the user arranges.
 - `.time_field(&self, time: impl Into<Value<Option<Time>>>, options: &TimeOptions, on_change: impl FnMut(&mut Ui, Option<Time>)) -> El` A field for a time of the day, as `09:30`, or `--:--` while there is none.
 - `.timeline(&self, items: impl IntoIterator<Item = TimelineItem>, now: impl Into<Value<usize>>) -> El` A list of `items` in the order of time, on a line that is drawn as far as the item `now`: an order on its way, the steps of a release, a history.
@@ -2170,6 +2180,14 @@ Two eyes that look where the pointer is, for a greeting, a field with a password
 - `.look(&self, ui: &mut Ui)` Has them look at the pointer, or ahead when it is not over the window.
 - `.blink(&self, ui: &mut Ui)` Has them blink once.
 
+### PaceOptions
+
+What a `Theme::pace_bar` and a `Theme::pace_ring` show beside the value. Has `Default`.
+
+- `.pace: Option<f32>` The share that would be right by now, such as 0.5 in the middle of the month: a tick marks it.
+- `.planned: f32` The share that is planned but not used yet, such as the bills to come: an outline after the fill.
+- `.color: Option<Color>` Another colour for the fill than the accent of the theme.
+
 ### PulseLine
 
 A line that values are written on as they come: the beat of a heart, the load of a computer or a sound.
@@ -2349,6 +2367,15 @@ What a `Theme::range_slider` says of its knobs, and what it shows over its track
 - `.names: [String; 2]` The names of the two knobs, which a screen reader says: "From" and "To" by default.
 - `.bars: Vec<f32>` How many things there are in each part of the track, from left to right, such as homes at a price.
 - `.step: f32` How far an arrow key moves a knob: 0.05 by default.
+
+### Rolyn
+
+The look of the finance app Rolyn, in one of its six colours. One of `Sapphire`, `Lagoon`, `Meadow`, `Heather`, `Saffron`, `Graphite`.
+
+- `Rolyn::ALL: [Rolyn; 6]` All six, for a list to choose from.
+- `.name() -> &str` The name of the colour, such as "Sapphire".
+- `.light() -> Theme` The look by day: white cards on a light grey page.
+- `.dark() -> Theme` The look by night: near-black cards on black.
 
 ### ScheduleAct
 

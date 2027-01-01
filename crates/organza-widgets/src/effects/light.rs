@@ -107,7 +107,7 @@ impl Theme {
     /// ```
     pub fn lit_card(&self, content: impl Into<El>) -> El {
         let state = Rc::new(State::default());
-        let radius = self.radius + 4.;
+        let radius = self.card_radius();
         let shared = Local::of(&state);
         let light = |inset: f32, power: f32| {
             let (state, color) = (shared.clone(), self.focus);
@@ -148,7 +148,8 @@ impl Theme {
             .min_w_0()
             .p(1.)
             .rounded(radius)
-            .bg(self.border)
+            .bg(if self.has_borders { self.border } else { self.surface })
+            .shadows(self.lift())
             .child(light(0., ON_BORDER).slot(&state.drawn[0]))
             .child(surface)
             .on_move(move |ui, id, at| aim(ui, id, &moved.get(), Some(at)))

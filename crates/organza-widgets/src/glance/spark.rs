@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use organza::{Canvas, Color, El, Lasting, Local, Point, Role, Slot, Ui, canvas, point};
 
-use super::marker;
 use super::moving::{GLIDE, Moving};
+use super::{dot, marker};
 use crate::value::Show;
 use crate::{Theme, Value};
 
@@ -13,12 +13,17 @@ use crate::{Theme, Value};
 const HEIGHT: f32 = 64.;
 const STROKE: f32 = 2.;
 const DOT: f32 = 3.5;
+/// The radius of the dot at the last known value of a forecast, its edge included, and the space between its small dots.
+const NOW: f32 = 7.;
+const BETWEEN: f32 = 6.5;
 /// How many short strokes a curve has between two values, and at most in all.
 const PIECES: usize = 8;
 const MOST: usize = 96;
-/// The bands of the light fill under the line, and the opacity of all of them together.
+/// The bands of the light fill under the line, those under a higher one, and the opacity of all of them together.
 const BANDS: usize = 6;
+const FINE: usize = 12;
 const WASH: f32 = 0.2;
+const STRONG: f32 = 0.28;
 
 /// Values on a canvas, which go to new ones when the app sets them.
 pub(super) struct Plot {
@@ -126,12 +131,12 @@ fn curve(points: &[Point]) -> Vec<Point> {
 }
 
 /// Fills under `line` with `color`, strongest at the line and gone at `foot`.
-fn wash(c: &mut Canvas, line: &[Point], foot: f32, color: Color) {
-    for band in 1..=BANDS {
-        let deep = band as f32 / BANDS as f32;
+fn wash(c: &mut Canvas, line: &[Point], foot: f32, color: Color, (bands, wash): (usize, f32)) {
+    for band in 1..=bands {
+        let deep = band as f32 / bands as f32;
         for pair in line.windows(2) {
             let down = |p: Point| point(p.x, p.y + (foot - p.y).max(0.) * deep);
-            c.quad([pair[0], pair[1], down(pair[1]), down(pair[0])], color.opacity(WASH / BANDS as f32));
+            c.quad([pair[0], pair[1], down(pair[1]), down(pair[0])], color.opacity(wash / bands as f32));
         }
     }
 }
@@ -153,13 +158,65 @@ impl Theme {
             let place = |(i, share): (usize, &f32)| point(left + step * i as f32, foot + (top - foot) * share);
             let points: Vec<Point> = shares.iter().enumerate().map(place).collect();
             let line = curve(&points);
-            wash(c, &line, c.size.h, ink);
+            wash(c, &line, c.size.h, ink, (BANDS, WASH));
             c.polyline(&line, STROKE, ink);
             if let Some(&last) = line.last() {
                 marker(c, last, DOT, ink, behind);
             }
         })
         .h(HEIGHT)
+    }
+}
+
+impl Theme {
+    /// A line of what was, which goes on in dots to what is expected: `values` in even steps, of which the one at `now` is
+    /// the last that is known. A large dot marks it, and a small ring the end. It begins at the very edge of its box, to
+    /// lie across the whole width of a page under the number that it explains. It has no axis, as
+    /// [`Theme::sparkline`], and bends to other values when you set its [`Value`]. It is as wide as its parent and 120 px
+    /// high. Give it an `access_label` with what it shows.
+    pub fn forecast_line(&self, values: impl Into<Value<Vec<f32>>>, now: usize) -> El {
+        let plot = Plot::new(values.into(), between);
+        let (moving, ink, behind, ground) = (plot.moving(), self.accent, self.surface, self.background);
+        plot.el(move |c: &mut Canvas| {
+            let shares = moving.get().now();
+            let (right, top, foot) = (c.size.w - 2. * NOW, 2. * NOW, c.size.h - 3. * NOW);
+            let step = right / (shares.len().max(2) - 1) as f32;
+            let place = |(i, share): (usize, &f32)| point(step * i as f32, foot + (top - foot) * share);
+            let points: Vec<Point> = shares.iter().enumerate().map(place).collect();
+            let Some(&here) = points.get(now).or(points.last()) else { return };
+            let (was, comes): (Vec<Point>, Vec<Point>) = {
+                let line = curve(&points);
+                (
+                    line.iter().copied().filter(|p| p.x <= here.x).collect(),
+                    line.into_iter().filter(|p| p.x >= here.x).collect(),
+                )
+            };
+            wash(c, &was, c.size.h, ink, (FINE, STRONG));
+            c.polyline(&was, 3., ink);
+            dotted(c, &comes, ink);
+            if let Some(&end) = points.last().filter(|end| end.x > here.x) {
+                dot(c, end, NOW - 2., ink);
+                dot(c, end, NOW - 4.5, ground);
+            }
+            dot(c, here, NOW, behind);
+            dot(c, here, NOW - 2.5, ink);
+        })
+        .h(120.)
+    }
+}
+
+/// Dots along `line`, one each `BETWEEN` px of its length.
+fn dotted(c: &mut Canvas, line: &[Point], color: Color) {
+    let mut left = BETWEEN;
+    for pair in line.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let long = (b.x - a.x).hypot(b.y - a.y);
+        while left <= long {
+            let t = left / long;
+            dot(c, point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), 1.5, color);
+            left += BETWEEN;
+        }
+        left -= long;
     }
 }
 

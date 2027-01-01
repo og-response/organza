@@ -17,19 +17,14 @@ impl Theme {
     /// Give it an `on_click`: a press, Enter or Space calls it while the button
     /// has the focus.
     pub fn button(&self, label: &str) -> El {
-        self.button_with(label, self.surface, self.text, self.hover, self.pressed, self.border)
+        let [fill, hover, pressed] = self.resting();
+        self.button_with(label, fill, self.text, hover, pressed, self.edge())
     }
 
-    /// A button in the accent colour, for the main action of a view.
+    /// A button in the accent colour, or in that of [`Theme::button`], for the main action of a view.
     pub fn primary_button(&self, label: &str) -> El {
-        self.button_with(
-            label,
-            self.accent,
-            self.on_accent,
-            self.accent.opacity(0.85),
-            self.accent.opacity(0.7),
-            self.accent,
-        )
+        let (fill, ink) = self.main();
+        self.button_with(label, fill, ink, fill.opacity(0.85), fill.opacity(0.7), fill)
     }
 
     /// A button in the danger colour, for what cannot be taken back, such as
@@ -78,7 +73,7 @@ impl Theme {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(self.radius)
+            .rounded(self.round())
             .bg(fill)
             .border(BORDER)
             .border_color(edge)

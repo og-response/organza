@@ -42,7 +42,7 @@ impl Theme {
         let value = on.into();
         let on = value.get();
         let (boxed, mark) = (Slot::default(), Slot::default());
-        let (surface, edge, accent, ink) = (self.surface, self.border, self.accent, self.on_accent);
+        let (surface, edge, accent, ink) = (self.resting()[0], self.edge(), self.accent, self.on_accent);
         let show = {
             let (boxed, mark) = (boxed.clone(), mark.clone());
             move |ui: &mut Ui, on: bool, _: bool| {
@@ -95,7 +95,7 @@ impl Theme {
         let value = on.into();
         let on = value.get();
         let (track, knob) = (Slot::default(), Slot::default());
-        let (on_fill, off_fill, puck) = (self.accent, self.border, self.surface);
+        let (on_fill, off_fill, puck) = (self.accent, self.border, self.knob());
         let show = {
             let (track, knob) = (track.clone(), knob.clone());
             move |ui: &mut Ui, on: bool, moves: bool| {
@@ -158,8 +158,9 @@ impl Theme {
         on: impl Into<Value<bool>>,
         on_change: impl FnMut(&mut Ui, bool) + 'static,
     ) -> El {
-        let face = self.wordy(self.pressable(self.surface, self.hover, self.pressed, self.border));
-        let off = [self.surface, self.hover, self.pressed, self.border];
+        let ([fill, hover, pressed], edge) = (self.resting(), self.edge());
+        let face = self.wordy(self.pressable(fill, hover, pressed, edge));
+        let off = [fill, hover, pressed, edge];
         self.stays_pressed(face, self.button_words(label), off, on.into(), on_change)
     }
 

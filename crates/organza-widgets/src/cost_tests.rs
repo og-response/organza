@@ -11,10 +11,11 @@ use crate::test_support::*;
 use crate::{
     ActivityOptions, BoardCard, BoardOptions, CalendarOptions, Chat, ChatMessage, ColorOptions, Column, Confirm,
     CropOptions, Date, DockLayout, DockOptions, DockPanel, DrawerSide, FileDropOptions, FileRowOptions, FileState,
-    FlowItem, FlowLink, Globe, GlobePlace, GraphLayout, GraphLink, GraphNode, Notice, Picture, PictureOptions,
-    PlanSpan, PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, SearchOptions, Series, Setting,
-    SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, Theme, Tile, TileOptions, TilePlace,
-    Time, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Voice, WindowBarOptions, Work,
+    FlowItem, FlowLink, Globe, GlobePlace, GraphLayout, GraphLink, GraphNode, Notice, PaceOptions, Picture,
+    PictureOptions, PlanSpan, PlanTask, RangeOptions, RoutePlan, ScheduleEvent, ScheduleOptions, SearchOptions, Series,
+    Setting, SettingsOptions, SettingsPage, ShortcutOptions, SidebarItem, StripOptions, Theme, Tile, TileOptions,
+    TilePlace, Time, TimeOptions, TimelineItem, Tone, TourOptions, TourStep, TreeItem, Value, Voice, WindowBarOptions,
+    Work,
 };
 
 /// The counts of a widget.
@@ -508,6 +509,9 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("dock", cost(dock(&t), press_on(&[0, 0, 1]))),
         ("soft card", cost(t.soft_card(), |_, _| {})),
         ("progress ring", cost_of_set(0.2, 0.7, |v| t.progress_ring(v))),
+        ("pace bar", cost_of_set(0.2, 1.3, |v| t.pace_bar(v, PaceOptions::default()))),
+        ("pace ring", cost_of_set(0.2, 1.3, |v| t.pace_ring(v, PaceOptions::default()))),
+        ("forecast line", cost_of_set(vec![1., 2., 3.], vec![3., 1., 2.], |v| t.forecast_line(v, 1))),
         ("dial", cost(t.dial(0., 0. ..=1., 0.1, |_, _| {}), |ui, _| press(ui, point(84., 8.)))),
         ("level", cost(t.level(an_icon(), 0., |_, _| {}), press_on(&[]))),
         ("waveform", cost(t.waveform([0.5; 60], 0., |_, _| {}), press_on(&[]))),
@@ -650,6 +654,9 @@ fn every_widget_costs_what_the_table_says() {
         ("dock", budget(23, 24, 9, 14, 1)),
         ("soft card", budget(1, 4, 0, 0, 0)),
         ("progress ring", budget(2, 4, 0, 40, 40)),
+        ("pace bar", budget(2, 2, 0, 41, 41)),
+        ("pace ring", budget(2, 4, 0, 41, 41)),
+        ("forecast line", budget(1, 123, 0, 45, 45)),
         ("dial", budget(2, 62, 0, 11, 11)),
         ("level", budget(3, 4, 0, 12, 12)),
         ("waveform", budget(2, 61, 0, 12, 12)),

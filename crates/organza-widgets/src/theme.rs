@@ -1,6 +1,6 @@
 //! The colours and sizes that the widgets share.
 
-use organza::{Color, rgb};
+use organza::{Color, Shadow, Shadows, point, rgb};
 
 use crate::button::light;
 
@@ -47,6 +47,15 @@ pub struct Theme {
     /// with them, so that the row has one height. Rows of menus, lists, tables
     /// and sidebars go with it. A control is higher when its text needs it.
     pub control: f32,
+    /// The corner radius of controls, where it is not [`Theme::radius`]: of buttons, fields of one line, selects and
+    /// segmented controls. More than half of [`Theme::control`] gives them round ends.
+    pub control_radius: Option<f32>,
+    /// The fill of the main button of a view and the colour of its words, where they are not the accent colour and
+    /// the one on it.
+    pub main_button: Option<(Color, Color)>,
+    /// Whether cards, buttons and fields have a border. Without one a card lies on a soft shadow and is rounder, and
+    /// buttons and fields are filled with the `pressed` colour. Menus, dialogs and tables keep theirs.
+    pub has_borders: bool,
 }
 
 /// The height of a control in the built-in themes. The sizes of rows are given for it.
@@ -81,6 +90,9 @@ impl Theme {
             radius: 6.,
             text_size: 15.,
             control: CONTROL,
+            control_radius: None,
+            main_button: None,
+            has_borders: true,
         }
     }
 
@@ -103,6 +115,9 @@ impl Theme {
             radius: 6.,
             text_size: 15.,
             control: CONTROL,
+            control_radius: None,
+            main_button: None,
+            has_borders: true,
         }
     }
 
@@ -124,6 +139,58 @@ impl Theme {
         self.control.max(self.line() + 2. * ROOM).round()
     }
 
+    /// The corner radius of controls.
+    pub(crate) fn round(&self) -> f32 {
+        self.control_radius.unwrap_or(self.radius)
+    }
+
+    /// The fill of the main button, and the colour of what is on it.
+    pub(crate) fn main(&self) -> (Color, Color) {
+        self.main_button.unwrap_or((self.accent, self.on_accent))
+    }
+
+    /// The fill of a button or a field at rest, under the pointer and while it is held down.
+    pub(crate) fn resting(&self) -> [Color; 3] {
+        if self.has_borders {
+            [self.surface, self.hover, self.pressed]
+        } else {
+            [0., 0.05, 0.1].map(|share| self.pressed.lerp(self.text, share))
+        }
+    }
+
+    /// The border of a card, a button or a field.
+    pub(crate) fn edge(&self) -> Color {
+        if self.has_borders { self.border } else { Color::TRANSPARENT }
+    }
+
+    /// The space beside the words of a field: more where its ends are round.
+    pub(crate) fn field_room(&self) -> f32 {
+        if self.round() * 2. >= self.control { 16. } else { 10. }
+    }
+
+    /// The border of a field under the pointer.
+    pub(crate) fn edge_over(&self) -> Color {
+        if self.has_borders { self.muted } else { Color::TRANSPARENT }
+    }
+
+    /// The knob of a switch.
+    pub(crate) fn knob(&self) -> Color {
+        if self.has_borders { self.surface } else { Color::WHITE }
+    }
+
+    pub(crate) fn card_radius(&self) -> f32 {
+        self.radius + if self.has_borders { 4. } else { 12. }
+    }
+
+    /// What lifts a card without a border from the page. On a dark page a shadow does not show, and the lighter fill
+    /// of the card does it.
+    pub(crate) fn lift(&self) -> Shadows {
+        if self.has_borders || light(self.background) < 0.5 {
+            return Shadows::default();
+        }
+        Shadow::new(rgb(0x141428).opacity(0.055), point(0., 6.), 24., 0.).into()
+    }
+
     /// The fill of what is on or chosen among others: a tint of the accent colour. The full accent is for the main
     /// action of a view, which would not stand out beside it.
     pub(crate) fn on_fill(&self) -> Color {
@@ -134,6 +201,8 @@ impl Theme {
     pub(crate) fn trough_and_pill(&self) -> (Color, Color) {
         if light(self.surface) > light(self.pressed) {
             (self.pressed, self.surface)
+        } else if !self.has_borders {
+            (self.pressed, self.pressed.lerp(self.text, 0.15))
         } else {
             (self.hover, self.pressed)
         }
@@ -155,7 +224,7 @@ mod tests {
     use organza::{El, Menu, Slot, div};
 
     use crate::test_support::*;
-    use crate::{CalendarOptions, ShortcutOptions, Theme, TimeOptions, Work};
+    use crate::{CalendarOptions, Rolyn, ShortcutOptions, Theme, TimeOptions, Work};
 
     /// The controls that people put beside each other, by name.
     fn controls(t: &Theme) -> Vec<(&'static str, El)> {
@@ -186,7 +255,15 @@ mod tests {
     #[test]
     fn controls_that_stand_in_a_row_have_one_height() {
         let large = Theme { text_size: 24., ..Theme::light() };
-        for (theme, height) in [(Theme::light(), 36.), (Theme::light().compact(), 28.), (large, 46.)] {
+        let rolyn = Rolyn::default().light();
+        let themes = [
+            (Theme::light(), 36.),
+            (Theme::light().compact(), 28.),
+            (large, 46.),
+            (rolyn.clone(), 40.),
+            (rolyn.compact(), 28.),
+        ];
+        for (theme, height) in themes {
             for (name, control) in controls(&theme) {
                 let slot = Slot::default();
                 let ui = ui_with(div().flex_col().items_start().child(control.slot(&slot)));
@@ -210,7 +287,7 @@ mod tests {
 
     #[test]
     fn the_pill_of_a_segmented_control_is_lighter_than_its_trough_in_every_theme() {
-        for theme in [Theme::light(), Theme::dark()] {
+        for theme in [Theme::light(), Theme::dark(), Rolyn::default().light(), Rolyn::default().dark()] {
             let (trough, pill) = theme.trough_and_pill();
             assert!(super::light(pill) > super::light(trough));
             assert!(pill != theme.accent, "that is for the main button of a view");

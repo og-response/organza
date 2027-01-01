@@ -928,7 +928,7 @@ impl Theme {
             .top(0.)
             .rounded(self.radius + 2.)
             .border(1.)
-            .border_color(self.border.opacity(0.7))
+            .border_color(self.edge().opacity(0.7))
             .bg(self.surface)
             .shadows(shadow(0.))
             .focusable()
