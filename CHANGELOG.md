@@ -6,6 +6,8 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- macOS: a key that is pressed without Command, Control or Option is named by the character it types on a Russian, Greek or
+  other non-Latin layout too, as on Windows and Linux. Shortcuts still match the Latin key at the same place.
 - The header of a window: `Theme::window_bar`, with the room for the buttons of macOS and with buttons of its own on Windows and
   Linux, `Theme::tab_strip` for what is open, which the user closes, adds, moves and scrolls, `Theme::search_field`, and
   `Theme::tool_row`, whose tools go into a menu when they have no room. The example `files` shows them in one window.

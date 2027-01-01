@@ -43,10 +43,16 @@ pub fn extra_button(number: isize) -> Option<PointerButton> {
     }
 }
 
-/// The key of a key press for [`Ui::key`]: its name and its modifiers.
+/// The key of a key press for [`Ui::key`]: its name and its modifiers. A press
+/// with Command, Control or Option has the key that a shortcut matches, and any
+/// other the character that it types, as on the other systems.
 pub fn organza_key(chars: &str, key_code: u16, flags: NSEventModifierFlags) -> Key {
+    let asks = [NSEventModifierFlags::Command, NSEventModifierFlags::Control, NSEventModifierFlags::Option];
+    let typed = chars.to_string();
+    let character =
+        if asks.into_iter().any(|flag| flags.contains(flag)) { shortcut_key(typed, key_code) } else { typed };
     Key {
-        name: key_name(key_code, &shortcut_key(chars.to_string(), key_code)),
+        name: key_name(key_code, &character),
         shift: flags.contains(NSEventModifierFlags::Shift),
         control: flags.contains(NSEventModifierFlags::Control),
         option: flags.contains(NSEventModifierFlags::Option),
@@ -102,8 +108,8 @@ pub fn key_for_selector(selector: &str) -> Option<Key> {
 }
 
 /// The name a key has in `Key`: the names of the keys that have one, and
-/// otherwise the shortcut key as [`crate::shortcut_key`] gives it.
-pub fn key_name(key_code: u16, shortcut: &str) -> String {
+/// otherwise `character`.
+pub fn key_name(key_code: u16, character: &str) -> String {
     let named = match key_code {
         48 => "tab",
         36 | 76 => "enter",
@@ -131,7 +137,7 @@ pub fn key_name(key_code: u16, shortcut: &str) -> String {
         109 => "f10",
         103 => "f11",
         111 => "f12",
-        _ => return shortcut.to_string(),
+        _ => return character.to_string(),
     };
     named.to_string()
 }
@@ -410,6 +416,19 @@ mod tests {
 
     fn press(name: &str, command: bool) -> Key {
         Key { name: name.into(), command, ..Default::default() }
+    }
+
+    #[test]
+    fn a_press_has_the_letter_that_it_types_and_a_shortcut_the_latin_one() {
+        use NSEventModifierFlags as Flags;
+        let name = |chars: &str, flags| organza_key(chars, 12, flags).name;
+        assert_eq!(name("\u{439}", Flags::EMPTY), "\u{439}");
+        assert_eq!(name("\u{419}", Flags::Shift), "\u{419}");
+        assert_eq!(name("\u{439}", Flags::CapsLock), "\u{439}");
+        for flags in [Flags::Command, Flags::Control, Flags::Option, Flags::Command | Flags::Shift] {
+            assert_eq!(name("\u{439}", flags), "q");
+        }
+        assert_eq!(organza_key("\u{f702}", 123, Flags::EMPTY).name, "left");
     }
 
     #[test]
