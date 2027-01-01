@@ -4,7 +4,7 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## 0.1.0, 31 December 2026
+## 0.1.0, 1 January 2027
 
 The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.
 
