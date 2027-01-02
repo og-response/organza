@@ -186,6 +186,24 @@ impl Ui {
         std::mem::take(&mut self.window.commands)
     }
 
+    /// Whether a software rasterizer draws the window, on the processor: the app asked for it with
+    /// `ORGANZA_SOFTWARE=1`, or the system has no usable GPU. A page can leave out what costs much there, such as
+    /// round corners around a large list that scrolls. Only Windows says so; elsewhere it is false.
+    ///
+    /// Without a GPU the first frame may be drawn before that is known. A frame runs when it changes, so
+    /// [`crate::App::frame`] can restyle the page.
+    pub fn is_drawn_in_software(&self) -> bool {
+        self.drawn_in_software
+    }
+
+    /// Tells the page whether a software rasterizer draws its window.
+    pub fn set_drawn_in_software(&mut self, software: bool) {
+        if self.drawn_in_software != software {
+            self.drawn_in_software = software;
+            self.request_frame();
+        }
+    }
+
     /// Tells the page whether its window is maximized.
     pub fn set_window_maximized(&mut self, maximized: bool) {
         if self.window.maximized != maximized {
@@ -498,6 +516,16 @@ mod tests {
         ui.set_zoom(2.);
         ui.set_window(size(400., 300.), 1.);
         assert_eq!(ui.window_buttons(), Some(Rect::new(9., 8., 30., 7.)));
+    }
+
+    #[test]
+    fn a_change_of_what_draws_the_page_asks_for_a_frame() {
+        let mut ui = ui(div());
+        assert!(!ui.is_drawn_in_software() && !ui.wants_frame());
+        ui.set_drawn_in_software(false);
+        assert!(!ui.wants_frame());
+        ui.set_drawn_in_software(true);
+        assert!(ui.is_drawn_in_software() && ui.wants_frame());
     }
 
     #[test]

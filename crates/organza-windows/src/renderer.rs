@@ -166,6 +166,12 @@ impl Renderer {
         }
     }
 
+    /// Whether the software rasterizer draws: it was asked for, or the system gave it in place of a GPU. The
+    /// latter is known once a frame waited for the device, so this does not wait for it.
+    pub(crate) fn is_software(&mut self) -> bool {
+        self.software || self.painter.now().is_some_and(|painter| painter.gpu.software)
+    }
+
     /// The atlases of letters and of emoji, which the text system writes.
     pub(crate) fn atlases(&self) -> (SharedAtlas, SharedAtlas) {
         (self.mask.clone(), self.colour.clone())

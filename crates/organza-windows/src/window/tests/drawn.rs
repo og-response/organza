@@ -65,6 +65,10 @@ impl Canvas for Watched {
         Ok(taken)
     }
 
+    fn is_software(&mut self) -> bool {
+        self.renderer.is_software()
+    }
+
     fn capture(&mut self, ui: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
         self.renderer.capture(ui, width, height)
     }

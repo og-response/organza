@@ -39,6 +39,12 @@ fn painter(renderer: &mut Renderer) -> &mut Painter {
 }
 
 #[test]
+fn a_renderer_says_that_the_processor_draws_when_it_was_asked_to_or_there_is_no_gpu() {
+    assert!(renderer_on(true, Redraw::Whole).is_software());
+    assert_eq!(renderer_on(false, Redraw::Whole).is_software(), Gpu::new(false).unwrap().software);
+}
+
+#[test]
 fn a_clip_cuts_a_box_and_a_box_without_a_clip_or_border_keeps_its_colour_and_its_soft_edge() {
     let root = div()
         .size_full()

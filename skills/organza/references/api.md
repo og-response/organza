@@ -441,6 +441,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_zoom(&mut self, zoom: f32)` Draws the whole page `zoom` times as large, on top of the display's scale: 1 is the normal size.
 - `.zoom(&self) -> f32` The zoom the app asked for with `Ui::set_zoom`.
 - `.take_window_commands(&mut self) -> Vec<WindowCommand>` What the page asked of the window since the last call, in order.
+- `.is_drawn_in_software(&self) -> bool` Whether a software rasterizer draws the window, on the processor: the app asked for it with `ORGANZA_SOFTWARE=1`, or the system has no usable GPU.
+- `.set_drawn_in_software(&mut self, software: bool)` Tells the page whether a software rasterizer draws its window.
 - `.set_window_maximized(&mut self, maximized: bool)` Tells the page whether its window is maximized.
 - `.set_window_buttons(&mut self, buttons: Option<Rect>)` Tells the page where the system's window buttons are over it, without the zoom.
 - `.set_window(&mut self, size: Size, scale: f32)` Tells the page the size of its window and the device pixels per pixel of `size`, both without the zoom, and applies the zoom asked for.
@@ -2711,7 +2713,7 @@ Moving backgrounds for `El::bg_shader`.
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -2729,7 +2731,7 @@ An app with no window.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
 - `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 - `.save(&mut self, path: &Path) -> Result<()>` Draws the current state, as `Headless::pixels` does, and writes it to `path` as a PNG.
 

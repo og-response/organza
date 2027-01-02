@@ -124,6 +124,8 @@ pub(crate) trait Canvas {
     fn lost(&self) -> Option<Handle>;
     fn replace_lost(&mut self) -> io::Result<()>;
     fn present(&mut self, ui: &Ui) -> io::Result<bool>;
+    /// See [`Renderer::is_software`].
+    fn is_software(&mut self) -> bool;
     fn capture(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<Vec<u8>>;
     fn trim(&mut self, how: Trim);
 }
@@ -151,6 +153,10 @@ impl Canvas for Renderer {
 
     fn present(&mut self, ui: &Ui) -> io::Result<bool> {
         self.present(ui)
+    }
+
+    fn is_software(&mut self) -> bool {
+        self.is_software()
     }
 
     fn capture(&mut self, ui: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
@@ -743,7 +749,11 @@ impl Live {
     /// Presents the page. A frame the window could not take is asked for again.
     fn draw(&mut self, window: &Window, now: Instant) -> Rest {
         self.follow_glass(window);
-        match self.canvas.present(self.shell.ui()) {
+        let taken = self.canvas.present(self.shell.ui());
+        // The first frame waited for the device, and one that was lost may have another kind of it.
+        let software = self.canvas.is_software();
+        self.shell.ui().set_drawn_in_software(software);
+        match taken {
             Ok(true) => {
                 self.retry = RETRY;
                 self.drawn = Instant::now();
@@ -829,6 +839,8 @@ impl Opened {
         ui.set_window_maximized(IsZoomed(handle) != 0);
         ui.set_drags_out(true);
         ui.set_native_glass(glass::is_there(handle));
+        // Asked for, it is known before the page is built.
+        ui.set_drawn_in_software(canvas.is_software());
         let app = build(&mut ui);
         let id = ui.window_id();
         window.id.set(Some(id));

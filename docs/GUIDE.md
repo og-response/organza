@@ -3415,6 +3415,13 @@ on Linux and without a window. Know these limits:
 
 `cargo run -p organza-desktop --example system_glass` shows both.
 
+## Drawing without a GPU
+
+Without a usable GPU, and with `ORGANZA_SOFTWARE=1`, a software rasterizer draws the window on the processor. What
+costs a GPU nothing can cost much there, such as round corners around a large list that scrolls.
+`Ui::is_drawn_in_software` says so; only Windows tells it. Asked for with the variable, it is known when the page is
+built. Else it may be known only after the first frame: a frame runs then, so `App::frame` can restyle the page.
+
 ## Lists
 
 `VirtualList` builds only the rows that are in view. It keeps a spacer above and
