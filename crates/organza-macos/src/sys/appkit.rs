@@ -2,7 +2,7 @@
 //! cursors, pictures and accessibility.
 
 use super::block::Block;
-use super::core_graphics::CGImage;
+use super::core_graphics::{CGEvent, CGImage};
 use super::core_text::CTFont;
 use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString, NSURL};
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
@@ -636,6 +636,9 @@ messages! {
         call button() -> isize = "buttonNumber";
         /// The place of the key on the keyboard. An event that is no key press is an exception.
         call key_code() -> u16 = "keyCode";
+        /// The event of the window server that this one was made from.
+        call cg_event() -> Option<Retained<CGEvent>> = "CGEvent";
+        class_call from_cg_event(event: &CGEvent) -> Option<Retained<NSEvent>> = "eventWithCGEvent:";
         /// What the key types with no modifier but Shift. An event that is no key press is an exception.
         call characters_ignoring_modifiers() -> Option<Retained<NSString>> = "charactersIgnoringModifiers";
         call scroll_x() -> CGFloat = "scrollingDeltaX";

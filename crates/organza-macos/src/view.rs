@@ -658,7 +658,10 @@ impl OrganzaView {
 /// The key of a key press event, as [`Key`] names it.
 fn event_key(event: &NSEvent) -> Key {
     let chars = event.characters_ignoring_modifiers().map(|c| c.to_string());
-    keys::organza_key(chars.as_deref().unwrap_or(""), event.key_code(), event.modifiers())
+    let key = keys::organza_key(chars.as_deref().unwrap_or(""), event.key_code(), event.modifiers());
+    let is_insert =
+        event.key_code() == keys::HELP && event.cg_event().is_some_and(|event| keys::has_insert(event.keyboard_type()));
+    if is_insert { Key { name: "insert".into(), ..key } } else { key }
 }
 
 /// Whether the system asks for less motion: the Reduce Motion setting.
@@ -1547,6 +1550,7 @@ mod tests {
 
     use super::*;
     use crate::sys::appkit::NSEventType;
+    use crate::sys::core_graphics::{CGEvent, KeyboardType};
 
     fn page() -> Ui {
         Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full())
@@ -1653,6 +1657,60 @@ mod tests {
         assert!(!view.perform_key_equivalent(&other));
         view.key_down(&other);
         assert_eq!(*asked.borrow(), ["w", "m", "t"], "each key once");
+    }
+
+    /// The press of the key with the code 114 on a keyboard of this type.
+    fn help_key(keyboard: KeyboardType, held: NSEventModifierFlags) -> Retained<NSEvent> {
+        NSEvent::from_cg_event(&CGEvent::key_press(keys::HELP, held, keyboard)).expect("a key event")
+    }
+
+    /// A keyboard for a PC with the layout of ISO, and one of Apple.
+    const KEYBOARDS: [KeyboardType; 2] = [KeyboardType::ThirdPartyISOKbd, KeyboardType(34)];
+
+    #[test]
+    fn insert_of_a_keyboard_for_a_pc_has_its_name_and_help_of_apple_keeps_its_own() {
+        use NSEventModifierFlags as Flags;
+        for held in [Flags::EMPTY, Flags::Shift, Flags::Control, Flags::Command] {
+            let names = KEYBOARDS.map(|keyboard| event_key(&help_key(keyboard, held)));
+            assert_eq!(names.each_ref().map(|key| key.name.as_str()), ["insert", "\u{f746}"]);
+            assert_eq!(names.map(|key| key.modifiers()), [keys::held(held); 2]);
+        }
+    }
+
+    #[test]
+    fn insert_in_a_focused_input_goes_to_the_app_and_neither_copies_nor_pastes() {
+        let mut ui = page();
+        let input = ui.append(ui.root(), text_input("abc").w(200.).h(40.)).unwrap();
+        ui.focus(input);
+        ui.edit(EditCommand::SelectAll);
+        ui.copy_text("before");
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let view = view_with(ui, Box::new(Tabs(asked.clone())));
+        for held in [NSEventModifierFlags::EMPTY, NSEventModifierFlags::Shift, NSEventModifierFlags::Control] {
+            view.key_down(&help_key(KEYBOARDS[0], held));
+        }
+        assert_eq!(*asked.borrow(), ["insert"; 3]);
+        let mut state = view.hold_state();
+        let ui = &mut state.as_mut().unwrap().ui;
+        assert_eq!((ui.copied_text().as_deref(), ui.input_text(input)), (Some("before"), Some("abc")));
+    }
+
+    #[test]
+    fn insert_runs_the_menu_item_that_has_it_and_help_does_not() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let item = organza::MenuItem::new("Mark", move |_: &mut Ui| counter.set(counter.get() + 1));
+        let menus = vec![Menu::new("Edit").item(item.shortcut("insert".parse().unwrap()))];
+        let view = view_of(page());
+        view.hold_state().as_mut().unwrap().menus = menus;
+        let [insert, help] = KEYBOARDS.map(|keyboard| help_key(keyboard, NSEventModifierFlags::EMPTY));
+        assert!(view.perform_key_equivalent(&insert), "before the bar is asked");
+        assert_eq!(runs.get(), 1);
+        view.key_down(&insert);
+        assert_eq!(runs.get(), 2, "also when the system sends it as a key press alone");
+        assert!(!view.perform_key_equivalent(&help));
+        view.key_down(&help);
+        assert_eq!(runs.get(), 2);
     }
 
     #[test]

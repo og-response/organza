@@ -1256,8 +1256,12 @@ in System Settings.
 
 Insert alone does nothing in a text input, and `App::key` hears it. The shortcut of a menu item or a `Keymap` does not run for
 it while the input has the focus, as for any key without Command or Control. On Windows and Linux Control-Insert copies there and
-Shift-Insert pastes, as Control-C and Control-V do. No press is `insert` on macOS: the system gives Insert of a keyboard for a
-PC the code and the character of Help, so give what it does another key there.
+Shift-Insert pastes, as Control-C and Control-V do. On macOS they go to the app, as Insert alone does.
+
+macOS gives Insert the code and the character of Help. So a key at that place is `insert` on a keyboard that Apple did not
+make, also on one for a Mac that says Help there, and stays Help on one of Apple. It goes by the type that macOS has for the
+keyboard, which its Keyboard Setup Assistant sets. A press that a program makes, such as screen sharing, may have another type
+and stays Help. Keyboards of Apple have no Insert, so give what it does another key too.
 
 ### Key bindings
 

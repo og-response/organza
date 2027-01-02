@@ -377,6 +377,11 @@ const SDK: &[(&str, i128)] = &[
     ("NSBitmapImageFileTypePNG", 4),
     ("NSModalResponseOK", 1),
     ("NSModalResponseCancel", 0),
+    ("kCGKeyboardEventKeyboardType", 10),
+    ("gestaltUnknownThirdPartyKbd", 3),
+    ("gestaltThirdPartyANSIKbd", 40),
+    ("gestaltThirdPartyISOKbd", 41),
+    ("gestaltThirdPartyJISKbd", 42),
     ("kCGImageAlphaPremultipliedLast", 1),
     ("kCGImageAlphaPremultipliedFirst", 2),
     ("kCGImageAlphaNoneSkipFirst", 6),
@@ -428,6 +433,8 @@ fn every_constant_is_the_one_of_the_headers() {
     let lists = [
         #[cfg(target_os = "macos")]
         super::appkit::APPKIT_CONSTANTS,
+        #[cfg(target_os = "macos")]
+        super::core_graphics::EVENT_CONSTANTS,
         super::core_graphics::GRAPHICS_CONSTANTS,
         super::core_text::TEXT_CONSTANTS,
         super::metal::METAL_CONSTANTS,
@@ -441,7 +448,7 @@ fn every_constant_is_the_one_of_the_headers() {
     ];
     let ours: Vec<(&str, i128)> = lists.concat();
     let first = SDK.iter().position(|constant| *constant == ours[0]).expect("the headers have the first");
-    // AppKit's come before the others, and iOS does not have them.
+    // AppKit's and those of events come before the others, and iOS does not have them.
     assert!(first == 0 || cfg!(target_os = "ios"));
     assert_eq!(ours, SDK[first..]);
 }

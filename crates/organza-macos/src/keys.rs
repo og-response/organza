@@ -5,6 +5,7 @@
 use organza::{EditCommand, Key, KeyModifiers, Motion, PointerButton};
 
 use crate::sys::appkit::NSEventModifierFlags;
+use crate::sys::core_graphics::KeyboardType;
 
 /// The US keyboard's characters by virtual key code, `0` where a code is no
 /// character key.
@@ -60,6 +61,19 @@ pub fn organza_key(chars: &str, key_code: u16, flags: NSEventModifierFlags) -> K
     }
 }
 
+/// The code of Help, and of Insert, which a keyboard for a PC has at that place.
+pub const HELP: u16 = 114;
+
+/// Whether the key with the code of [`HELP`] is Insert on a keyboard of this
+/// type: on one that Apple did not make. Its Help key, if it has one, is Insert too.
+pub fn has_insert(keyboard: KeyboardType) -> bool {
+    use KeyboardType as Type;
+    matches!(
+        keyboard,
+        Type::UnknownThirdPartyKbd | Type::ThirdPartyANSIKbd | Type::ThirdPartyISOKbd | Type::ThirdPartyJISKbd
+    )
+}
+
 /// Where a key press goes first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -77,13 +91,13 @@ pub enum Route {
 /// it holds a composition. Keys typed into the input go to the text system. A
 /// Command key goes to the Ui and the app, except the editing keys, which
 /// Command turns into line and document moves and which stay with the text
-/// system. The function keys type nothing, so they go to the Ui and the app
-/// too, but not during a composition: Japanese input turns one with them into
+/// system. The function keys and Insert type nothing, so they go to the Ui and the
+/// app too, but not during a composition: Japanese input turns one with them into
 /// another script.
 pub fn route(editing: bool, composing: bool, key: &Key) -> Route {
     match (editing, key.command) {
         (false, _) => Route::Ui,
-        (true, _) if !composing && is_function_key(&key.name) => Route::Ui,
+        (true, _) if !composing && (is_function_key(&key.name) || key.name == "insert") => Route::Ui,
         (true, true) if is_editing_motion(&key.name) => Route::TextSystem,
         (true, true) => Route::Ui,
         (true, false) if key.name == "tab" => Route::UiThenText,
@@ -108,8 +122,8 @@ pub fn key_for_selector(selector: &str) -> Option<Key> {
 }
 
 /// The name a key has in `Key`: the names of the keys that have one, and
-/// otherwise `character`. Insert of a keyboard for a PC has none: the system gives
-/// it the code 114 and the character of Help.
+/// otherwise `character`. For Insert, which has the code and the character of Help,
+/// see [`has_insert`].
 pub fn key_name(key_code: u16, character: &str) -> String {
     let named = match key_code {
         48 => "tab",
@@ -334,7 +348,7 @@ mod tests {
         assert_eq!(key_name(119, "\u{f72b}"), "end");
         assert_eq!(key_name(116, "\u{f72c}"), "pageup");
         assert_eq!(key_name(121, "\u{f72d}"), "pagedown");
-        assert_eq!(key_name(114, "\u{f746}"), "\u{f746}", "Help, and Insert of a keyboard for a PC");
+        assert_eq!(key_name(114, "\u{f746}"), "\u{f746}", "Help");
         assert_eq!(key_name(12, "q"), "q");
     }
 
@@ -464,6 +478,27 @@ mod tests {
         assert_eq!(route(true, false, &press("a", false)), Route::TextSystem);
         assert_eq!(route(true, false, &press("space", false)), Route::TextSystem);
         assert_eq!(route(true, false, &press("escape", false)), Route::TextSystem);
+    }
+
+    #[test]
+    fn a_keyboard_that_apple_did_not_make_has_insert_at_the_place_of_help() {
+        // 34 and 91 are keyboards of Apple, and 0 is that of an event without one.
+        let types = [0, 2, 3, 4, 34, 39, 40, 41, 42, 43, 91];
+        assert_eq!(
+            types.map(|keyboard| has_insert(KeyboardType(keyboard))),
+            types.map(|n| [3, 40, 41, 42].contains(&n))
+        );
+    }
+
+    #[test]
+    fn insert_goes_to_the_app_from_a_focused_input_whatever_is_held_but_not_while_it_composes() {
+        for (shift, control, command) in
+            [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+        {
+            let key = Key { shift, control, ..press("insert", command) };
+            assert_eq!(route(true, false, &key), Route::Ui, "{key}");
+        }
+        assert_eq!(route(true, true, &press("insert", false)), Route::TextSystem);
     }
 
     #[test]
