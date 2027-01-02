@@ -4,6 +4,10 @@ All notable changes to Organza are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- On macOS the system's window buttons over a page stay in the middle of their row when the page is zoomed.
+
 ## 0.1.0, 1 January 2027
 
 The first release: a GPU UI framework for macOS, Windows and Linux, written in Rust, without a crate from anybody else.

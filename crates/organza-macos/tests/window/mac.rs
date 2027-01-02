@@ -333,6 +333,24 @@ fn use_window_with_buttons() {
     wait("a window of its own size", || !page(|ui| ui.window_maximized()) && frame() == SIZE);
     wait("the buttons at their place again", || system_buttons() == there);
     assert_eq!(page(|ui| ui.window_buttons()), Some(place));
+
+    let [width, height] = [there[0][2], there[0][3]];
+    page(|ui| ui.set_zoom(2.));
+    let zoomed = (BUTTONS.0 * 2. + width / 2., BUTTONS.1 * 2. + height / 2.);
+    let is_there = |x: f64, y: f64| (x - zoomed.0).abs() <= 0.5 && (y - zoomed.1).abs() <= 0.5;
+    wait("the buttons where the larger page has them", || {
+        let first = system_buttons()[0];
+        is_there(first[0], first[1])
+    });
+    let larger = system_buttons();
+    assert_eq!((larger[0][2], larger[2][0] - larger[0][0]), (width, there[2][0] - there[0][0]), "as large as before");
+    wait("a page that knows it", || {
+        let told = page(|ui| ui.window_buttons()).expect("the buttons");
+        is_there(f64::from(told.x * 2.), f64::from(told.y * 2.))
+    });
+    page(|ui| ui.set_zoom(1.));
+    wait("the buttons at their place without the zoom", || system_buttons() == there);
+    assert_eq!(page(|ui| ui.window_buttons()), Some(place));
     on_main(|ui| ui.close_window());
     std::thread::sleep(LIMIT);
     panic!("the window does not close");
