@@ -205,6 +205,8 @@ pub(crate) struct ViewState {
     kept: RefCell<Option<Kept>>,
     /// Where the system's window buttons go over the page.
     buttons: Cell<Option<CGPoint>>,
+    /// The zoom of the page that they were put there for.
+    buttons_zoom: Cell<Option<f32>>,
 }
 
 subclass! {
@@ -854,8 +856,18 @@ impl OrganzaView {
     /// Puts the system's window buttons where the app wants them, and tells the page.
     pub(crate) fn place_window_buttons(&self) {
         let (Some(at), Some(window)) = (self.state().buttons.get(), self.window()) else { return };
-        let place = window_buttons::place(&window, at);
+        let zoom = self.read_state(|st| st.ui.zoom()).or(self.state().buttons_zoom.get());
+        self.state().buttons_zoom.set(zoom);
+        let place = window_buttons::place(&window, at, zoom.unwrap_or(1.).into());
         self.with_state(|st| st.ui.set_window_buttons(place));
+    }
+
+    /// Moves the system's window buttons with a page that has another zoom now.
+    fn zoom_window_buttons(&self) {
+        let zoom = self.read_state(|st| st.ui.zoom());
+        if self.state().buttons.get().is_some() && zoom.is_some() && zoom != self.state().buttons_zoom.get() {
+            self.place_window_buttons();
+        }
     }
 
     /// Has the view hold its window, and hear when the application ends.
@@ -1293,6 +1305,7 @@ impl OrganzaView {
 
     fn frame(&self) {
         self.settled(self.draw_frame());
+        self.zoom_window_buttons();
     }
 
     /// Runs one frame and draws it. Returns whether the focus left its input.
