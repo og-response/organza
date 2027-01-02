@@ -209,3 +209,89 @@ impl CGContext {
         unsafe { CGContextDrawImage(self, rect, image) }
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use event::EVENT_CONSTANTS;
+#[cfg(target_os = "macos")]
+pub use event::{CGEvent, KeyboardType};
+
+/// The events of the window server, which iOS does not have.
+#[cfg(target_os = "macos")]
+mod event {
+    use super::*;
+    #[cfg(test)]
+    use crate::sys::appkit::NSEventModifierFlags;
+
+    unsafe extern "C-unwind" {
+        fn CGEventGetIntegerValueField(event: *const CGEvent, field: CGEventField) -> i64;
+        #[cfg(test)]
+        fn CGEventSetIntegerValueField(event: *const CGEvent, field: CGEventField, value: i64);
+        #[cfg(test)]
+        fn CGEventSetFlags(event: *const CGEvent, flags: u64);
+        #[cfg(test)]
+        fn CGEventCreateKeyboardEvent(source: *const c_void, key_code: u16, down: bool) -> *const CGEvent;
+    }
+
+    constants! {
+        /// The numbers of `CGEventTypes.h` and `Gestalt.h`.
+        const EVENT_CONSTANTS;
+
+        /// What an event says of a key press.
+        CGEventField(u32 = "I") "kCG" { KeyboardEventKeyboardType = 10 }
+        /// The types of keyboards that Apple did not make.
+        KeyboardType(i64 = "q") "gestalt" {
+            UnknownThirdPartyKbd = 3,
+            ThirdPartyANSIKbd = 40,
+            ThirdPartyISOKbd = 41,
+            ThirdPartyJISKbd = 42,
+        }
+    }
+
+    cf_types! {
+        /// An event as the window server has it.
+        CGEvent;
+    }
+
+    // SAFETY: a `CGEventRef` is a pointer to a struct that only Core Graphics knows.
+    unsafe impl Encode for *const CGEvent {
+        const CODE: &'static str = "^{__CGEvent=}";
+    }
+
+    // SAFETY: the reference keeps the event alive for the call.
+    unsafe impl Argument for &CGEvent {
+        type Raw = *const CGEvent;
+        fn raw(self) -> *const CGEvent {
+            self
+        }
+    }
+
+    // SAFETY: an owned answer is taken over, and another one is retained.
+    unsafe impl Reply for Option<Retained<CGEvent>> {
+        type Raw = *const CGEvent;
+        unsafe fn take(raw: *const CGEvent, owned: bool) -> Self {
+            // SAFETY: the method's answer is null or an event, owned or not as the caller says.
+            unsafe { if owned { Retained::from_owned(raw) } else { Retained::from_borrowed(raw) } }
+        }
+    }
+
+    impl CGEvent {
+        /// The type of the keyboard that a key press comes from.
+        pub fn keyboard_type(&self) -> KeyboardType {
+            // SAFETY: the event is live. It has 0 for a field that it does not know.
+            KeyboardType(unsafe { CGEventGetIntegerValueField(self, CGEventField::KeyboardEventKeyboardType) })
+        }
+
+        /// A key press on a keyboard of this type. The system does not hear of it.
+        #[cfg(test)]
+        pub fn key_press(key_code: u16, held: NSEventModifierFlags, keyboard: KeyboardType) -> Retained<CGEvent> {
+            // SAFETY: an event needs no source, and the answer is owned and live.
+            unsafe {
+                let event = Retained::from_owned(CGEventCreateKeyboardEvent(std::ptr::null(), key_code, true));
+                let event: Retained<CGEvent> = event.expect("a key press");
+                CGEventSetFlags(&*event, held.0 as u64);
+                CGEventSetIntegerValueField(&*event, CGEventField::KeyboardEventKeyboardType, keyboard.0);
+                event
+            }
+        }
+    }
+}

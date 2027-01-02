@@ -6,6 +6,9 @@ All notable changes to Organza are listed here. The format follows
 
 ## Unreleased
 
+- macOS: `insert` is the name of Insert on a keyboard for a PC too. The system gives it the code and the character of Help, so the
+  key counts as Insert on every keyboard that Apple did not make, also on one that says Help there. Help of a keyboard of Apple
+  stays as it was. Control-Insert and Shift-Insert go to the app on macOS, and neither copy nor paste.
 - `Ui::is_drawn_in_software` says that a software rasterizer draws the window, as `ORGANZA_SOFTWARE=1` asks or because
   there is no usable GPU, so that a page can leave out what costs much there. Only Windows says so; elsewhere it is false.
 - On macOS the system's window buttons over a page stay in the middle of their row when the page is zoomed.

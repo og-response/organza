@@ -47,8 +47,8 @@ pub fn is_key_name(name: &str) -> bool {
 /// A key press, as the focused node sees it. `name` is "tab", "enter",
 /// "space", "escape", "left", "right", "up", "down", "backspace", "delete",
 /// "insert", "home", "end", "pageup", "pagedown", or "f1" to "f12". Any other key
-/// is named by its character. No press is "insert" on macOS, which gives
-/// that key the code and the character of Help.
+/// is named by its character. On macOS "insert" is the key at the
+/// place of Help on a keyboard that Apple did not make, whatever it says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Key {
     /// The key's name, as listed on [`Key`], or the character it types.
