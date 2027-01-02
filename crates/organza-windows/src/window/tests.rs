@@ -80,6 +80,8 @@ struct Log {
     refuses: u32,
     /// How often the canvas was told that it lost what it drew.
     replaced: u32,
+    /// Whether the canvas says that the processor draws.
+    software: bool,
 }
 
 type SharedLog = Rc<RefCell<Log>>;
@@ -152,6 +154,10 @@ impl Canvas for Stand {
         }
         log.frames.push((ui.viewport(), IsWindowVisible(self.window) != 0));
         Ok(true)
+    }
+
+    fn is_software(&mut self) -> bool {
+        self.log.borrow().software
     }
 
     fn capture(&mut self, _: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
@@ -660,6 +666,21 @@ fn a_page_that_stands_still_is_drawn_again_when_the_canvas_lost_what_it_drew() {
         stage.sleep(rest);
         stage.settle();
         assert_eq!((stage.log.borrow().replaced, stage.frames()), (1, drawn + 1));
+    });
+}
+
+#[test]
+fn a_page_learns_with_its_frames_what_draws_them() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        for software in [true, false] {
+            let seen = Rc::new(Cell::new(!software));
+            let told = seen.clone();
+            *stage.on_frame.borrow_mut() = Some(Box::new(move |ui: &mut Ui| told.set(ui.is_drawn_in_software())));
+            stage.log.borrow_mut().software = software;
+            stage.ask(Ui::request_frame);
+            stage.run_until(|| seen.get() == software);
+        }
     });
 }
 
